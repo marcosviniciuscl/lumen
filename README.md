@@ -37,8 +37,8 @@ npm run tauri dev      # abre o app completo
 ```
 
 Para mexer só nas telas, sem Rust: `npm run dev` e abra <http://localhost:1420>.
-Esse **modo demonstração** usa um núcleo simulado (`src/lib/mock.ts`). Não tem Bíblia nem
-salva nada, mas permite testar a interface. O telão abre em outra aba do navegador.
+Esse **modo demonstração** usa um núcleo simulado (`src/lib/mock.ts`). Da Bíblia só tem
+Salmos 23 e 24 e João 3, e não salva nada, mas permite testar a interface. O telão abre em outra aba do navegador.
 
 Testes do núcleo e do servidor:
 
