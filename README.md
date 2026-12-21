@@ -243,3 +243,9 @@ o aviso de licença fica embaixo da tela da Bíblia.
 - [ ] **Fase 6:** configurações completas (básico/avançado), plugins (WebAssembly)
 
 O design de todas as telas está no Penpot.
+
+## Licença
+
+Código sob a [licença MIT](LICENSE). As Bíblias incluídas têm licenças próprias (Bíblia Livre:
+CC BY 4.0; NBV da Biblica Open: CC BY-SA 4.0; BPM: domínio público); veja
+`crates/lumen-core/assets/bibles/LEIA-ME.md`.
