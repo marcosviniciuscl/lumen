@@ -106,7 +106,7 @@ fun ConnectScreen(onConnect: (Host) -> Unit) {
             Text("Conectar")
         }
         Text(
-            "Não aparece? No Lumen do computador, ligue Ajustes › Celular. O endereço aparece em Telas › TV / Navegador.",
+            "Não aparece? No Lumen do computador, ligue Configurações › Controle remoto. O endereço aparece em Telas › TV / Navegador.",
             color = C.dim, fontSize = 13.sp,
         )
     }

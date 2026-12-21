@@ -41,7 +41,7 @@ App nativo (Kotlin + Jetpack Compose) que controla o Lumen do computador pela re
 
 ## Instalar e atualizar
 
-- **Primeira vez:** no computador, Ajustes › Celular mostra um QR. A câmera do celular abre
+- **Primeira vez:** no computador, Configurações › Controle remoto mostra um QR. A câmera do celular abre
   `http://<ip>:7070/app`, que baixa o APK (permita instalar apps do navegador quando o Android pedir).
 - **Atualizações:** a cada conexão o app consulta `/app/android.json`. Se o computador tiver versão
   maior, baixa sozinho em segundo plano e mostra **Instalar agora**. O Android sempre pede a
@@ -67,7 +67,7 @@ App nativo (Kotlin + Jetpack Compose) que controla o Lumen do computador pela re
 ## Pareamento
 
 Na primeira vez em cada computador, o app pede o **código de 4 números** que aparece no Lumen em
-**Ajustes › Celular**. Depois o celular fica autorizado (guarda um token). No computador dá para
+**Configurações › Controle remoto**. Depois o celular fica autorizado (guarda um token). No computador dá para
 ver os celulares autorizados, remover um (ele perde o controle na hora), gerar outro código ou,
 numa rede só da igreja, desligar a exigência. Cinco códigos errados bloqueiam novas tentativas
 por um minuto.
@@ -76,7 +76,7 @@ Só celulares pareados enviam arquivos e transmitem a câmera.
 
 ## Requisitos
 
-- No Lumen do computador: **Ajustes › Celular** ligado (servidor na porta 7070).
+- No Lumen do computador: **Configurações › Controle remoto** com o controle remoto ligado (servidor na porta 7070).
 - Android 8.0 ou mais novo. Celular e computador na mesma rede.
 
 ## Compilar

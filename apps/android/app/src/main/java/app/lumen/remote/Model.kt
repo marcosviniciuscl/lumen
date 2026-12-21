@@ -18,7 +18,24 @@ val LumenJson = Json {
 }
 
 @Serializable
-data class Slide(val label: String = "", val text: String = "", val footer: String? = null, val image: String? = null)
+data class Slide(
+    val label: String = "",
+    val text: String = "",
+    val footer: String? = null,
+    val image: String? = null,
+    /** "other" (sempre aparece), "reference" (versículo) ou "song_info" (nome e autor da música). */
+    val footerKind: String = "other",
+) {
+    /** Rodapé que aparece no telão com este estilo (igual a `Slide::visible_footer` do Rust). */
+    fun visibleFooter(style: SlideStyle): String? {
+        val show = when (footerKind) {
+            "reference" -> style.showReference
+            "song_info" -> style.showSongInfo
+            else -> true
+        }
+        return footer?.takeIf { show && it.isNotBlank() }
+    }
+}
 
 @Serializable
 data class MediaRef(
@@ -171,7 +188,21 @@ data class Raffle(val pool: List<String> = emptyList(), val picked: List<String>
 data class Bus(val output: String, val program: String, val preview: String, val transitionMs: Int = 500)
 
 @Serializable
-data class GeneralSettings(val churchName: String = "", val computerName: String = "")
+data class GeneralSettings(val churchName: String = "", val computerName: String = "", val text: SlideStyle = SlideStyle())
+
+/** Nome da função do aparelho (definida no computador, Configurações › Controle remoto). */
+fun roleLabel(role: String?): String? = when (role) {
+    "admin" -> "Administrador"
+    "operator" -> "Operador"
+    "musician" -> "Músico"
+    "preacher" -> "Pregador"
+    "display" -> "Só tela"
+    else -> null
+}
+
+/** Parte do estilo do texto (Configurações › Texto e slides) que o app usa. Padrões iguais aos do Rust. */
+@Serializable
+data class SlideStyle(val showReference: Boolean = true, val showSongInfo: Boolean = false)
 
 @Serializable
 data class SongSummary(val id: Long, val title: String, val artist: String = "", val key: String = "")

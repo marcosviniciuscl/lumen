@@ -169,7 +169,7 @@ pub fn stream_status(st: State<Streaming>) -> StreamStatus {
 /// O NDI precisa do NDI Runtime (gratuito, da Vizrt) instalado.
 #[tauri::command]
 pub fn ndi_runtime() -> bool {
-    if let Some(dir) = ["NDI_RUNTIME_DIR_V6", "NDI_RUNTIME_DIR_V5"].iter().find_map(|k| std::env::var_os(k)) {
+    if let Some(dir) = ["NDI_RUNTIME_DIR_V6", "NDI_RUNTIME_DIR_V5"].iter().find_map(std::env::var_os) {
         return std::path::Path::new(&dir).exists();
     }
     ["/usr/lib", "/usr/local/lib", "/usr/lib/x86_64-linux-gnu", "/opt/ndi/lib"].iter().any(|d| {

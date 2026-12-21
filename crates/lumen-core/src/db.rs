@@ -98,6 +98,19 @@ impl Db {
         Ok(Self { conn })
     }
 
+    /// Cópia consistente do banco inteiro em `path` (que não pode existir).
+    pub fn backup_to(&self, path: &Path) -> Result<()> {
+        self.conn().execute("VACUUM INTO ?1", [path.to_string_lossy()])?;
+        Ok(())
+    }
+
+    /// Confere se o arquivo é um banco do Lumen (para restaurar).
+    pub fn is_lumen_db(path: &Path) -> bool {
+        Connection::open_with_flags(path, rusqlite::OpenFlags::SQLITE_OPEN_READ_ONLY)
+            .and_then(|c| c.query_row("SELECT count(*) FROM sqlite_master WHERE type='table' AND name IN ('settings','songs')", [], |r| r.get::<_, i64>(0)))
+            .is_ok_and(|n| n == 2)
+    }
+
     pub(crate) fn conn(&self) -> &Connection {
         &self.conn
     }

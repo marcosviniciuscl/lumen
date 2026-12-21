@@ -48,6 +48,7 @@
     { key: "ui_animations", label: "Animações da interface", hint: "Efeitos ao abrir menus e janelas" },
     { key: "video_backgrounds", label: "Vídeo como fundo", hint: "Fundos animados nas músicas", later: true },
     { key: "hw_decode", label: "Usar a placa de vídeo nos vídeos", hint: "Desligue se os vídeos travarem ou ficarem verdes", later: true },
+    { key: "native_render", label: "Telão HDMI nativo", hint: "Desenha direto na placa de vídeo, mais leve. Desligue se a tela ficar preta" },
   ];
 </script>
 

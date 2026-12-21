@@ -20,12 +20,15 @@
   import { obs } from "../obs.svelte";
   import type { LiveState } from "../api";
   import SetupWizard from "./setup/SetupWizard.svelte";
-  import SettingsDialog from "./setup/SettingsDialog.svelte";
+  import SettingsView from "./settings/SettingsView.svelte";
+  import { sui } from "./settings/ui.svelte";
+  import type { PageId } from "../settings";
+  import { actionForKey, comboOf, midi, setActionHandler, worksWhileTyping, type ActionId } from "../controls.svelte";
   import { api, inTauri, onMediaUploaded } from "../api";
   import { processMedia } from "../media";
   import { onMount } from "svelte";
 
-  type View = "songs" | "bible" | "media" | "backgrounds" | "scenes" | "screens" | "interactive" | "import" | "stream" | "plugins";
+  type View = "songs" | "bible" | "media" | "backgrounds" | "scenes" | "screens" | "interactive" | "import" | "stream" | "plugins" | "settings";
   type MediaTab = "videos" | "images" | "audios";
   let view = $state<View>("songs");
   // Aba aberta dentro de "Mídia" (lembrada entre aberturas).
@@ -33,9 +36,12 @@
   $effect(() => localStorage.setItem("lumen-media-tab", mediaTab));
   let selectedId = $state<string | null>(null);
   let searchFocus = $state(0); // incrementa para pedir foco na busca
-  let showSettings = $state<false | "general" | "perf">(false);
   let forceWizard = $state(false);
-  // Ordem do culto: escondida por padrão (Ajustes › Geral ou botão "Culto").
+  function openSettings(page?: PageId) {
+    if (page) sui.page = page;
+    view = "settings";
+  }
+  // Ordem do culto: escondida por padrão (Configurações › Geral ou botão "Culto").
   const showService = $derived(live.general?.show_service ?? false);
   const serviceCount = $derived(live.state?.service.items.length ?? 0);
 
@@ -107,49 +113,51 @@
     lastState = st;
   });
 
-  function onKey(e: KeyboardEvent) {
-    const fkeys: Record<string, OutputMode> = { F1: "clear", F2: "background", F3: "logo", F4: "black" };
-    if (fkeys[e.key]) {
-      e.preventDefault();
-      live.send({ type: "toggle_mode", mode: fkeys[e.key] });
-      return;
-    }
-    if ((e.ctrlKey || e.metaKey) && e.key.toLowerCase() === "k") {
-      e.preventDefault();
-      view = "songs";
-      searchFocus++;
-      return;
-    }
-    if ((e.ctrlKey || e.metaKey) && e.key.toLowerCase() === "b") {
-      e.preventDefault();
-      view = "bible";
-      return;
-    }
-    if (typing(e) || document.querySelector("dialog[open]")) return;
-    if (e.key === "Escape") return;
-    // Com vídeo (com som) ou música no ar, Espaço toca/pausa.
+  // Ações dos atalhos de teclado e do controle MIDI (Configurações › Atalhos e MIDI).
+  const MODES: Partial<Record<ActionId, OutputMode>> = { clear: "clear", background: "background", logo: "logo", black: "black" };
+  function run(id: ActionId) {
+    const mode = MODES[id];
+    if (mode) return live.send({ type: "toggle_mode", mode });
     const st = live.state;
-    if (e.key === " " && st) {
-      const video = st.live_media?.kind === "video" && st.mode === "normal" && !(st.live_audio && st.playback.muted);
-      if (video || st.live_audio) {
-        e.preventDefault();
-        const audio = !video;
-        const p = audio ? st.audio_playback : st.playback;
-        live.send({ type: p.playing ? "media_pause" : "media_play", audio });
-        return;
+    switch (id) {
+      case "next": return live.send({ type: "next" });
+      case "prev": return live.send({ type: "prev" });
+      case "go_live": return live.send({ type: "preview_to_live" });
+      case "clear_live": return live.send({ type: "clear_live" });
+      case "hide_alert": return live.send({ type: "hide_alert" });
+      case "search": view = "songs"; searchFocus++; return;
+      case "bible": view = "bible"; return;
+      case "play_pause": {
+        // Com vídeo (com som) ou música no ar, toca/pausa; senão, próximo slide.
+        const video = !!st && st.live_media?.kind === "video" && st.mode === "normal" && !(st.live_audio && st.playback.muted);
+        if (st && (video || st.live_audio)) {
+          const audio = !video;
+          const p = audio ? st.audio_playback : st.playback;
+          return live.send({ type: p.playing ? "media_pause" : "media_play", audio });
+        }
+        return live.send({ type: "next" });
       }
     }
-    if (["ArrowRight", "ArrowDown", "PageDown", " "].includes(e.key)) {
-      e.preventDefault();
-      live.send({ type: "next" });
-    } else if (["ArrowLeft", "ArrowUp", "PageUp"].includes(e.key)) {
-      e.preventDefault();
-      live.send({ type: "prev" });
-    } else if (e.key === "Enter") {
-      e.preventDefault();
-      live.send({ type: "preview_to_live" });
-    }
   }
+  onMount(() => {
+    setActionHandler(run);
+    void midi.start();
+  });
+
+  function onKey(e: KeyboardEvent) {
+    // A tela de atalhos está gravando uma tecla nova.
+    if ((e.target as HTMLElement | null)?.dataset?.keycapture) return;
+    const combo = comboOf(e);
+    if (!combo) return;
+    const id = actionForKey(combo, live.general?.controls);
+    if (!id) return;
+    if (!worksWhileTyping(combo) && (typing(e) || document.querySelector("dialog[open]"))) return;
+    e.preventDefault();
+    run(id);
+  }
+
+  // Pedidos dos celulares esperando o operador (Controle remoto › Projetar sem aprovação).
+  const pending = $derived(live.state?.pending ?? []);
 </script>
 
 <svelte:window onkeydown={onKey} />
@@ -161,7 +169,7 @@
       <strong>Lumen</strong>
       <span class="muted">{live.general?.church_name || live.state?.service.name || ""}</span>
       {#if live.perf.profile === "light"}
-        <button class="lite" title="Modo leve ligado: recursos pesados desligados" onclick={() => (showSettings = "perf")}>Modo leve</button>
+        <button class="lite" title="Modo leve ligado: recursos pesados desligados" onclick={() => { view = "settings"; sui.reveal("perf", "Perfil de desempenho"); }}>Modo leve</button>
       {/if}
     </div>
 
@@ -210,7 +218,7 @@
       <Icon name="monitor" size={22} />
       <span>Telas</span>
     </button>
-    <button class="nav" title="Ajustes" onclick={() => (showSettings = "general")}>
+    <button class={["nav", { active: view === "settings" }]} title="Configurações" onclick={() => openSettings()}>
       <Icon name="settings" size={22} />
       <span>Ajustes</span>
     </button>
@@ -228,6 +236,9 @@
     <section class="wide"><PluginsView /></section>
   {:else if view === "stream"}
     <section class="wide"><TransmissionView /></section>
+  {:else if view === "settings"}
+    <section class="wide"><SettingsView onwizard={() => (forceWizard = true)} onscreens={() => (view = "screens")}
+      onstream={() => (view = "stream")} onplugins={() => (view = "plugins")} /></section>
   {:else}
   {#if showService}<ServicePanel bind:selectedId />{/if}
 
@@ -250,9 +261,19 @@
 
 {#if (live.needsSetup && live.general) || forceWizard}
   <SetupWizard onclose={() => (forceWizard = false)} />
-{:else if showSettings}
-  <SettingsDialog tab={showSettings} onclose={() => (showSettings = false)}
-    onwizard={() => { showSettings = false; forceWizard = true; }} />
+{/if}
+
+{#if pending.length}
+  <div class="pending">
+    {#each pending as p (p.id)}
+      <div class="req">
+        <Icon name="phone" size={18} />
+        <div class="what"><strong>{p.device}</strong><span>quer projetar {p.label}</span></div>
+        <button class="ghost" onclick={() => live.send({ type: "reject_pending", id: p.id })}>Recusar</button>
+        <button class="primary" onclick={() => live.send({ type: "approve_pending", id: p.id })}>Projetar</button>
+      </div>
+    {/each}
+  </div>
 {/if}
 
 {#if live.error}
@@ -338,6 +359,12 @@
     background: color-mix(in srgb, var(--warn) 16%, transparent); color: var(--warn);
   }
 
+  .pending { position: fixed; right: 20px; bottom: 20px; z-index: 20; display: flex; flex-direction: column; gap: 8px; }
+  .req { display: flex; align-items: center; gap: 12px; padding: 12px 12px 12px 16px; border-radius: 14px;
+    background: var(--s2); border: 1px solid var(--pr); box-shadow: 0 10px 30px rgba(0,0,0,.4); }
+  .req :global(svg) { color: var(--pr-l); }
+  .what { display: flex; flex-direction: column; min-width: 180px; }
+  .what span { color: var(--mu); font-size: 12px; }
   .toast.info { border-color: var(--ok, #2bd68a); }
   .toast {
     position: fixed; left: 50%; bottom: 24px; transform: translateX(-50%);

@@ -71,7 +71,7 @@ async fn main() -> anyhow::Result<()> {
     let mut line = String::new();
     while std::io::stdin().read_line(&mut line)? > 0 {
         let l = line.trim();
-        let cmd = match l.split_once(' ').map(|(a, b)| (a, b)).unwrap_or((l, "")) {
+        let cmd = match l.split_once(' ').unwrap_or((l, "")) {
             ("n", _) => Some(Command::Next),
             ("p", _) => Some(Command::Prev),
             ("b", _) => Some(Command::ToggleMode { mode: OutputMode::Black }),

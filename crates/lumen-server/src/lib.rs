@@ -35,10 +35,12 @@ use axum::{
 };
 pub use bytes::Bytes;
 use futures_util::{SinkExt, StreamExt};
+use lumen_core::pairing::Role;
 use lumen_core::{
     media, stage, Camera, Command, Engine, GeneralSettings, LiveState, MediaItem, MediaKind, OutputConfig, Pairing,
     PerfSettings,
 };
+use tokio::sync::broadcast;
 use serde::{Deserialize, Serialize};
 use std::{
     collections::HashMap,
@@ -56,9 +58,10 @@ pub const SERVICE_TYPE: &str = "_lumen._tcp.local.";
 #[serde(tag = "type", rename_all = "snake_case")]
 pub enum ServerMsg {
     Hello { app: String, version: String, name: String },
-    State { state: LiveState },
+    State { state: Box<LiveState> },
     /// Configurações que as telas usam (desempenho, nome da igreja, saídas).
-    Settings { perf: Option<PerfSettings>, general: GeneralSettings, outputs: Vec<OutputConfig> },
+    /// (`State` e `general` vão em caixa: são bem maiores que as outras mensagens.)
+    Settings { perf: Option<PerfSettings>, general: Box<GeneralSettings>, outputs: Vec<OutputConfig> },
     /// Resposta ao `ping`: a hora deste computador, para a tela acertar o
     /// relógio (os vídeos e cronômetros usam a hora do computador).
     Pong { t: f64, now_ms: u64 },
@@ -72,7 +75,16 @@ pub enum ServerMsg {
     },
     /// Situação do pareamento deste aparelho. Sem pareamento, só assiste
     /// (recebe o estado), não manda comandos nem consultas.
-    Auth { required: bool, paired: bool },
+    Auth {
+        required: bool,
+        paired: bool,
+        /// O que este aparelho pode fazer (Controle remoto › Aparelhos e funções).
+        #[serde(default, skip_serializing_if = "Option::is_none")]
+        role: Option<Role>,
+    },
+    /// Aviso só para este aparelho: "Pedro pausou seu vídeo.", "Enviado
+    /// para o computador aprovar."
+    Notice { text: String },
     /// Código certo: guarde o token e use em `?token=` nas próximas conexões.
     Paired { token: String },
     PairFailed { message: String },
@@ -257,6 +269,11 @@ impl ServerHandle {
         self.hub.cameras_changed();
     }
 
+    /// Quadros JPEG de uma câmera (celular ou deste computador).
+    pub fn camera_frames(&self, id: &str) -> Option<watch::Receiver<Bytes>> {
+        self.hub.cameras.lock().ok()?.get(id).map(|f| f.frames.clone())
+    }
+
     pub fn remove_camera(&self, id: &str) {
         let removed = self.hub.cameras.lock().map(|mut m| m.remove(id).is_some()).unwrap_or(false);
         if removed {
@@ -293,6 +310,7 @@ struct Feed {
 }
 
 type Cameras = Arc<Mutex<HashMap<String, Feed>>>;
+type Owners = Arc<Mutex<HashMap<String, (Option<String>, String)>>>;
 
 #[derive(Clone)]
 struct AppState {
@@ -307,11 +325,23 @@ struct AppState {
     on_upload: Option<UploadFn>,
     cameras: Cameras,
     android: Option<PathBuf>,
+    /// Quem pôs cada mídia no ar: arquivo → (token, nome do aparelho).
+    owners: Owners,
+    /// Avisos para um aparelho: (token, texto).
+    notices: broadcast::Sender<(String, String)>,
+}
+
+/// O que fazer com um comando vindo de um aparelho.
+enum Gate {
+    Apply(Command),
+    /// Vai para a fila de aprovação do computador.
+    Pending(Command),
+    Deny(String),
 }
 
 const MAX_FAILS: u32 = 5;
 const FAIL_WINDOW_MS: u64 = 60_000;
-const NOT_PAIRED: &str = "Este aparelho não está autorizado. Digite o código que aparece no Lumen (Ajustes › Celular).";
+const NOT_PAIRED: &str = "Este aparelho não está autorizado. Digite o PIN que aparece no Lumen (Configurações › Controle remoto).";
 
 impl AppState {
     fn pairing(&self) -> Pairing {
@@ -320,6 +350,93 @@ impl AppState {
 
     fn authorized(&self, token: Option<&str>) -> bool {
         self.pairing().valid(token)
+    }
+
+    /// Situação deste aparelho: pareado e com qual função.
+    fn auth(&self, token: &Option<String>) -> ServerMsg {
+        let p = self.pairing();
+        let paired = p.valid(token.as_deref());
+        let role = paired.then(|| p.role(token.as_deref(), self.general().remote.default_role));
+        ServerMsg::Auth { required: p.require, paired, role }
+    }
+
+    fn general(&self) -> GeneralSettings {
+        GeneralSettings::load(&self.engine.db()).unwrap_or_default()
+    }
+
+    /// Função e nome do aparelho.
+    fn who(&self, token: Option<&str>, g: &GeneralSettings) -> (Role, String) {
+        let p = self.pairing();
+        let name = p.device(token).map(|d| d.name.clone()).unwrap_or_else(|| "Um celular".into());
+        (p.role(token, g.remote.default_role), name)
+    }
+
+    /// Confere um comando de aparelho: função, aprovação e mídia de outros.
+    fn gate(&self, token: &Option<String>, cmd: Command) -> Gate {
+        let g = self.general();
+        let (role, name) = self.who(token.as_deref(), &g);
+        let st = self.engine.snapshot();
+        if matches!(cmd, Command::RequestApproval { .. }) || !role.allows(&cmd, &st) {
+            return Gate::Deny(format!(
+                "Sua função ({}) não permite isso. O operador muda em Configurações › Controle remoto.",
+                role.label()
+            ));
+        }
+        let sends = matches!(cmd, Command::SetMediaLayer { .. } | Command::ShowCamera { .. });
+        if sends && !role.can_send_media() {
+            return Gate::Deny(format!("Sua função ({}) não projeta mídia.", role.label()));
+        }
+        // Mexer na mídia que outro aparelho pôs no ar.
+        if let Some(verb) = media_verb(&cmd) {
+            let owner = st
+                .live_media
+                .as_ref()
+                .and_then(|m| self.owners.lock().ok()?.get(&m.file).cloned().map(|o| (o, m.kind)));
+            if let Some(((owner_token, _), kind)) = owner.filter(|((t, _), _)| t != token) {
+                if role != Role::Admin && !g.remote.control_others {
+                    return Gate::Deny("Só quem enviou pode mexer nesta mídia.".into());
+                }
+                if g.remote.notify_sender {
+                    if let Some(t) = owner_token {
+                        let what = if kind == MediaKind::Image { "sua foto" } else { "seu vídeo" };
+                        let _ = self.notices.send((t, format!("{name} {verb} {what}.")));
+                    }
+                }
+            }
+        }
+        if let Command::SetMediaLayer { media_id, .. } = &cmd {
+            if let (Ok(m), Ok(mut owners)) = (self.engine.db().get_media(*media_id), self.owners.lock()) {
+                owners.insert(m.file, (token.clone(), name.clone()));
+            }
+        }
+        if sends && role != Role::Admin && !g.remote.project_without_approval {
+            let label = self.label(&cmd);
+            return Gate::Pending(Command::RequestApproval { device: name, label, command: Box::new(cmd) });
+        }
+        Gate::Apply(cmd)
+    }
+
+    /// O que vai ao ar, para o operador decidir: "Vídeo: Batismo".
+    fn label(&self, cmd: &Command) -> String {
+        match cmd {
+            Command::SetMediaLayer { media_id, .. } => match self.engine.db().get_media(*media_id) {
+                Ok(m) => format!(
+                    "{}: {}",
+                    match m.kind {
+                        MediaKind::Image => "Foto",
+                        MediaKind::Video => "Vídeo",
+                        MediaKind::Audio => "Música",
+                    },
+                    m.name
+                ),
+                Err(_) => "Mídia".into(),
+            },
+            Command::ShowCamera { id } => {
+                let name = self.cameras.lock().ok().and_then(|m| m.get(id).map(|f| f.name.clone()));
+                format!("Câmera: {}", name.unwrap_or_else(|| id.clone()))
+            }
+            _ => "Pedido".into(),
+        }
     }
 
     /// Publica a lista de câmeras no estado ao vivo (o operador vê e escolhe).
@@ -353,10 +470,26 @@ impl AppState {
             }
             None => {
                 fails.0 += 1;
-                Err("Código errado. Confira em Ajustes › Celular, no computador.".into())
+                Err("PIN errado. Confira em Configurações › Controle remoto, no computador.".into())
             }
         }
     }
+}
+
+/// Verbo do aviso a quem enviou ("Pedro pausou seu vídeo"), se o comando
+/// mexe na foto/vídeo no ar.
+fn media_verb(cmd: &Command) -> Option<&'static str> {
+    Some(match cmd {
+        Command::MediaPause { audio: false } => "pausou",
+        Command::MediaPlay { audio: false } => "continuou",
+        Command::MediaSeek { audio: false, .. } => "mudou a posição de",
+        Command::MediaVolume { audio: false, .. } => "mudou o volume de",
+        Command::MediaMute { muted: true, audio: false } => "tirou o som de",
+        Command::MediaMute { muted: false, audio: false } => "ligou o som de",
+        Command::ClearMedia | Command::ClearLive => "tirou do telão",
+        Command::SetMediaLayer { .. } => "trocou",
+        _ => return None,
+    })
 }
 
 fn router(st: AppState) -> Router {
@@ -397,6 +530,8 @@ pub async fn start(engine: Arc<Engine>, cfg: Config) -> anyhow::Result<ServerHan
         on_upload: cfg.on_upload,
         cameras: Arc::default(),
         android: cfg.android,
+        owners: Arc::default(),
+        notices: broadcast::channel(16).0,
     };
     let hub = st.clone();
     let app = router(st);
@@ -553,7 +688,7 @@ async fn app_page(State(st): State<AppState>) -> Response {
 <a class="b" href="/app/lumen.apk">Baixar o app</a>
 <ol><li>Toque em <b>Baixar o app</b> e abra o arquivo baixado.</li>
 <li>Se o Android pedir, permita instalar apps desta fonte (o navegador).</li>
-<li>Abra o Lumen: ele acha <b>{name}</b> sozinho. Digite o código de Ajustes › Celular.</li></ol>
+<li>Abra o Lumen: ele acha <b>{name}</b> sozinho. Digite o PIN de Configurações › Controle remoto.</li></ol>
 <p class="m">Depois disso o app se atualiza por aqui mesmo, quando o Lumen do computador tiver versão nova.</p>"#,
             v = esc(&r.version_name),
             mb = r.size as f64 / 1_048_576.0,
@@ -596,6 +731,14 @@ async fn upload(State(st): State<AppState>, Query(q): Query<UploadQuery>, body: 
     use tokio::io::AsyncWriteExt;
     if !st.authorized(q.token.as_deref()) {
         return fail(StatusCode::UNAUTHORIZED, NOT_PAIRED);
+    }
+    let g = st.general();
+    if !g.remote.allow_upload {
+        return fail(StatusCode::FORBIDDEN, "O envio de mídia pelo celular está desligado no computador (Configurações › Controle remoto).");
+    }
+    let (role, _) = st.who(q.token.as_deref(), &g);
+    if !role.can_send_media() {
+        return fail(StatusCode::FORBIDDEN, format!("Sua função ({}) não envia mídia.", role.label()));
     }
     let Some(dir) = st.media_dir.clone() else {
         return fail(StatusCode::SERVICE_UNAVAILABLE, "este computador não recebe arquivos");
@@ -647,6 +790,9 @@ async fn upload(State(st): State<AppState>, Query(q): Query<UploadQuery>, body: 
     };
     match added {
         Ok(item) => {
+            if let Err(e) = media::mark_from_phone(&st.engine.db(), item.id, now_ms()) {
+                tracing::warn!("{e}");
+            }
             if let Some(cb) = &st.on_upload {
                 cb(&item);
             }
@@ -671,6 +817,10 @@ struct PublishQuery {
 async fn camera_publish(ws: WebSocketUpgrade, Query(q): Query<PublishQuery>, State(st): State<AppState>) -> Response {
     if !st.authorized(q.token.as_deref()) {
         return fail(StatusCode::UNAUTHORIZED, NOT_PAIRED);
+    }
+    let (role, _) = st.who(q.token.as_deref(), &st.general());
+    if !role.can_send_media() {
+        return fail(StatusCode::FORBIDDEN, format!("Sua função ({}) não envia câmera.", role.label()));
     }
     let id: String = q.id.chars().filter(|c| c.is_ascii_alphanumeric() || *c == '-').take(64).collect();
     if id.is_empty() {
@@ -781,7 +931,7 @@ fn settings_msg(engine: &Engine) -> ServerMsg {
     let db = engine.db();
     ServerMsg::Settings {
         perf: PerfSettings::load(&db).ok().flatten(),
-        general: GeneralSettings::load(&db).unwrap_or_default(),
+        general: Box::new(GeneralSettings::load(&db).unwrap_or_default()),
         outputs: stage::load_outputs(&db).unwrap_or_default(),
     }
 }
@@ -829,10 +979,11 @@ async fn client(socket: WebSocket, st: AppState, screen: Option<String>, mut tok
     let mut updates = st.engine.subscribe();
     let mut settings = st.settings.clone();
     settings.borrow_and_update();
+    let mut notices = st.notices.subscribe();
 
     let hello = ServerMsg::Hello { app: "lumen".into(), version: env!("CARGO_PKG_VERSION").into(), name: st.name.clone() };
-    let first = ServerMsg::State { state: updates.borrow_and_update().clone() };
-    let auth = ServerMsg::Auth { required: pairing.require, paired };
+    let first = ServerMsg::State { state: Box::new(updates.borrow_and_update().clone()) };
+    let auth = st.auth(&token);
     if tx.send(encode(&hello)).await.is_err()
         || tx.send(encode(&auth)).await.is_err()
         || tx.send(encode(&settings_msg(&st.engine))).await.is_err()
@@ -846,12 +997,23 @@ async fn client(socket: WebSocket, st: AppState, screen: Option<String>, mut tok
             changed = updates.changed() => {
                 if changed.is_err() { break; }
                 let state = updates.borrow_and_update().clone();
-                if tx.send(encode(&ServerMsg::State { state })).await.is_err() { break; }
+                if tx.send(encode(&ServerMsg::State { state: Box::new(state) })).await.is_err() { break; }
             }
             changed = settings.changed() => {
                 if changed.is_err() { break; }
                 settings.borrow_and_update();
-                if tx.send(encode(&settings_msg(&st.engine))).await.is_err() { break; }
+                // A função do aparelho pode ter mudado junto.
+                if tx.send(encode(&settings_msg(&st.engine))).await.is_err()
+                    || tx.send(encode(&st.auth(&token))).await.is_err() { break; }
+            }
+            notice = notices.recv() => {
+                match notice {
+                    Ok((to, text)) if token.as_deref() == Some(to.as_str()) => {
+                        if tx.send(encode(&ServerMsg::Notice { text })).await.is_err() { break; }
+                    }
+                    Err(broadcast::error::RecvError::Closed) => break,
+                    _ => {}
+                }
             }
             incoming = rx.next() => {
                 let Some(Ok(msg)) = incoming else { break };
@@ -871,14 +1033,14 @@ async fn client(socket: WebSocket, st: AppState, screen: Option<String>, mut tok
                             Ok(t) => {
                                 token = Some(t.clone());
                                 out.push(ServerMsg::Paired { token: t });
-                                out.push(ServerMsg::Auth { required: true, paired: true });
+                                out.push(st.auth(&token));
                             }
                             Err(message) => out.push(ServerMsg::PairFailed { message }),
                         },
                         ClientMsg::Request { id, method, params } => {
                             if !allowed(&token) {
                                 out.push(ServerMsg::Reply { id, result: None, error: Some(NOT_PAIRED.into()) });
-                                out.push(ServerMsg::Auth { required: true, paired: false });
+                                out.push(ServerMsg::Auth { required: true, paired: false, role: None });
                             } else {
                                 out.push(match request(&st.engine, &method, params) {
                                     Ok(v) => ServerMsg::Reply { id, result: Some(v), error: None },
@@ -891,13 +1053,20 @@ async fn client(socket: WebSocket, st: AppState, screen: Option<String>, mut tok
                     match serde_json::from_str::<Command>(&text) {
                         Ok(_) if !allowed(&token) => {
                             out.push(ServerMsg::Error { message: NOT_PAIRED.into() });
-                            out.push(ServerMsg::Auth { required: true, paired: false });
+                            out.push(ServerMsg::Auth { required: true, paired: false, role: None });
                         }
-                        Ok(cmd) => {
-                            if let Err(e) = st.engine.apply(cmd) {
-                                out.push(ServerMsg::Error { message: e.to_string() });
+                        Ok(cmd) => match st.gate(&token, cmd) {
+                            Gate::Apply(cmd) => {
+                                if let Err(e) = st.engine.apply(cmd) {
+                                    out.push(ServerMsg::Error { message: e.to_string() });
+                                }
                             }
-                        }
+                            Gate::Pending(cmd) => match st.engine.apply(cmd) {
+                                Ok(()) => out.push(ServerMsg::Notice { text: "Enviado. Vai ao ar quando o computador aprovar.".into() }),
+                                Err(e) => out.push(ServerMsg::Error { message: e.to_string() }),
+                            },
+                            Gate::Deny(message) => out.push(ServerMsg::Error { message }),
+                        },
                         Err(e) => out.push(ServerMsg::Error { message: format!("comando inválido: {e}") }),
                     }
                 }
@@ -936,7 +1105,7 @@ mod tests {
 
         let (mut ws, _) = connect_async(format!("ws://{}/ws?screen=tv1", server.addr)).await.unwrap();
         assert!(matches!(next_msg(&mut ws).await, ServerMsg::Hello { .. }));
-        assert!(matches!(next_msg(&mut ws).await, ServerMsg::Auth { required: true, paired: false }));
+        assert!(matches!(next_msg(&mut ws).await, ServerMsg::Auth { required: true, paired: false, .. }));
         assert!(matches!(next_msg(&mut ws).await, ServerMsg::Settings { .. }));
         assert!(matches!(next_msg(&mut ws).await, ServerMsg::State { .. }));
         assert_eq!(server.connected().get("tv1"), Some(&1));
@@ -967,6 +1136,7 @@ mod tests {
 
         server.settings_changed();
         assert!(matches!(next_msg(&mut ws).await, ServerMsg::Settings { .. }));
+        assert!(matches!(next_msg(&mut ws).await, ServerMsg::Auth { paired: true, role: Some(Role::Operator), .. }));
 
         let cmd = serde_json::json!({"type": "add_song", "song_id": id}).to_string();
         ws.send(TMsg::Text(cmd.into())).await.unwrap();
@@ -1219,5 +1389,63 @@ mod tests {
         server.add_camera("pc-video0", "Webcam", tx.subscribe());
         drop(server);
         assert!(engine.snapshot().cameras.is_empty(), "servidor desligado: câmeras somem");
+    }
+
+    #[tokio::test]
+    async fn roles_and_approval_from_phones() {
+        let db = Db::open_in_memory().unwrap();
+        let photo = db.add_media(MediaKind::Image, "Batismo", "b.jpg", 1, false).unwrap();
+        let mut g = GeneralSettings::default();
+        g.remote.project_without_approval = false;
+        g.save(&db).unwrap();
+        let engine = Engine::new(db);
+        let server = start(engine.clone(), Config::new("Teste", 0)).await.unwrap();
+        let pin = Pairing::load(&engine.db()).unwrap().pin;
+
+        let (mut ws, _) = connect_async(format!("ws://{}/ws", server.addr)).await.unwrap();
+        for _ in 0..4 {
+            next_msg(&mut ws).await;
+        }
+        ws.send(TMsg::Text(format!(r#"{{"type":"pair","pin":"{pin}","name":"Celular da Ana"}}"#).into())).await.unwrap();
+        let ServerMsg::Paired { token } = next_msg(&mut ws).await else { panic!() };
+        next_msg(&mut ws).await;
+
+        // Mídia do celular espera o computador aprovar.
+        let cmd = serde_json::json!({"type": "set_media_layer", "media_id": photo.id}).to_string();
+        ws.send(TMsg::Text(cmd.clone().into())).await.unwrap();
+        let m = next_msg(&mut ws).await;
+        assert!(matches!(m, ServerMsg::Notice { .. }), "{m:?}");
+        let ServerMsg::State { state } = next_msg(&mut ws).await else { panic!() };
+        assert_eq!(state.pending.len(), 1);
+        assert_eq!(state.pending[0].label, "Foto: Batismo");
+        assert_eq!(state.pending[0].device, "Celular da Ana");
+        assert!(state.live_media.is_none());
+        // Aprovar é do computador, não do operador pelo celular.
+        let id = state.pending[0].id;
+        ws.send(TMsg::Text(serde_json::json!({"type": "approve_pending", "id": id}).to_string().into())).await.unwrap();
+        assert!(matches!(next_msg(&mut ws).await, ServerMsg::Error { .. }));
+        engine.apply(Command::ApprovePending { id }).unwrap();
+        let ServerMsg::State { state } = next_msg(&mut ws).await else { panic!() };
+        let state = if state.live_media.is_none() {
+            let ServerMsg::State { state } = next_msg(&mut ws).await else { panic!() };
+            state
+        } else {
+            state
+        };
+        assert_eq!(state.live_media.unwrap().file, "b.jpg");
+
+        // Função "Só tela": não manda nada.
+        {
+            let db = engine.db();
+            let mut p = Pairing::load(&db).unwrap();
+            p.set_role(&token, Some(Role::Display));
+            p.save(&db).unwrap();
+        }
+        server.settings_changed();
+        assert!(matches!(next_msg(&mut ws).await, ServerMsg::Settings { .. }));
+        assert!(matches!(next_msg(&mut ws).await, ServerMsg::Auth { role: Some(Role::Display), .. }));
+        ws.send(TMsg::Text(r#"{"type":"clear_live"}"#.into())).await.unwrap();
+        let ServerMsg::Error { message } = next_msg(&mut ws).await else { panic!() };
+        assert!(message.contains("Só tela"), "{message}");
     }
 }

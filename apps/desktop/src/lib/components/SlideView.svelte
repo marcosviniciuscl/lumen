@@ -10,7 +10,9 @@
   //   aviso, logo e tela preta por cima de tudo
   // Música (áudio) não aparece: só toca.
   import { fade } from "svelte/transition";
-  import type { Background, MediaRef, OutputMode, Playback, Slide } from "../api";
+  import type { Background, MediaRef, OutputMode, Playback, Slide, TextStyle } from "../api";
+  import { live } from "../live.svelte";
+  import { TEXT_MAX_PX, TEXT_WEIGHT, textPreset, visibleFooter } from "../settings";
   import { untrack } from "svelte";
   import { mediaUrl, playbackKey, playbackPosition, syncVideo } from "../media";
   import BgLayer from "./BgLayer.svelte";
@@ -39,6 +41,7 @@
     textScale = 100,
     transparent = false,
     interactive = null,
+    textStyle = null,
   }: {
     slide: Slide | null;
     /** Nível 0. */
@@ -71,7 +74,16 @@
     transparent?: boolean;
     /** Contagem, quiz ou sorteio por cima de tudo. */
     interactive?: Interactive | null;
+    /** Estilo do texto (padrão: o de Configurações › Texto e slides). */
+    textStyle?: TextStyle | null;
   } = $props();
+
+  // As mesmas regras do telão nativo (crates/lumen-render/src/output.rs, draw_text).
+  const ts = $derived(textStyle ?? live.general?.text ?? textPreset("standard"));
+  const footer = $derived(slide ? visibleFooter(slide, ts) : null);
+  const font = $derived(`${ts.font ? `"${ts.font}", ` : ""}"Inter", system-ui, sans-serif`);
+  const justify = { top: "flex-start", middle: "center", bottom: "flex-end" } as const;
+  const alignItems = { left: "flex-start", center: "center", right: "flex-end" } as const;
 
   const L = $derived(layers ?? { media: true, text: true, alerts: true, clock: false });
   let clock = $state("");
@@ -99,7 +111,8 @@
     const t = setInterval(() => (now = clockNow()), 500);
     return () => clearInterval(t);
   });
-  const ended = $derived(watchEnd && playbackPosition(playback!, now) >= media!.duration_ms);
+  // Configurações › Vídeos e imagens: pode ficar no último quadro.
+  const ended = $derived(watchEnd && !live.general?.video_end_hold && playbackPosition(playback!, now) >= media!.duration_ms);
 
   const showCamera = $derived(L.media && (mode === "normal" || mode === "clear") && !!camera);
   const visual = $derived(media && media.kind !== "audio" && !camera ? media : null);
@@ -155,9 +168,13 @@
     void key;
     void textScale;
     void safeMargin;
+    void footer;
+    const sizeMax = TEXT_MAX_PX[ts.size];
+    void ts.font;
+    void ts.weight;
     const el = textEl;
     if (!el) return;
-    const max = Math.round((112 * textScale) / 100);
+    const max = Math.round((sizeMax * textScale) / 100);
     let size = max;
     el.style.fontSize = `${size}px`;
     while (size > Math.min(36, max) && (el.scrollHeight > el.clientHeight + 1 || el.scrollWidth > el.clientWidth + 1)) {
@@ -215,10 +232,13 @@
     {#key key}
       {#if showText && slide}
         <div class="content-wrap" transition:fade={{ duration: dur }}>
-          {#if showMedia || showCamera}<div class="scrim"></div>{/if}
-          <div class="content" style:inset={safeMargin ? `${96 + safeMargin * 10.8}px ${160 + safeMargin * 19.2}px` : null}>
-            <div class={["text", { flat: !effects }]} bind:this={textEl}>{slide.text}</div>
-            {#if slide.footer}<div class="footer">{slide.footer}</div>{/if}
+          {#if (showMedia || showCamera) && !ts.contrast}<div class="scrim"></div>{/if}
+          <div class="content" style:inset={safeMargin ? `${96 + safeMargin * 10.8}px ${160 + safeMargin * 19.2}px` : null}
+            style:justify-content={justify[ts.position]} style:font-family={font}>
+            <div class={["block", { band: ts.contrast }]} style:align-items={alignItems[ts.align]} style:text-align={ts.align}>
+              <div class={["text", { flat: !effects || !ts.shadow }]} style:font-weight={TEXT_WEIGHT[ts.weight]} bind:this={textEl}>{slide.text}</div>
+              {#if footer}<div class="footer">{footer}</div>{/if}
+            </div>
           </div>
         </div>
       {/if}
@@ -286,17 +306,33 @@
     inset: 96px 160px;
     display: flex;
     flex-direction: column;
-    align-items: center;
     justify-content: center;
+  }
+  .block {
+    position: relative;
+    isolation: isolate;
+    width: 100%;
+    max-height: 100%;
+    display: flex;
+    flex-direction: column;
     gap: 40px;
+  }
+  /* Alto contraste: faixa escura de ponta a ponta atrás do texto. */
+  .block.band::before {
+    content: "";
+    position: absolute;
+    z-index: -1;
+    left: -2000px;
+    right: -2000px;
+    top: -40px;
+    bottom: -40px;
+    background: rgba(0, 0, 0, 0.82);
   }
   .text {
     width: 100%;
     max-height: 760px;
     overflow: hidden;
     white-space: pre-line;
-    text-align: center;
-    font-weight: 800;
     line-height: 1.18;
     text-wrap: balance;
     text-shadow: 0 4px 18px rgba(0, 0, 0, 0.55);

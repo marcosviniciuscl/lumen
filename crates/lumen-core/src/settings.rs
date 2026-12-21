@@ -2,6 +2,10 @@
 
 use serde::{Deserialize, Serialize};
 
+use std::collections::BTreeMap;
+
+use crate::pairing::Role;
+use crate::style::TextStyle;
 use crate::{Db, Result};
 
 const SETTING_KEY: &str = "general";
@@ -36,6 +40,127 @@ pub struct GeneralSettings {
     /// Mostra a coluna "Ordem do culto" na tela do operador. Desligado por
     /// padrão: nem toda igreja monta o culto com antecedência.
     pub show_service: bool,
+    /// Como o texto aparece no telão (Texto e slides).
+    pub text: TextStyle,
+    /// Slide vazio no fim de cada música (o telão limpa sozinho ao passar).
+    pub song_blank_end: bool,
+    /// Vídeo que não repete fica no último quadro ao terminar (senão some).
+    pub video_end_hold: bool,
+    /// O que os celulares podem fazer (Controle remoto).
+    pub remote: RemoteSettings,
+    pub network: NetworkSettings,
+    pub backup: BackupSettings,
+    pub controls: Controls,
+    pub log_level: LogLevel,
+}
+
+/// Controle remoto (prancha 13c).
+#[derive(Debug, Clone, PartialEq, Serialize, Deserialize)]
+#[serde(default)]
+pub struct RemoteSettings {
+    /// Celulares podem enviar fotos, vídeos e músicas.
+    pub allow_upload: bool,
+    /// Um aparelho pode pausar/parar a mídia que outro pôs no ar.
+    pub control_others: bool,
+    /// Avisa quem pôs a mídia no ar quando outro aparelho mexe nela.
+    pub notify_sender: bool,
+    /// Desligado: o operador aprova cada mídia do celular antes do telão.
+    pub project_without_approval: bool,
+    /// Dias que a mídia enviada pelo celular fica guardada (0 = sempre).
+    pub keep_days: u32,
+    /// Função de quem parear daqui em diante (e dos que seguem o padrão).
+    pub default_role: Role,
+}
+
+impl Default for RemoteSettings {
+    fn default() -> Self {
+        Self {
+            allow_upload: true,
+            control_others: true,
+            notify_sender: true,
+            project_without_approval: true,
+            keep_days: 30,
+            default_role: Role::Operator,
+        }
+    }
+}
+
+/// Servidor de rede (Desempenho e rede).
+#[derive(Debug, Clone, PartialEq, Serialize, Deserialize)]
+#[serde(default)]
+pub struct NetworkSettings {
+    pub port: u16,
+    /// Anuncia o computador na rede (o app acha sozinho).
+    pub mdns: bool,
+    /// Endereço deste computador mostrado nos QR codes (`None` = automático).
+    pub interface: Option<String>,
+}
+
+impl Default for NetworkSettings {
+    fn default() -> Self {
+        Self { port: 7070, mdns: true, interface: None }
+    }
+}
+
+/// Cópia de segurança (Backup e sincronização).
+#[derive(Debug, Clone, PartialEq, Serialize, Deserialize)]
+#[serde(default)]
+pub struct BackupSettings {
+    /// Faz uma cópia por dia, ao abrir o programa.
+    pub auto: bool,
+    /// Pasta das cópias automáticas (ex.: dentro do Google Drive ou Dropbox).
+    pub dir: Option<String>,
+    /// Quantas cópias automáticas guardar.
+    pub keep: u8,
+    /// Leva também fotos, vídeos e músicas (pode ficar grande).
+    pub include_media: bool,
+}
+
+impl Default for BackupSettings {
+    fn default() -> Self {
+        Self { auto: false, dir: None, keep: 10, include_media: false }
+    }
+}
+
+/// Atalhos de teclado e controle MIDI (pedaleira, teclado, mesa).
+#[derive(Debug, Clone, Default, PartialEq, Serialize, Deserialize)]
+#[serde(default)]
+pub struct Controls {
+    /// Ação → tecla (`KeyboardEvent.code` com modificadores, ex.: "Ctrl+KeyK").
+    /// Ações que não estão aqui usam a tecla padrão.
+    pub keys: BTreeMap<String, String>,
+    /// Mensagem MIDI → ação.
+    pub midi: Vec<MidiBinding>,
+    /// Aparelho MIDI escolhido (`None` = todos).
+    pub midi_device: Option<String>,
+}
+
+#[derive(Debug, Clone, PartialEq, Eq, Serialize, Deserialize)]
+pub struct MidiBinding {
+    /// "note:<canal>:<nota>", "cc:<canal>:<controle>" ou "pc:<canal>:<programa>".
+    pub message: String,
+    pub action: String,
+}
+
+/// Quanto o programa anota no arquivo de registro.
+#[derive(Debug, Clone, Copy, PartialEq, Eq, Default, Serialize, Deserialize)]
+#[serde(rename_all = "snake_case")]
+pub enum LogLevel {
+    Errors,
+    #[default]
+    Normal,
+    Verbose,
+}
+
+impl LogLevel {
+    /// Filtro do `tracing` (o `RUST_LOG` do ambiente ganha, se houver).
+    pub fn filter(self) -> &'static str {
+        match self {
+            LogLevel::Errors => "warn",
+            LogLevel::Normal => "info",
+            LogLevel::Verbose => "debug,wgpu_core=info,wgpu_hal=info,naga=info,cosmic_text=info,hyper=info,tungstenite=info",
+        }
+    }
 }
 
 impl Default for GeneralSettings {
@@ -49,6 +174,14 @@ impl Default for GeneralSettings {
             theme: Theme::Dark,
             setup_done: false,
             show_service: false,
+            text: TextStyle::default(),
+            song_blank_end: false,
+            video_end_hold: false,
+            remote: RemoteSettings::default(),
+            network: NetworkSettings::default(),
+            backup: BackupSettings::default(),
+            controls: Controls::default(),
+            log_level: LogLevel::default(),
         }
     }
 }

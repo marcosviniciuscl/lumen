@@ -1,0 +1,26 @@
+[package]
+name = "lumen-render"
+description = "Renderizador nativo dos telões (wgpu + libmpv)"
+version.workspace = true
+edition.workspace = true
+license.workspace = true
+
+[dependencies]
+lumen-core.workspace = true
+tracing.workspace = true
+anyhow.workspace = true
+wgpu = "31.0.1"
+cosmic-text = "0.19.0"
+tiny-skia = "0.12.0"
+libloading = "0.9.1"
+bytemuck = { version = "1.25.2", features = ["derive"] }
+image = { version = "0.25.10", default-features = false, features = ["jpeg", "png", "webp", "gif"] }
+qrcode = { version = "0.15.0", default-features = false }
+pollster = "1.0.3"
+chrono = { version = "0.4.46", default-features = false, features = ["clock", "std"] }
+
+[dev-dependencies]
+image = { version = "0.25.10", default-features = false, features = ["png"] }
+
+[target.'cfg(unix)'.dependencies]
+libc = "0.2"

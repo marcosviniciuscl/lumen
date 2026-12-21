@@ -2,6 +2,7 @@
   // Letra/versículo por cima da câmera no OBS (fonte "Navegador", fundo
   // transparente). Endereço: /overlay/letra?estilo=faixa|legenda|centro|canto
   import { live } from "../live.svelte";
+  import { visibleFooter } from "../settings";
 
   let { estilo = null, nome = null, embedded = false }: { estilo?: string | null; nome?: boolean | null; embedded?: boolean } = $props();
   const params = new URLSearchParams(location.search || location.hash.split("?")[1] || "");
@@ -26,7 +27,7 @@
       {#if show && slide}
         <div class={["box", style]}>
           <div class="txt">{slide.text}</div>
-          {#if slide.footer}<div class="ref">{slide.footer}</div>{/if}
+          {#if visibleFooter(slide, live.general?.text)}<div class="ref">{visibleFooter(slide, live.general?.text)}</div>{/if}
         </div>
       {/if}
     {/key}

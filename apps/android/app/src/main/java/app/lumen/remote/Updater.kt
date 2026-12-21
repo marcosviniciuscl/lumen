@@ -156,7 +156,7 @@ class UpdateReceiver : BroadcastReceiver() {
             PackageInstaller.STATUS_SUCCESS -> Updater.onInstalled(context)
             PackageInstaller.STATUS_FAILURE_CONFLICT, PackageInstaller.STATUS_FAILURE_INCOMPATIBLE -> fail(
                 context,
-                "Não deu para atualizar: o app do computador foi assinado com outra chave. Desinstale e instale pelo QR de Ajustes › Celular.",
+                "Não deu para atualizar: o app do computador foi assinado com outra chave. Desinstale e instale pelo QR de Configurações › Controle remoto.",
             )
             // Tocou em "Cancelar" na confirmação do Android.
             PackageInstaller.STATUS_FAILURE_ABORTED -> Updater.install.value = Updater.Install.Idle

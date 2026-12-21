@@ -44,7 +44,7 @@ fun PairScreen(client: LumenClient) {
     ) {
         Text("Autorizar este celular", fontSize = 22.sp, fontWeight = FontWeight.Bold)
         Text(
-            "No computador, abra Ajustes › Celular e digite aqui o código de 4 números. " +
+            "No computador, abra Configurações › Controle remoto e digite aqui o código de 4 números. " +
                 "É só na primeira vez: depois o celular fica autorizado.",
             color = C.mu,
         )

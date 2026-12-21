@@ -47,6 +47,7 @@ private enum class Tab(val label: String, val icon: ImageVector) {
 fun ControlScreen(client: LumenClient, onDisconnect: () -> Unit, onUseAsScreen: (String) -> Unit, onCamera: () -> Unit) {
     val state by client.state.collectAsStateWithLifecycle()
     val error by client.errors.collectAsStateWithLifecycle()
+    val notice by client.notices.collectAsStateWithLifecycle()
     val needsPin by client.needsPin.collectAsStateWithLifecycle()
     var tab by rememberSaveable { mutableStateOf(Tab.Live) }
     val outputs by client.outputs.collectAsStateWithLifecycle()
@@ -61,6 +62,12 @@ fun ControlScreen(client: LumenClient, onDisconnect: () -> Unit, onUseAsScreen: 
         error?.let {
             snack.showSnackbar(it)
             client.clearError()
+        }
+    }
+    LaunchedEffect(notice) {
+        notice?.let {
+            client.clearNotice()
+            snack.showSnackbar(it)
         }
     }
 

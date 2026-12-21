@@ -17,6 +17,7 @@ import kotlinx.serialization.json.JsonElement
 import kotlinx.serialization.json.JsonObject
 import kotlinx.serialization.json.JsonPrimitive
 import kotlinx.serialization.json.buildJsonObject
+import kotlinx.serialization.json.contentOrNull
 import kotlinx.serialization.decodeFromString
 import kotlinx.serialization.json.decodeFromJsonElement
 import kotlinx.serialization.json.jsonObject
@@ -73,6 +74,12 @@ class LumenClient(
     val pairError: StateFlow<String?> = _pairError.asStateFlow()
     private val _errors = MutableStateFlow<String?>(null)
     val errors: StateFlow<String?> = _errors.asStateFlow()
+    /** Avisos do computador que não são erro (ex.: "Enviado. Vai ao ar quando o computador aprovar."). */
+    private val _notices = MutableStateFlow<String?>(null)
+    val notices: StateFlow<String?> = _notices.asStateFlow()
+    /** Função deste aparelho, definida no computador (admin, operator, musician, preacher, display). */
+    private val _role = MutableStateFlow<String?>(null)
+    val role: StateFlow<String?> = _role.asStateFlow()
 
     private val _rtt = MutableStateFlow<Long?>(null)
     /** Atraso da conexão (ida e volta, ms), para o selo "● 8 ms". */
@@ -190,7 +197,9 @@ class LumenClient(
                 val required = msg["required"]?.jsonPrimitive?.content == "true"
                 val paired = msg["paired"]?.jsonPrimitive?.content == "true"
                 _needsPin.value = required && !paired
+                _role.value = msg["role"]?.jsonPrimitive?.contentOrNull
             }
+            "notice" -> _notices.value = msg["text"]?.jsonPrimitive?.content
             "paired" -> {
                 val t = msg["token"]!!.jsonPrimitive.content
                 token = t
@@ -219,6 +228,10 @@ class LumenClient(
 
     fun clearError() {
         _errors.value = null
+    }
+
+    fun clearNotice() {
+        _notices.value = null
     }
 
     /** Manda um comando (ex.: `cmd("next")`). */

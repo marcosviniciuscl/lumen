@@ -12,7 +12,8 @@
 //! ```
 //!
 //! Seções entre colchetes viram o rótulo do slide. Dentro de uma seção, linhas
-//! em branco separam slides, e blocos maiores que `max_lines` são divididos.
+//! em branco separam slides, e blocos maiores que `max_lines` são divididos
+//! em partes do mesmo tamanho (5 linhas com máximo 4 viram 3 + 2, não 4 + 1).
 
 use crate::model::Slide;
 
@@ -25,13 +26,13 @@ pub fn to_slides(lyrics: &str, max_lines: usize) -> Vec<Slide> {
     let mut block: Vec<&str> = Vec::new();
 
     let flush = |label: &str, block: &mut Vec<&str>, slides: &mut Vec<Slide>| {
-        for chunk in block.chunks(max_lines) {
-            slides.push(Slide {
-                label: if label.is_empty() { "Slide".into() } else { label.to_string() },
-                text: chunk.join("\n"),
-                footer: None,
-                image: None,
-            });
+        if block.is_empty() {
+            return;
+        }
+        let parts = block.len().div_ceil(max_lines);
+        let size = block.len().div_ceil(parts);
+        for chunk in block.chunks(size) {
+            slides.push(Slide::new(if label.is_empty() { "Slide" } else { label }, chunk.join("\n")));
         }
         block.clear();
     };
@@ -62,8 +63,16 @@ mod tests {
         let got: Vec<_> = s.iter().map(|s| (s.label.as_str(), s.text.as_str())).collect();
         assert_eq!(
             got,
-            vec![("Verso 1", "a\nb"), ("Verso 1", "c"), ("Coro", "d\ne\nf\ng"), ("Coro", "h")]
+            vec![("Verso 1", "a\nb"), ("Verso 1", "c"), ("Coro", "d\ne\nf"), ("Coro", "g\nh")]
         );
+    }
+
+    #[test]
+    fn long_blocks_split_evenly() {
+        let s = to_slides("1\n2\n3\n4\n5", 4);
+        let got: Vec<_> = s.iter().map(|s| s.text.as_str()).collect();
+        assert_eq!(got, vec!["1\n2\n3", "4\n5"]);
+        assert_eq!(to_slides("1\n2\n3\n4\n5\n6\n7", usize::MAX).len(), 1, "livre não divide");
     }
 
     #[test]

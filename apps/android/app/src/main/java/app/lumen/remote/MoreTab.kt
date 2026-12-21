@@ -62,6 +62,7 @@ fun MoreTab(
     onBible: (() -> Unit)? = null,
 ) {
     var page by rememberSaveable { mutableStateOf("") }
+    val role by client.role.collectAsStateWithLifecycle()
     if (page == "screen") {
         ScreenSetup(client, onBack = { page = "" }, onStart = onUseAsScreen)
         return
@@ -81,7 +82,8 @@ fun MoreTab(
                 s.stage.message?.let { "Na tela dele: ${it.text}" } ?: "Enviar alerta discreto",
             ) { message = true }
             MenuRow(Icons.Outlined.Sensors, C.live, "Câmera do celular", "Transmitir para o telão e para a transmissão") { onCamera() }
-            MenuRow(Icons.Filled.LinkOff, C.mu, "Trocar de computador", "Conectado a ${client.host.name}") { onDisconnect() }
+            MenuRow(Icons.Filled.LinkOff, C.mu, "Trocar de computador",
+                listOfNotNull("Conectado a ${client.host.name}", roleLabel(role)?.let { "função: $it" }).joinToString(" · ")) { onDisconnect() }
             Text(
                 "Lumen Remote ${BuildConfig.VERSION_NAME}", color = C.dim, fontSize = 12.sp,
                 modifier = Modifier.fillMaxWidth().padding(top = 8.dp), textAlign = androidx.compose.ui.text.style.TextAlign.Center,

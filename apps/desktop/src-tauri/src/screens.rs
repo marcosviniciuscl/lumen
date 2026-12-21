@@ -30,14 +30,8 @@ fn id_from_label(label: &str) -> Option<String> {
 /// Sem monitor, ou se for o monitor onde está o operador (tela cheia ali
 /// cobriria o operador e prenderia o usuário), abre numa janela comum.
 /// Devolve `true` quando ficou em tela cheia.
-pub fn open_window(app: &AppHandle, label: &str, route: &str, title: &str, mut target: Option<Monitor>) -> CmdResult<bool> {
-    if let (Some(m), Some(main)) = (&target, app.get_webview_window("main")) {
-        if let Ok(Some(op)) = main.current_monitor() {
-            if op.position() == m.position() && op.size() == m.size() {
-                target = None;
-            }
-        }
-    }
+pub fn open_window(app: &AppHandle, label: &str, route: &str, title: &str, target: Option<Monitor>) -> CmdResult<bool> {
+    let target = not_operator(app, target);
     let window = match app.get_webview_window(label) {
         Some(w) => w,
         None => WebviewWindowBuilder::new(app, label, WebviewUrl::App(format!("index.html#{route}").into()))
@@ -67,6 +61,46 @@ pub fn open_window(app: &AppHandle, label: &str, route: &str, title: &str, mut t
     Ok(fullscreen)
 }
 
+/// O monitor do operador não serve: tela cheia ali o cobriria.
+fn not_operator(app: &AppHandle, target: Option<Monitor>) -> Option<Monitor> {
+    if let (Some(m), Some(main)) = (&target, app.get_webview_window("main")) {
+        if let Ok(Some(op)) = main.current_monitor() {
+            if op.position() == m.position() && op.size() == m.size() {
+                return None;
+            }
+        }
+    }
+    target
+}
+
+/// Abre a saída: telão HDMI de apresentação no renderizador nativo
+/// (wgpu + libmpv); as outras, ou se o nativo falhar, na versão web.
+pub fn show(app: &AppHandle, cfg: &OutputConfig, target: Option<Monitor>) -> CmdResult<bool> {
+    let label = label_for(&cfg.id);
+    let title = format!("Lumen — {}", cfg.name);
+    let st = app.state::<AppState>();
+    let perf = PerfSettings::load(&st.engine.db()).ok().flatten().unwrap_or_default();
+    if crate::native::wants_native(cfg, &perf) {
+        let target = not_operator(app, target.clone()).map(|m| crate::native::Target {
+            name: m.name().cloned(),
+            position: (m.position().x, m.position().y),
+        });
+        match crate::native::open(app, cfg, &title, target) {
+            Ok(full) => {
+                // Estava na versão web: fecha aquela janela.
+                if let Some(w) = app.get_webview_window(&label) {
+                    let _ = w.close();
+                }
+                return Ok(full);
+            }
+            Err(e) => tracing::warn!("telão nativo indisponível ({e}); usando a versão web"),
+        }
+    }
+    app.state::<crate::native::Native>().close(&cfg.id);
+    let route = if cfg.id == "main" { "/output".to_string() } else { format!("/output/{}", cfg.id) };
+    open_window(app, &label, &route, &title, target)
+}
+
 fn monitor_named(app: &AppHandle, name: Option<&str>) -> CmdResult<Option<Monitor>> {
     let Some(name) = name else { return Ok(None) };
     Ok(app
@@ -78,7 +112,7 @@ fn monitor_named(app: &AppHandle, name: Option<&str>) -> CmdResult<Option<Monito
         .map(|(_, m)| m))
 }
 
-fn outputs(st: &AppState) -> Vec<OutputConfig> {
+pub(crate) fn outputs(st: &AppState) -> Vec<OutputConfig> {
     let db = st.engine.db();
     let mut list = stage::load_outputs(&db).unwrap_or_else(|_| vec![OutputConfig::default()]);
     // O telão principal continua usando o monitor das configurações gerais.
@@ -115,6 +149,7 @@ pub fn set_outputs(app: AppHandle, list: Vec<OutputConfig>) -> CmdResult<Vec<Out
         if let Some(w) = app.get_webview_window(&label_for(&old.id)) {
             let _ = w.close();
         }
+        app.state::<crate::native::Native>().close(&old.id);
     }
     let now = outputs(&st);
     app.emit("outputs", &now).map_err(err)?;
@@ -124,7 +159,7 @@ pub fn set_outputs(app: AppHandle, list: Vec<OutputConfig>) -> CmdResult<Vec<Out
 
 #[derive(Serialize)]
 pub struct NetworkInfo {
-    /// Servidor de rede ligado (Ajustes › Celular).
+    /// Servidor de rede ligado (Configurações › Controle remoto).
     running: bool,
     /// Endereço para digitar no navegador da TV, ex.: http://192.168.0.10:7070
     base_url: Option<String>,
@@ -215,7 +250,13 @@ pub fn screen_url(base: &str, id: &str) -> String {
 /// Ids das saídas com janela aberta.
 #[tauri::command]
 pub fn open_screens(app: AppHandle) -> Vec<String> {
-    app.webview_windows().keys().filter_map(|l| id_from_label(l)).collect()
+    let mut ids: Vec<String> = app.webview_windows().keys().filter_map(|l| id_from_label(l)).collect();
+    for id in app.state::<crate::native::Native>().ids() {
+        if !ids.contains(&id) {
+            ids.push(id);
+        }
+    }
+    ids
 }
 
 #[tauri::command]
@@ -223,7 +264,7 @@ pub fn open_screen(app: AppHandle, id: String) -> CmdResult<bool> {
     let st = app.state::<AppState>();
     let cfg = outputs(&st).into_iter().find(|o| o.id == id).ok_or("saída não encontrada")?;
     let label = label_for(&id);
-    if app.get_webview_window(&label).is_none() {
+    if app.get_webview_window(&label).is_none() && !app.state::<crate::native::Native>().is_open(&id) {
         let max = PerfSettings::load(&st.engine.db()).ok().flatten().map(|p| p.max_outputs).unwrap_or(8);
         if open_screens(app.clone()).len() >= usize::from(max.max(1)) {
             return Err(format!(
@@ -231,13 +272,13 @@ pub fn open_screen(app: AppHandle, id: String) -> CmdResult<bool> {
             ));
         }
     }
-    let route = if id == "main" { "/output".to_string() } else { format!("/output/{id}") };
     let target = monitor_named(&app, cfg.monitor.as_deref())?;
-    open_window(&app, &label, &route, &format!("Lumen — {}", cfg.name), target)
+    show(&app, &cfg, target)
 }
 
 #[tauri::command]
 pub fn close_screen(app: AppHandle, id: String) -> CmdResult<()> {
+    app.state::<crate::native::Native>().close(&id);
     if let Some(w) = app.get_webview_window(&label_for(&id)) {
         w.close().map_err(err)?;
     }

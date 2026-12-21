@@ -1,0 +1,213 @@
+//! Desenha o telão fora da tela (sem janela) e confere os pixels.
+//! Precisa de uma placa de vídeo (ou do Vulkan por software, lavapipe);
+//! sem nenhuma, os testes avisam e passam.
+//!
+//! `LUMEN_RENDER_PNG=pasta` grava cada quadro em PNG para olhar.
+
+use std::sync::Arc;
+
+use lumen_core::model::{Alert, Background, LiveState, OutputMode, Slide, Transition};
+use lumen_render::{Gpu, Output, Settings};
+
+fn gpu() -> Option<Arc<Gpu>> {
+    match Gpu::new(lumen_render::instance(), None) {
+        Ok(g) => Some(Arc::new(g)),
+        Err(e) => {
+            eprintln!("sem placa de vídeo, pulando: {e}");
+            None
+        }
+    }
+}
+
+fn output(gpu: Arc<Gpu>) -> Output {
+    let mut o = Output::new(gpu, Settings { church: "Igreja Esperança".into(), ..Settings::default() }, Box::new(|_| None));
+    o.resize(960, 540);
+    o
+}
+
+fn state() -> LiveState {
+    let mut st = LiveState { transition: Transition::Cut, ..Default::default() };
+    st.wallpaper = Background::Gradient { from: "#141B3A".into(), to: "#3B1F52".into() };
+    st.live_slide = Some(Slide {
+        label: "Coro".into(),
+        text: "Te louvarei\nno vale ou no monte".into(),
+        footer: Some("TE LOUVAREI · MINISTÉRIO IPIRANGA".into()),
+        image: None,
+        footer_kind: Default::default(),
+    });
+    st
+}
+
+fn px(img: &[u8], w: u32, x: u32, y: u32) -> [u8; 4] {
+    let i = ((y * w + x) * 4) as usize;
+    [img[i], img[i + 1], img[i + 2], img[i + 3]]
+}
+
+fn save(name: &str, img: &[u8], w: u32, h: u32) {
+    if let Ok(dir) = std::env::var("LUMEN_RENDER_PNG") {
+        let p = std::path::Path::new(&dir).join(format!("{name}.png"));
+        image::save_buffer(&p, img, w, h, image::ExtendedColorType::Rgba8).unwrap();
+    }
+}
+
+#[test]
+fn slide_text_over_gradient() {
+    let Some(g) = gpu() else { return };
+    let mut o = output(g);
+    o.set_state(state());
+    let img = o.render_rgba();
+    save("slide", &img, 960, 540);
+    // Canto de cima à esquerda: começo do degradê (#141B3A).
+    let c = px(&img, 960, 2, 2);
+    assert!((c[0] as i32 - 0x14).abs() < 12 && (c[2] as i32 - 0x3a).abs() < 12, "degradê: {c:?}");
+    // No meio tem letra branca.
+    let bright = (200..340).flat_map(|y| (200..760).map(move |x| (x, y))).filter(|&(x, y)| px(&img, 960, x, y)[0] > 230).count();
+    assert!(bright > 500, "texto branco no meio: {bright} pixels");
+}
+
+#[test]
+fn black_hides_everything_and_logo_shows_church() {
+    let Some(g) = gpu() else { return };
+    let mut o = output(g);
+    let mut st = state();
+    st.mode = OutputMode::Black;
+    o.set_state(st.clone());
+    let img = o.render_rgba();
+    assert!(img.chunks(4).all(|p| p[0] < 3 && p[1] < 3 && p[2] < 3), "tela preta");
+    st.mode = OutputMode::Logo;
+    o.set_state(st);
+    let img = o.render_rgba();
+    save("logo", &img, 960, 540);
+    // A marca roxa no centro.
+    let c = px(&img, 960, 480, 220);
+    assert!(c[2] > 150 && c[0] > 70, "marca roxa: {c:?}");
+}
+
+#[test]
+fn alert_bar_at_the_bottom() {
+    let Some(g) = gpu() else { return };
+    let mut o = output(g);
+    let mut st = state();
+    st.alert = Some(Alert { text: "Mãe do Pedro, comparecer ao berçário".into() });
+    o.set_state(st);
+    let img = o.render_rgba();
+    save("aviso", &img, 960, 540);
+    // A etiqueta amarela "AVISO" à esquerda da faixa.
+    let tag = (500..535).flat_map(|y| (24..70).map(move |x| (x, y))).filter(|&(x, y)| {
+        let p = px(&img, 960, x, y);
+        p[0] > 220 && p[1] > 150 && p[2] < 120
+    });
+    assert!(tag.count() > 50, "etiqueta do aviso");
+}
+
+#[test]
+fn letterbox_on_a_4_3_screen() {
+    let Some(g) = gpu() else { return };
+    let mut o = output(g);
+    o.resize(800, 600);
+    o.set_state(state());
+    let img = o.render_rgba();
+    // Faixa preta em cima (o quadro 16:9 fica no meio).
+    let c = px(&img, 800, 400, 10);
+    assert!(c[0] < 3 && c[1] < 3 && c[2] < 3, "faixa preta: {c:?}");
+}
+
+/// Vídeo pela libmpv: gera um vídeo colorido com o ffmpeg e confere que os
+/// quadros chegam ao telão. Sem libmpv ou ffmpeg, avisa e passa.
+#[test]
+fn video_frames_from_libmpv() {
+    use lumen_core::model::{MediaRef, Playback};
+    let Some(g) = gpu() else { return };
+    if lumen_render::mpv::api().is_none() {
+        eprintln!("sem libmpv, pulando");
+        return;
+    }
+    let dir = tempdir();
+    let file = dir.join("barras.mp4");
+    let ok = std::process::Command::new("ffmpeg")
+        .args(["-hide_banner", "-loglevel", "error", "-f", "lavfi", "-i", "testsrc2=size=640x360:rate=30", "-t", "3", "-pix_fmt", "yuv420p", "-y"])
+        .arg(&file)
+        .status()
+        .map(|s| s.success())
+        .unwrap_or(false);
+    if !ok {
+        eprintln!("sem ffmpeg, pulando");
+        return;
+    }
+    let mut o = Output::new(g, Settings { media_dir: dir.clone(), ..Settings::default() }, Box::new(|_| None));
+    o.resize(960, 540);
+    let mut st = state();
+    st.live_slide = None;
+    st.live_media = Some(MediaRef {
+        id: 1,
+        kind: lumen_core::MediaKind::Video,
+        file: "barras.mp4".into(),
+        thumb: None,
+        looped: true,
+        duration_ms: 3000,
+        name: "Barras".into(),
+    });
+    st.playback = Playback { playing: true, position_ms: 0, at_ms: lumen_core::engine::now_ms(), volume: 100, muted: true };
+    o.set_state(st);
+    let start = std::time::Instant::now();
+    let mut colorful = 0;
+    let mut img = vec![];
+    while start.elapsed() < std::time::Duration::from_secs(5) && colorful < 2000 {
+        img = o.render_rgba();
+        colorful = img.chunks(4).filter(|p| {
+            let (mx, mn) = (p[0].max(p[1]).max(p[2]), p[0].min(p[1]).min(p[2]));
+            mx as i32 - mn as i32 > 80
+        }).count();
+        std::thread::sleep(std::time::Duration::from_millis(30));
+    }
+    save("video", &img, 960, 540);
+    assert!(colorful >= 2000, "quadros do vídeo na tela ({colorful} pixels coloridos)");
+}
+
+fn tempdir() -> std::path::PathBuf {
+    let d = std::env::temp_dir().join(format!("lumen-render-{}", std::process::id()));
+    std::fs::create_dir_all(&d).unwrap();
+    d
+}
+
+/// A transparência da cor vale no texto (o rodapé fica a 75%).
+#[test]
+fn text_color_alpha_is_applied() {
+    let Some(g) = gpu() else { return };
+    let mut o = output(g);
+    let mut st = state();
+    st.wallpaper = Background::Color { color: "#000000".into() };
+    st.live_slide = Some(Slide::new("x", ""));
+    st.live_slide.as_mut().unwrap().text = "█".into();
+    st.live_slide.as_mut().unwrap().footer = Some("██████".into());
+    o.set_state(st);
+    let img = o.render_rgba();
+    save("alfa", &img, 960, 540);
+    let max_in = |y0: u32, y1: u32| (y0..y1).flat_map(|y| (0..960).map(move |x| (x, y))).map(|(x, y)| px(&img, 960, x, y)[0]).max().unwrap();
+    // O bloco do texto (branco cheio) fica no meio; o do rodapé, logo abaixo.
+    let text = max_in(200, 290);
+    let foot = max_in(300, 360);
+    assert!(text > 245, "texto: {text}");
+    assert!((170..215).contains(&foot), "rodapé a 75%: {foot}");
+}
+
+#[test]
+fn text_style_moves_text_to_the_bottom_with_band() {
+    use lumen_core::style::{TextPreset, TextPosition, TextStyle};
+    let Some(g) = gpu() else { return };
+    let set = Settings {
+        text: TextStyle { position: TextPosition::Bottom, contrast: true, ..TextStyle::preset(TextPreset::Broadcast) },
+        ..Default::default()
+    };
+    let mut o = Output::new(g, set, Box::new(|_| None));
+    o.resize(960, 540);
+    o.set_state(state());
+    let img = o.render_rgba();
+    save("estilo-rodape", &img, 960, 540);
+    let white = |y0: u32, y1: u32| (y0..y1).flat_map(|y| (100..860).map(move |x| (x, y))).filter(|&(x, y)| px(&img, 960, x, y)[0] > 230).count();
+    assert!(white(60, 260) < 50, "nada de texto em cima: {}", white(60, 260));
+    assert!(white(330, 500) > 300, "texto embaixo: {}", white(330, 500));
+    // Faixa escura atrás do texto (alto contraste), sem a cor do degradê.
+    let band = px(&img, 960, 20, 420);
+    assert!(band[0] < 30 && band[2] < 40, "faixa escura: {band:?}");
+}

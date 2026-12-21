@@ -19,6 +19,7 @@ pub mod reference;
 pub mod scenes;
 pub mod settings;
 pub mod song;
+pub mod style;
 pub mod stage;
 pub mod text;
 
@@ -29,6 +30,7 @@ pub use model::*;
 pub use pairing::Pairing;
 pub use perf::{PerfSettings, Profile};
 pub use settings::GeneralSettings;
+pub use style::TextStyle;
 pub use stage::{OutputConfig, OutputLayers, OutputRole, ServiceStats, Stage, StageMessage, Timer};
 
 #[derive(Debug, thiserror::Error)]

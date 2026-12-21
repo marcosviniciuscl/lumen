@@ -64,7 +64,7 @@ fun NetImage(url: String?, modifier: Modifier = Modifier, scale: ContentScale = 
 
 /** Miniatura do que está no telão (texto por cima da mídia, aviso, modos). */
 @Composable
-fun StagePreview(host: Host, s: LiveState, modifier: Modifier = Modifier) {
+fun StagePreview(host: Host, s: LiveState, style: SlideStyle, modifier: Modifier = Modifier) {
     val visual = s.liveMedia?.takeIf { it.kind != "audio" }
     val showMedia = visual != null && (s.mode == "normal" || s.mode == "clear")
     val text = s.liveSlide?.text?.takeIf { s.mode == "normal" && it.isNotBlank() }
@@ -103,7 +103,7 @@ fun StagePreview(host: Host, s: LiveState, modifier: Modifier = Modifier) {
                             fontSize = minOf(byWidth, byHeight, 26f).coerceAtLeast(9f).sp,
                             lineHeight = (minOf(byWidth, byHeight, 26f).coerceAtLeast(9f) * 1.2f).sp,
                         )
-                        s.liveSlide?.footer?.let {
+                        s.liveSlide?.visibleFooter(style)?.let {
                             Text(it, color = Color.White.copy(alpha = 0.75f), fontSize = 10.sp, modifier = Modifier.padding(top = 6.dp))
                         }
                     }

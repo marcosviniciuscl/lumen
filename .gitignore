@@ -11,3 +11,6 @@ biblia_13V.sql
 # APK copiado por scripts/android-app.sh
 apps/desktop/src-tauri/android/*.apk
 apps/desktop/src-tauri/android/output-metadata.json
+
+# Bibliotecas baixadas para empacotar (libmpv etc.)
+apps/desktop/src-tauri/vendor/

@@ -118,7 +118,7 @@ pub async fn import_presentation(app: AppHandle, path: String, mode: String) -> 
             texts
                 .iter()
                 .enumerate()
-                .map(|(i, t)| Slide { label: label_of(t, i + 1), text: t.clone(), footer: None, image: None })
+                .map(|(i, t)| Slide::new(label_of(t, i + 1), t.clone()))
                 .collect()
         } else {
             tools.push("pdftoppm");
@@ -147,7 +147,7 @@ pub async fn import_presentation(app: AppHandle, path: String, mode: String) -> 
                 .enumerate()
                 .map(|(i, f)| {
                     let t = texts.get(i).cloned().unwrap_or_default();
-                    Slide { label: label_of(&t, i + 1), text: String::new(), footer: None, image: Some(format!("{folder}/{f}")) }
+                    Slide { image: Some(format!("{folder}/{f}")), ..Slide::new(label_of(&t, i + 1), "") }
                 })
                 .collect()
         };

@@ -1,0 +1,1216 @@
+//! O telão: monta as camadas a partir do estado ao vivo, igual ao
+//! `SlideView` da interface web (mesmas medidas, no quadro 1920×1080).
+//!
+//! Pilha, de baixo para cima:
+//!   nível 0  papel de parede
+//!   nível 1  câmera ou foto/vídeo
+//!   logo (F3), slide em imagem (apresentação importada)
+//!   nível 2  texto (letra, Bíblia), com véu escuro se houver mídia
+//!   relógio, interativos (contagem, quiz, sorteio), aviso
+//!   dica "Fechar telão" quando o mouse mexe
+
+use std::collections::HashMap;
+use std::path::{Path, PathBuf};
+use std::sync::mpsc;
+use std::sync::Arc;
+use std::time::{Duration, Instant};
+
+use lumen_core::interactive::{Interactive, Showing};
+use lumen_core::model::{Background, LiveState, MediaRef, OutputMode, Playback, Slide, Transition};
+use lumen_core::style::{TextAlign, TextPosition, TextStyle};
+use lumen_core::MediaKind;
+use lumen_core::stage::{OutputConfig, OutputLayers};
+
+use crate::gpu::{fit, Compositor, Draw, Fill, Gpu, Tex};
+use crate::mpv::{self, Player, PlayerOptions};
+use crate::paint::{hex, rgba, Canvas};
+use crate::text::{Shadow, Style};
+use cosmic_text::Align;
+use crate::{H, W};
+
+/// Quadros JPEG de uma câmera.
+pub trait FrameSource: Send {
+    /// Quadro novo desde a última chamada.
+    fn poll(&mut self) -> Option<Vec<u8>>;
+}
+
+/// Abre a câmera pelo id (celular ou deste computador).
+pub type CameraOpener = Box<dyn Fn(&str) -> Option<Box<dyn FrameSource>> + Send>;
+
+/// O que o telão precisa saber além do estado ao vivo.
+#[derive(Debug, Clone)]
+pub struct Settings {
+    pub cfg: OutputConfig,
+    /// Fade entre slides (desligado no modo leve).
+    pub transitions: bool,
+    /// Sombra no texto.
+    pub text_effects: bool,
+    /// Fundos em vídeo animados.
+    pub video_backgrounds: bool,
+    pub hw_decode: bool,
+    /// Resolução máxima das camadas (`None` = a da tela).
+    pub max_height: Option<u32>,
+    /// Nome da igreja (tela de logo).
+    pub church: String,
+    pub media_dir: PathBuf,
+    /// Toca o som do vídeo (só o telão principal).
+    pub audible: bool,
+    /// Endereço da votação do quiz (QR no telão).
+    pub quiz_url: Option<String>,
+    /// Escala da tela do sistema (para a dica "Fechar" ter tamanho normal).
+    pub dpi: f32,
+    /// Como o texto aparece (Configurações › Texto e slides).
+    pub text: TextStyle,
+    /// Quadros por segundo no máximo (0 = os do monitor).
+    pub fps: u16,
+    /// Vídeo que não repete fica no último quadro ao terminar.
+    pub end_hold: bool,
+}
+
+impl Default for Settings {
+    fn default() -> Self {
+        Self {
+            cfg: OutputConfig::default(),
+            transitions: true,
+            text_effects: true,
+            video_backgrounds: true,
+            hw_decode: true,
+            max_height: None,
+            church: String::new(),
+            media_dir: PathBuf::new(),
+            audible: false,
+            quiz_url: None,
+            dpi: 1.0,
+            text: TextStyle::default(),
+            fps: 0,
+            end_hold: false,
+        }
+    }
+}
+
+/// Quando desenhar de novo.
+#[derive(Debug, Clone, Copy, PartialEq)]
+pub enum Wake {
+    /// Há animação, vídeo ou câmera: no próximo quadro.
+    Now,
+    In(Duration),
+    /// Nada muda até chegar estado novo.
+    Idle,
+}
+
+// ---------- Transições (fade) ----------
+
+struct Fade {
+    key: String,
+    born: Instant,
+    dying: Option<Instant>,
+    dur: Duration,
+}
+
+/// Uma camada que troca com fade: a nova entra enquanto a antiga sai.
+#[derive(Default)]
+struct Fader {
+    list: Vec<Fade>,
+}
+
+impl Fader {
+    fn set(&mut self, key: Option<String>, now: Instant, dur: Duration) {
+        let alive = self.list.iter().rev().find(|f| f.dying.is_none()).map(|f| f.key.clone());
+        if alive == key {
+            return;
+        }
+        if dur.is_zero() {
+            self.list.clear();
+        }
+        for f in self.list.iter_mut().filter(|f| f.dying.is_none()) {
+            f.dying = Some(now);
+            f.dur = dur;
+        }
+        if let Some(key) = key {
+            let born = if dur.is_zero() { now.checked_sub(Duration::from_secs(1)).unwrap_or(now) } else { now };
+            self.list.push(Fade { key, born, dying: None, dur });
+        }
+    }
+
+    /// Camadas visíveis com a opacidade de agora.
+    fn items(&mut self, now: Instant) -> Vec<(String, f32)> {
+        let op = |f: &Fade| {
+            let d = f.dur.as_secs_f32().max(0.0001);
+            let inn = ((now - f.born).as_secs_f32() / d).clamp(0.0, 1.0);
+            let out = f.dying.map(|t| 1.0 - ((now - t).as_secs_f32() / d).clamp(0.0, 1.0)).unwrap_or(1.0);
+            inn.min(out)
+        };
+        self.list.retain(|f| f.dying.is_none_or(|t| now - t < f.dur));
+        self.list.iter().map(|f| (f.key.clone(), op(f))).collect()
+    }
+
+    fn animating(&self, now: Instant) -> bool {
+        self.list.iter().any(|f| f.dying.is_some() || now - f.born < f.dur)
+    }
+
+    fn keys(&self) -> impl Iterator<Item = &str> {
+        self.list.iter().map(|f| f.key.as_str())
+    }
+}
+
+// ---------- Imagens (carregadas fora da thread de desenho) ----------
+
+struct Decoded {
+    key: String,
+    w: u32,
+    h: u32,
+    rgba: Vec<u8>,
+}
+
+struct Images {
+    tx: mpsc::Sender<(String, PathBuf, u32, u32)>,
+    rx: mpsc::Receiver<Decoded>,
+    ready: HashMap<String, Arc<Tex>>,
+    pending: std::collections::HashSet<String>,
+}
+
+impl Images {
+    fn new() -> Self {
+        let (tx, jobs) = mpsc::channel::<(String, PathBuf, u32, u32)>();
+        let (done, rx) = mpsc::channel();
+        std::thread::Builder::new()
+            .name("lumen-imagens".into())
+            .spawn(move || {
+                for (key, path, mw, mh) in jobs {
+                    let out = match image::open(&path) {
+                        Ok(img) => {
+                            // Reduz para o tamanho da tela (fotos de celular são enormes).
+                            let img = if img.width() > mw || img.height() > mh {
+                                img.resize(mw, mh, image::imageops::FilterType::Triangle)
+                            } else {
+                                img
+                            };
+                            let mut rgba = img.to_rgba8();
+                            premultiply(&mut rgba);
+                            Decoded { key, w: rgba.width(), h: rgba.height(), rgba: rgba.into_raw() }
+                        }
+                        Err(e) => {
+                            tracing::warn!("imagem {}: {e}", path.display());
+                            Decoded { key, w: 1, h: 1, rgba: vec![0; 4] }
+                        }
+                    };
+                    if done.send(out).is_err() {
+                        break;
+                    }
+                }
+            })
+            .expect("thread de imagens");
+        Self { tx, rx, ready: HashMap::new(), pending: Default::default() }
+    }
+
+    /// A textura, se já carregada (senão pede e devolve `None`).
+    fn get(&mut self, path: &Path, max: (u32, u32)) -> Option<Arc<Tex>> {
+        let key = path.to_string_lossy().to_string();
+        if let Some(t) = self.ready.get(&key) {
+            return Some(t.clone());
+        }
+        if self.pending.insert(key.clone()) {
+            let _ = self.tx.send((key, path.to_path_buf(), max.0, max.1));
+        }
+        None
+    }
+
+    fn collect(&mut self, gpu: &Gpu) -> bool {
+        let mut any = false;
+        while let Ok(d) = self.rx.try_recv() {
+            self.pending.remove(&d.key);
+            self.ready.insert(d.key, Arc::new(Tex::from_rgba(gpu, d.w, d.h, &d.rgba)));
+            any = true;
+        }
+        any
+    }
+
+    fn waiting(&self) -> bool {
+        !self.pending.is_empty()
+    }
+
+    /// Esquece as que não estão em uso.
+    fn keep(&mut self, used: &std::collections::HashSet<String>) {
+        if self.ready.len() > 12 {
+            self.ready.retain(|k, _| used.contains(k));
+        }
+    }
+}
+
+fn premultiply(img: &mut image::RgbaImage) {
+    for p in img.pixels_mut() {
+        let a = p[3] as u32;
+        if a < 255 {
+            for k in 0..3 {
+                p[k] = (p[k] as u32 * a / 255) as u8;
+            }
+        }
+    }
+}
+
+// ---------- Vídeo ----------
+
+struct Video {
+    player: Player,
+    /// Uma textura por arquivo: a do vídeo que sai continua com o último quadro.
+    tex: Option<Arc<Tex>>,
+    file: String,
+    last_sync: Instant,
+    pb_key: Option<(bool, u64, u64)>,
+}
+
+impl Video {
+    fn new(api: Arc<mpv::Api>, audio: bool, hwdec: bool) -> Option<Self> {
+        match Player::new(api, &PlayerOptions { audio, hwdec }) {
+            Ok(player) => Some(Self { player, tex: None, file: String::new(), last_sync: Instant::now(), pb_key: None }),
+            Err(e) => {
+                tracing::warn!("player de vídeo: {e}");
+                None
+            }
+        }
+    }
+
+    fn open(&mut self, path: &str, looped: bool) {
+        if self.file != path {
+            if let Err(e) = self.player.load(path, looped) {
+                tracing::warn!("{e}");
+            }
+            self.file = path.to_string();
+            self.tex = None;
+            self.pb_key = None;
+        }
+    }
+
+    /// Acerta play/pausa/posição com o estado ao vivo.
+    fn sync(&mut self, pb: &Playback, looped: bool, duration_ms: u64, audible: bool, now_ms: u64) {
+        let key = (pb.playing, pb.position_ms, pb.at_ms);
+        let expected = |p: &Playback| {
+            let pos = p.position_at(now_ms);
+            if looped && duration_ms > 0 { pos % duration_ms } else { pos }
+        };
+        self.player.set_volume(pb.volume, !audible || pb.muted);
+        let changed = self.pb_key != Some(key);
+        // Tocando, só corrige deriva grande (cada salto engasga o vídeo).
+        let check = pb.playing && self.last_sync.elapsed() > Duration::from_secs(5);
+        if changed || check {
+            let tol = if changed { 400 } else if audible { 3000 } else { 1500 };
+            let want = expected(pb);
+            if let Some(at) = self.player.position_ms() {
+                if at.abs_diff(want) > tol {
+                    self.player.seek_ms(want);
+                }
+            } else if changed {
+                self.player.seek_ms(want);
+            }
+            self.player.set_paused(!pb.playing);
+            self.pb_key = Some(key);
+            self.last_sync = Instant::now();
+        }
+    }
+
+    /// Quadro novo vai para a textura.
+    fn frame(&mut self, gpu: &Gpu, max: (u32, u32)) -> bool {
+        if !self.player.render(max) {
+            return false;
+        }
+        let (w, h) = (self.player.frame_w, self.player.frame_h);
+        if self.tex.is_none() {
+            tracing::info!(
+                "vídeo {}: {}×{} na tela, decodificação {}",
+                self.file.rsplit(['/', '\\']).next().unwrap_or(""),
+                w,
+                h,
+                self.player.get_string("hwdec-current").filter(|h| !h.is_empty() && h != "no").unwrap_or_else(|| "na CPU".into())
+            );
+        }
+        let tex = match &self.tex {
+            Some(t) if t.w == w && t.h == h => t.clone(),
+            _ => {
+                let t = Arc::new(Tex::new(gpu, w, h));
+                self.tex = Some(t.clone());
+                t
+            }
+        };
+        tex.upload(gpu, self.player.frame(), self.player.stride);
+        true
+    }
+
+    fn stop(&mut self) {
+        self.player.stop();
+        self.file.clear();
+        self.tex = None;
+    }
+}
+
+// ---------- Câmera ----------
+
+struct Cam {
+    id: String,
+    src: Box<dyn FrameSource>,
+    tex: Option<Arc<Tex>>,
+}
+
+// ---------- O telão ----------
+
+pub struct Output {
+    comp: Compositor,
+    set: Settings,
+    st: Option<Arc<LiveState>>,
+    cams: CameraOpener,
+    /// Tamanho da janela (pixels) e escala física das camadas.
+    size: (u32, u32),
+    s: f32,
+    images: Images,
+    mpv: Option<Arc<mpv::Api>>,
+    video: Option<Video>,
+    bg_video: Option<Video>,
+    /// O player não abriu: espera antes de tentar de novo.
+    video_failed: Option<Instant>,
+    cam: Option<Cam>,
+    /// Texturas das camadas desenhadas na CPU, por conteúdo.
+    layers: HashMap<String, Arc<Tex>>,
+    /// Textura de cada mídia que está na tela (para o fade de saída).
+    media_tex: HashMap<String, (Arc<Tex>, bool)>,
+    f_cam: Fader,
+    f_media: Fader,
+    f_logo: Fader,
+    f_slideimg: Fader,
+    f_text: Fader,
+    f_it: Fader,
+    f_alert: Fader,
+    hint_until: Option<Instant>,
+}
+
+/// Uma camada desenhada na CPU, identificada pelo conteúdo.
+enum Cpu<'a> {
+    Text { slide: &'a Slide, scrim: bool },
+    Logo,
+    Alert(&'a str),
+    Clock(String),
+    Note,
+    Interactive(Box<ItView>),
+    Hint(String),
+}
+
+impl Output {
+    pub fn new(gpu: Arc<Gpu>, set: Settings, cams: CameraOpener) -> Self {
+        Self {
+            comp: Compositor::new(gpu),
+            set,
+            st: None,
+            cams,
+            size: (W, H),
+            s: 1.0,
+            images: Images::new(),
+            mpv: mpv::api(),
+            video: None,
+            bg_video: None,
+            video_failed: None,
+            cam: None,
+            layers: HashMap::new(),
+            media_tex: HashMap::new(),
+            f_cam: Fader::default(),
+            f_media: Fader::default(),
+            f_logo: Fader::default(),
+            f_slideimg: Fader::default(),
+            f_text: Fader::default(),
+            f_it: Fader::default(),
+            f_alert: Fader::default(),
+            hint_until: None,
+        }
+    }
+
+    /// Há libmpv (vídeo nativo)?
+    pub fn has_video(&self) -> bool {
+        self.mpv.is_some()
+    }
+
+    pub fn set_state(&mut self, st: LiveState) {
+        self.st = Some(Arc::new(st));
+    }
+
+    pub fn set_settings(&mut self, set: Settings) {
+        let reset = set.hw_decode != self.set.hw_decode || set.audible != self.set.audible;
+        let rescale = set.max_height != self.set.max_height;
+        self.set = set;
+        if reset {
+            self.video = None;
+            self.bg_video = None;
+        }
+        if rescale {
+            self.resize(self.size.0, self.size.1);
+        }
+        self.layers.clear();
+    }
+
+    pub fn resize(&mut self, w: u32, h: u32) {
+        self.size = (w.max(1), h.max(1));
+        let mut s = (w as f32 / W as f32).min(h as f32 / H as f32);
+        if let Some(mh) = self.set.max_height {
+            s = s.min(mh as f32 / H as f32);
+        }
+        let s = (s * 100.0).round() / 100.0;
+        if (s - self.s).abs() > 0.001 {
+            self.s = s.max(0.1);
+            self.layers.clear();
+            self.images.ready.clear();
+        }
+    }
+
+    /// O mouse mexeu: mostra a dica de como fechar por 3 s.
+    pub fn mouse_moved(&mut self) {
+        self.hint_until = Some(Instant::now() + Duration::from_secs(3));
+    }
+
+    pub fn hint_visible(&self) -> bool {
+        self.hint_until.is_some_and(|t| Instant::now() < t)
+    }
+
+    fn phys(&self) -> (u32, u32) {
+        ((W as f32 * self.s).round() as u32, (H as f32 * self.s).round() as u32)
+    }
+
+    /// Desenha o quadro em `target`.
+    pub fn render(&mut self, target: &wgpu::TextureView, format: wgpu::TextureFormat) -> Wake {
+        let (draws, wake) = self.frame();
+        let (w, h) = self.size;
+        self.comp.render(target, format, w, h, &draws);
+        wake
+    }
+
+    /// Desenha fora da tela e devolve os pixels (testes).
+    pub fn render_rgba(&mut self) -> Vec<u8> {
+        let (draws, _) = self.frame();
+        let (w, h) = self.size;
+        self.comp.render_to_rgba(w, h, &draws)
+    }
+
+    /// Monta as camadas de agora.
+    pub fn frame(&mut self) -> (Vec<Draw>, Wake) {
+        let gpu = self.comp.gpu().clone();
+        let now = Instant::now();
+        let now_ms = lumen_core::engine::now_ms();
+        let images_arrived = self.images.collect(&gpu);
+        let mut draws: Vec<Draw> = vec![];
+        let mut wake = Wake::Idle;
+        let sooner = |w: Wake, cur: &mut Wake| {
+            *cur = match (*cur, w) {
+                (Wake::Now, _) | (_, Wake::Now) => Wake::Now,
+                (Wake::In(a), Wake::In(b)) => Wake::In(a.min(b)),
+                (Wake::Idle, x) | (x, Wake::Idle) => x,
+            };
+        };
+        let Some(st) = self.st.clone() else {
+            return (draws, Wake::Idle);
+        };
+        let cfg = self.set.cfg.clone();
+        let l: OutputLayers = cfg.layers;
+        let mode = st.mode;
+        let animate = st.transition == Transition::Fade && self.set.transitions;
+        let dur = if animate { Duration::from_millis(st.transition_ms.into()) } else { Duration::ZERO };
+        let phys = self.phys();
+        let mut used_images = std::collections::HashSet::new();
+
+        // ----- nível 1: o que está no ar -----
+        let normalish = matches!(mode, OutputMode::Normal | OutputMode::Clear);
+        let camera = st.live_camera.clone().filter(|_| l.media && normalish);
+        let visual: Option<MediaRef> = st.live_media.clone().filter(|m| m.kind != MediaKind::Audio && st.live_camera.is_none());
+        let pb = st.playback;
+        let ended = !self.set.end_hold && visual.as_ref().is_some_and(|m| {
+            m.kind == MediaKind::Video && !m.looped && m.duration_ms > 0 && pb.playing && pb.position_at(now_ms) >= m.duration_ms
+        });
+        let show_media = l.media && normalish && visual.is_some() && !ended;
+        let is_loop_bg = visual.as_ref().is_some_and(|v| v.kind == MediaKind::Video && v.looped && pb.muted);
+        let play_video = visual.as_ref().is_some_and(|v| v.kind == MediaKind::Video) && !(is_loop_bg && !self.set.video_backgrounds);
+
+        if mode != OutputMode::Black {
+            // nível 0
+            if l.media && !cfg.transparent {
+                self.wallpaper(&st.wallpaper, &mut draws, &mut used_images, &mut wake, phys);
+            }
+            // câmera
+            self.f_cam.set(camera.as_ref().map(|c| format!("cam:{c}")), now, dur);
+            if let Some(id) = &camera {
+                if self.cam.as_ref().map(|c| c.id.as_str()) != Some(id.as_str()) {
+                    self.cam = (self.cams)(id).map(|src| Cam { id: id.clone(), src, tex: None });
+                }
+                if let Some(c) = &mut self.cam {
+                    if let Some(jpeg) = c.src.poll() {
+                        if let Ok(img) = image::load_from_memory(&jpeg) {
+                            let img = img.to_rgba8();
+                            let t = match &c.tex {
+                                Some(t) if t.w == img.width() && t.h == img.height() => t.clone(),
+                                _ => Arc::new(Tex::new(&gpu, img.width(), img.height())),
+                            };
+                            t.upload(&gpu, &img, img.width() as usize * 4);
+                            c.tex = Some(t);
+                        }
+                    }
+                }
+                sooner(Wake::In(Duration::from_millis(33)), &mut wake);
+            } else {
+                self.cam = None;
+            }
+            for (key, op) in self.f_cam.items(now) {
+                let tex = self.cam.as_ref().filter(|c| format!("cam:{}", c.id) == key).and_then(|c| c.tex.clone());
+                draws.push(Draw::full(Fill::Solid([0, 0, 0, 255]), op));
+                if let Some(t) = tex {
+                    let (r, uv) = fit([0.0, 0.0, W as f32, H as f32], t.w, t.h, false);
+                    draws.push(Draw { rect: r, fill: Fill::Tex { tex: t, uv, opaque: true }, opacity: op });
+                }
+            }
+
+            // foto ou vídeo
+            let media_key = visual.as_ref().filter(|_| show_media).map(|v| format!("{}|{}|{}", v.file, v.looped, play_video));
+            self.f_media.set(media_key.clone(), now, dur);
+            if let (Some(v), Some(key)) = (visual.as_ref().filter(|_| show_media), media_key.as_ref()) {
+                let path = self.set.media_dir.join(&v.file);
+                if v.kind == MediaKind::Video && play_video && self.mpv.is_some() {
+                    if self.video.is_none() && self.may_retry() {
+                        self.video = Video::new(self.mpv.clone().unwrap(), self.set.audible, self.set.hw_decode);
+                        self.video_failed = self.video.is_none().then(Instant::now);
+                    }
+                    if let Some(vid) = &mut self.video {
+                        vid.open(&path.to_string_lossy(), v.looped);
+                        vid.sync(&pb, v.looped, v.duration_ms, self.set.audible, now_ms);
+                        vid.frame(&gpu, phys);
+                        if let Some(t) = &vid.tex {
+                            self.media_tex.insert(key.clone(), (t.clone(), true));
+                        }
+                    }
+                    if pb.playing {
+                        sooner(Wake::Now, &mut wake);
+                    } else {
+                        sooner(Wake::In(Duration::from_millis(100)), &mut wake);
+                    }
+                } else {
+                    if let Some(vid) = &mut self.video {
+                        vid.stop();
+                    }
+                    // Foto, ou miniatura do vídeo parado.
+                    let file = if v.kind == MediaKind::Video { v.thumb.clone() } else { Some(v.file.clone()) };
+                    if let Some(f) = file {
+                        let p = self.set.media_dir.join(f);
+                        used_images.insert(p.to_string_lossy().to_string());
+                        let max = if is_loop_bg { phys_cover(phys) } else { phys };
+                        if let Some(t) = self.images.get(&p, max) {
+                            self.media_tex.insert(key.clone(), (t, false));
+                        }
+                    }
+                }
+            } else if let Some(vid) = &mut self.video {
+                vid.stop();
+            }
+            for (key, op) in self.f_media.items(now) {
+                draws.push(Draw::full(Fill::Solid([0, 0, 0, 255]), op));
+                if let Some((t, opaque)) = self.media_tex.get(&key).cloned() {
+                    let cover = key.contains("|true|") && is_loop_bg;
+                    let (r, uv) = fit([0.0, 0.0, W as f32, H as f32], t.w, t.h, cover);
+                    draws.push(Draw { rect: r, fill: Fill::Tex { tex: t, uv, opaque }, opacity: op });
+                }
+            }
+            let alive: std::collections::HashSet<String> = self.f_media.keys().map(str::to_string).collect();
+            self.media_tex.retain(|k, _| alive.contains(k));
+
+            if st.live_media.as_ref().is_some_and(|m| m.kind == MediaKind::Audio) {
+                self.cpu_layer(Cpu::Note, 1.0, &mut draws);
+            }
+        } else if let Some(vid) = &mut self.video {
+            vid.stop();
+        }
+
+        // ----- logo (F3) -----
+        self.f_logo.set((mode == OutputMode::Logo).then(|| "logo".to_string()), now, dur);
+        for (_, op) in self.f_logo.items(now) {
+            self.cpu_layer(Cpu::Logo, op, &mut draws);
+        }
+
+        // ----- slide em imagem (apresentação) -----
+        let slide = st.live_slide.clone();
+        let slide_img = slide.as_ref().and_then(|s| s.image.clone()).filter(|_| mode == OutputMode::Normal && l.text);
+        self.f_slideimg.set(slide_img.clone(), now, dur);
+        for (file, op) in self.f_slideimg.items(now) {
+            draws.push(Draw::full(Fill::Solid([0, 0, 0, 255]), op));
+            let p = self.set.media_dir.join(&file);
+            used_images.insert(p.to_string_lossy().to_string());
+            if let Some(t) = self.images.get(&p, phys) {
+                let (r, uv) = fit([0.0, 0.0, W as f32, H as f32], t.w, t.h, false);
+                draws.push(Draw { rect: r, fill: Fill::Tex { tex: t, uv, opaque: false }, opacity: op });
+            }
+        }
+
+        // ----- nível 2: texto -----
+        let show_text = l.text && mode == OutputMode::Normal && slide.as_ref().is_some_and(|s| !s.text.trim().is_empty());
+        let scrim = show_media || (camera.is_some() && mode != OutputMode::Black);
+        let text_key = slide.as_ref().filter(|_| show_text).map(|s| self.text_key(s, scrim));
+        self.f_text.set(text_key, now, dur);
+        let texts = self.f_text.items(now);
+        for (key, op) in texts {
+            // A camada pode ser de um slide que já saiu: o conteúdo vem da chave.
+            if let Some(t) = self.layers.get(&key).cloned() {
+                draws.push(Draw::layer(t, op));
+            } else if let Some(s) = slide.as_ref().filter(|s| self.text_key(s, scrim) == key) {
+                let s = s.clone();
+                self.cpu_layer(Cpu::Text { slide: &s, scrim }, op, &mut draws);
+            }
+        }
+
+        // ----- relógio -----
+        if l.clock && mode != OutputMode::Black {
+            let t = chrono::Local::now();
+            self.cpu_layer(Cpu::Clock(t.format("%H:%M").to_string()), 1.0, &mut draws);
+            sooner(Wake::In(Duration::from_millis(1000)), &mut wake);
+        }
+
+        // ----- interativos -----
+        let it = st.interactive.clone();
+        let it_key = it.showing.filter(|_| mode != OutputMode::Black).map(|s| format!("it:{s:?}"));
+        self.f_it.set(it_key, now, dur);
+        let items = self.f_it.items(now);
+        if !items.is_empty() {
+            let view = ItView::of(&it, now_ms, self.set.quiz_url.clone());
+            if view.spinning {
+                sooner(Wake::In(Duration::from_millis(45)), &mut wake);
+            } else if view.ticking {
+                sooner(Wake::In(Duration::from_millis(250)), &mut wake);
+            }
+            for (_, op) in items {
+                self.cpu_layer(Cpu::Interactive(Box::new(view.clone())), op, &mut draws);
+            }
+        }
+
+        // ----- aviso -----
+        let alert = st.alert.as_ref().map(|a| a.text.clone()).filter(|_| l.alerts && mode != OutputMode::Black);
+        self.f_alert.set(alert.map(|a| format!("alert:{a}")), now, dur);
+        for (key, op) in self.f_alert.items(now) {
+            let text = key.trim_start_matches("alert:").to_string();
+            self.cpu_layer(Cpu::Alert(&text), op, &mut draws);
+        }
+
+        // ----- dica para fechar -----
+        if self.hint_visible() {
+            let name = if cfg.name.is_empty() { "telão".to_string() } else { cfg.name.clone() };
+            self.cpu_layer(Cpu::Hint(name), 1.0, &mut draws);
+            sooner(Wake::In(self.hint_until.unwrap().saturating_duration_since(now) + Duration::from_millis(20)), &mut wake);
+        }
+
+        // Faltando camadas antigas, limpa.
+        let keep: std::collections::HashSet<String> = self
+            .f_text
+            .keys()
+            .map(str::to_string)
+            .chain(self.layers.keys().filter(|k| !k.starts_with("text:")).cloned())
+            .collect();
+        if self.layers.len() > 24 {
+            self.layers.retain(|k, _| keep.contains(k) && (k.starts_with("text:") || k.starts_with("logo:")));
+        }
+        self.images.keep(&used_images);
+
+        let animating = [&self.f_cam, &self.f_media, &self.f_logo, &self.f_slideimg, &self.f_text, &self.f_it, &self.f_alert]
+            .iter()
+            .any(|f| f.animating(now));
+        if animating {
+            sooner(Wake::Now, &mut wake);
+        }
+        if self.images.waiting() || images_arrived {
+            sooner(Wake::In(Duration::from_millis(30)), &mut wake);
+        }
+        (draws, wake)
+    }
+
+    fn wallpaper(&mut self, bg: &Background, draws: &mut Vec<Draw>, used: &mut std::collections::HashSet<String>, wake: &mut Wake, phys: (u32, u32)) {
+        let full = [0.0, 0.0, W as f32, H as f32];
+        match bg {
+            Background::Color { color } => draws.push(Draw::full(Fill::Solid(hex(color)), 1.0)),
+            Background::Gradient { from, to } => draws.push(Draw::full(Fill::Gradient { from: hex(from), to: hex(to), deg: 135.0 }, 1.0)),
+            Background::Image { file } => {
+                draws.push(Draw::full(Fill::Solid([0, 0, 0, 255]), 1.0));
+                let p = self.set.media_dir.join(file);
+                used.insert(p.to_string_lossy().to_string());
+                if let Some(t) = self.images.get(&p, phys_cover(phys)) {
+                    let (r, uv) = fit(full, t.w, t.h, true);
+                    draws.push(Draw { rect: r, fill: Fill::Tex { tex: t, uv, opaque: false }, opacity: 1.0 });
+                }
+            }
+            Background::Video { file, thumb } => {
+                draws.push(Draw::full(Fill::Solid([0, 0, 0, 255]), 1.0));
+                let path = self.set.media_dir.join(file);
+                if self.set.video_backgrounds && self.mpv.is_some() {
+                    if self.bg_video.is_none() && self.may_retry() {
+                        self.bg_video = Video::new(self.mpv.clone().unwrap(), false, self.set.hw_decode);
+                        self.video_failed = self.bg_video.is_none().then(Instant::now);
+                    }
+                    if let Some(v) = &mut self.bg_video {
+                        v.open(&path.to_string_lossy(), true);
+                        v.player.set_paused(false);
+                        v.frame(&self.comp.gpu().clone(), phys_cover(phys));
+                        if let Some(t) = v.tex.clone() {
+                            let (r, uv) = fit(full, t.w, t.h, true);
+                            draws.push(Draw { rect: r, fill: Fill::Tex { tex: t, uv, opaque: true }, opacity: 1.0 });
+                        }
+                    }
+                    *wake = Wake::Now;
+                    return;
+                }
+                if let Some(th) = thumb {
+                    let p = self.set.media_dir.join(th);
+                    used.insert(p.to_string_lossy().to_string());
+                    if let Some(t) = self.images.get(&p, phys_cover(phys)) {
+                        let (r, uv) = fit(full, t.w, t.h, true);
+                        draws.push(Draw { rect: r, fill: Fill::Tex { tex: t, uv, opaque: false }, opacity: 1.0 });
+                    }
+                }
+            }
+        }
+        if !matches!(bg, Background::Video { .. }) {
+            if let Some(v) = &mut self.bg_video {
+                v.stop();
+            }
+        }
+    }
+
+    fn may_retry(&self) -> bool {
+        self.video_failed.is_none_or(|t| t.elapsed() > Duration::from_secs(10))
+    }
+
+    fn text_key(&self, s: &Slide, scrim: bool) -> String {
+        let c = &self.set.cfg;
+        format!(
+            "text:{}\u{0}{}\u{0}{:?}\u{0}{scrim}\u{0}{}\u{0}{}\u{0}{}\u{0}{:?}",
+            s.label, s.text, s.footer, c.safe_margin, c.text_scale, self.set.text_effects, self.set.text
+        )
+    }
+
+    /// Desenha (ou reaproveita) uma camada da CPU e põe na pilha.
+    fn cpu_layer(&mut self, layer: Cpu<'_>, op: f32, draws: &mut Vec<Draw>) {
+        let key = match &layer {
+            Cpu::Text { slide, scrim } => self.text_key(slide, *scrim),
+            Cpu::Logo => format!("logo:{}", self.set.church),
+            Cpu::Alert(t) => format!("alert:{t}:{}", self.set.cfg.safe_margin),
+            Cpu::Clock(t) => format!("clock:{t}:{}", self.set.cfg.safe_margin),
+            Cpu::Note => "note".into(),
+            Cpu::Interactive(v) => format!("it:{}", v.key),
+            Cpu::Hint(n) => format!("hint:{n}"),
+        };
+        if let Some(t) = self.layers.get(&key) {
+            draws.push(Draw::layer(t.clone(), op));
+            return;
+        }
+        let mut c = Canvas::new(self.s);
+        let sm = self.set.cfg.safe_margin as f32;
+        match layer {
+            Cpu::Text { slide, scrim } => draw_text(&mut c, slide, scrim, sm, self.set.cfg.text_scale as f32, self.set.text_effects, &self.set.text),
+            Cpu::Logo => draw_logo(&mut c, &self.set.church),
+            Cpu::Alert(t) => draw_alert(&mut c, t, sm),
+            Cpu::Clock(t) => draw_clock(&mut c, &t, sm),
+            Cpu::Note => {
+                c.text("♪", &Style::new(64.0, 400).right().color(rgba(255, 255, 255, 0.85)), 0.0, 40.0, W as f32 - 48.0);
+            }
+            Cpu::Interactive(v) => draw_interactive(&mut c, &v),
+            Cpu::Hint(n) => draw_hint(&mut c, &n, self.set.dpi / self.s.max(0.1)),
+        }
+        let t = Arc::new(Tex::from_rgba(self.comp.gpu(), c.pm.width(), c.pm.height(), c.data()));
+        // Camadas que mudam muito (interativos, relógio) não acumulam.
+        let prefix = key.split(':').next().unwrap_or("").to_string();
+        if matches!(prefix.as_str(), "it" | "clock" | "hint") {
+            self.layers.retain(|k, _| !k.starts_with(&format!("{prefix}:")));
+        }
+        self.layers.insert(key, t.clone());
+        draws.push(Draw::layer(t, op));
+    }
+}
+
+/// Tamanho máximo para uma imagem que cobre a tela (pode sobrar nas bordas).
+fn phys_cover(p: (u32, u32)) -> (u32, u32) {
+    (p.0 * 2, p.1 * 2)
+}
+
+// ---------- Desenho das camadas ----------
+
+/// Texto do slide, igual ao `.content` do SlideView: caixa com margens,
+/// tamanho automático (112 px até caber), rodapé (referência) embaixo.
+/// Mesmas medidas do `SlideView.svelte` (o telão web).
+#[allow(clippy::too_many_arguments)]
+fn draw_text(c: &mut Canvas, slide: &Slide, scrim: bool, sm: f32, scale: f32, effects: bool, ts: &TextStyle) {
+    if scrim && !ts.contrast {
+        c.rect(0.0, 0.0, W as f32, H as f32, rgba(0, 0, 0, 0.38));
+    }
+    let align = match ts.align {
+        TextAlign::Left => Align::Left,
+        TextAlign::Center => Align::Center,
+        TextAlign::Right => Align::Right,
+    };
+    let family = Some(ts.font.trim()).filter(|f| !f.is_empty());
+    let (px, py) = (160.0 + sm * 19.2, 96.0 + sm * 10.8);
+    let (bw, bh) = (W as f32 - px * 2.0, H as f32 - py * 2.0);
+    let foot_style = Style::new(34.0, 600).align(align).spacing(0.14).color(rgba(255, 255, 255, 0.75)).family(family);
+    let mut foot = slide.visible_footer(ts).map(|f| c.layout(f, &foot_style, Some(bw)));
+    let foot_h = foot.as_ref().map(|f| f.height + 40.0).unwrap_or(0.0);
+    let limit = 760f32.min(bh - foot_h);
+    let max = (ts.size.max_px() * scale / 100.0).round();
+    let min = 36f32.min(max);
+    let shadow = (effects && ts.shadow).then_some(Shadow { dy: 4.0, blur: 18.0, alpha: 0.55 });
+    let mut size = max;
+    let mut laid;
+    loop {
+        let st = Style::new(size, ts.weight.css()).align(align).line(1.18).balance().shadow(shadow).family(family);
+        laid = c.layout(&slide.text, &st, Some(bw));
+        if (laid.height <= limit + 1.0 && !laid.overflow) || size <= min {
+            break;
+        }
+        size -= 4.0;
+    }
+    let total = laid.height.min(760.0) + foot_h;
+    let y = match ts.position {
+        TextPosition::Top => py,
+        TextPosition::Middle => py + (bh - total) / 2.0,
+        TextPosition::Bottom => py + bh - total,
+    };
+    // Alto contraste: faixa escura atrás do texto, de ponta a ponta.
+    if ts.contrast && !slide.text.trim().is_empty() {
+        c.rect(0.0, y - 40.0, W as f32, total + 80.0, rgba(0, 0, 0, 0.82));
+    }
+    c.draw(&mut laid, px, y, bw, 1.0);
+    if let Some(f) = &mut foot {
+        c.draw(f, px, y + laid.height.min(760.0) + 40.0, bw, 1.0);
+    }
+}
+
+fn draw_logo(c: &mut Canvas, church: &str) {
+    c.rect(0.0, 0.0, W as f32, H as f32, [0, 0, 0, 255]);
+    let name = if church.trim().is_empty() { "Lumen" } else { church };
+    let st = Style::new(64.0, 800).center();
+    let laid = c.layout(name, &st, Some(W as f32 - 160.0));
+    let total = 220.0 + 36.0 + laid.height;
+    let y = (H as f32 - total) / 2.0;
+    c.linear((W as f32 - 220.0) / 2.0, y, 220.0, 220.0, 56.0, 135.0, &[(0.0, hex("#9b7bff")), (1.0, hex("#5b3fe0"))]);
+    let mut laid = laid;
+    c.draw(&mut laid, 80.0, y + 256.0, W as f32 - 160.0, 1.0);
+}
+
+fn draw_alert(c: &mut Canvas, text: &str, sm: f32) {
+    let y = H as f32 - 96.0 - sm * 10.8;
+    c.rect(0.0, y, W as f32, 96.0, rgba(0, 0, 0, 0.6));
+    let tag = Style::new(24.0, 800).color(hex("#1a1200"));
+    let tw = c.width_of("AVISO", &tag);
+    let (pw, ph) = (tw + 52.0, 24.0 * 1.2 + 16.0);
+    c.rrect(48.0, y + (96.0 - ph) / 2.0, pw, ph, ph / 2.0, hex("#ffb547"));
+    let mut l = c.layout("AVISO", &tag, None);
+    let lh = l.height;
+    c.draw(&mut l, 48.0 + 26.0, y + (96.0 - lh) / 2.0, tw, 1.0);
+    let st = Style::new(36.0, 600);
+    let x = 48.0 + pw + 28.0;
+    let mut l = c.layout(text, &st, Some(W as f32 - x - 48.0));
+    let lh = l.height.min(96.0);
+    c.draw(&mut l, x, y + (96.0 - lh) / 2.0, W as f32 - x - 48.0, 1.0);
+}
+
+fn draw_clock(c: &mut Canvas, t: &str, sm: f32) {
+    let st = Style::new(52.0, 800).right().shadow(Some(Shadow { dy: 2.0, blur: 12.0, alpha: 0.6 }));
+    let right = 48.0 + sm * 19.2;
+    c.text(t, &st, 0.0, 32.0 + sm * 10.8, W as f32 - right);
+}
+
+fn draw_hint(c: &mut Canvas, name: &str, k: f32) {
+    let st = Style::new(13.0 * k, 600);
+    let label = format!("Fechar {name}   Esc");
+    let w = c.width_of(&label, &st);
+    let (pw, ph) = (w + 28.0 * k, 32.0 * k);
+    let x = (W as f32 - pw) / 2.0;
+    c.rrect(x, 16.0 * k, pw, ph, ph / 2.0, rgba(20, 22, 30, 0.85));
+    let mut l = c.layout(&label, &st, None);
+    let lh = l.height;
+    c.draw(&mut l, x + 14.0 * k, 16.0 * k + (ph - lh) / 2.0, w, 1.0);
+}
+
+// ---------- Interativos ----------
+
+/// O que a tela do interativo mostra agora (a chave muda quando o desenho muda).
+#[derive(Debug, Clone)]
+pub struct ItView {
+    key: String,
+    kind: Option<Showing>,
+    /// Contagem: título, relógio, subtítulo.
+    cd: Option<(String, String, String)>,
+    quiz: Option<QuizView>,
+    raffle: Option<(bool, String, String)>,
+    spinning: bool,
+    ticking: bool,
+}
+
+#[derive(Debug, Clone)]
+struct QuizView {
+    title: String,
+    ranking: Option<Vec<(String, u32)>>,
+    index: usize,
+    left: u64,
+    reveal: bool,
+    text: String,
+    options: Vec<String>,
+    correct: usize,
+    pct: Vec<u32>,
+    total: usize,
+    url: Option<String>,
+}
+
+pub fn fmt_clock(ms: i64) -> String {
+    let s = (ms.max(0) as f64 / 1000.0).ceil() as i64;
+    let (h, m, x) = (s / 3600, (s % 3600) / 60, s % 60);
+    if h > 0 { format!("{h}:{m:02}:{x:02}") } else { format!("{m:02}:{x:02}") }
+}
+
+fn fmt_pts(n: u32) -> String {
+    let s = n.to_string();
+    let mut out = String::new();
+    for (i, ch) in s.chars().enumerate() {
+        if i > 0 && (s.len() - i).is_multiple_of(3) {
+            out.push('.');
+        }
+        out.push(ch);
+    }
+    out
+}
+
+impl ItView {
+    fn of(it: &Interactive, now: u64, url: Option<String>) -> Self {
+        let mut v = ItView { key: String::new(), kind: it.showing, cd: None, quiz: None, raffle: None, spinning: false, ticking: false };
+        match it.showing {
+            Some(Showing::Countdown) => {
+                if let Some(c) = &it.countdown {
+                    let title = if c.title.is_empty() { "O culto começa em".to_string() } else { c.title.clone() };
+                    v.cd = Some((title, fmt_clock(c.ends_ms as i64 - now as i64), c.subtitle.clone()));
+                    v.ticking = true;
+                }
+            }
+            Some(Showing::Quiz) => {
+                if let Some(q) = &it.quiz {
+                    let question = q.def.questions.get(q.index);
+                    let counts = q.counts();
+                    let total: usize = counts.iter().map(|c| *c as usize).sum();
+                    let left = (q.started_ms + q.def.seconds as u64 * 1000).saturating_sub(now).div_ceil(1000);
+                    v.ticking = !q.reveal && !q.ranking;
+                    v.quiz = Some(QuizView {
+                        title: q.def.title.clone(),
+                        ranking: q.ranking.then(|| q.ranking().into_iter().take(8).collect()),
+                        index: q.index,
+                        left,
+                        reveal: q.reveal,
+                        text: question.map(|x| x.text.clone()).unwrap_or_default(),
+                        options: question.map(|x| x.options.clone()).unwrap_or_default(),
+                        correct: question.map(|x| x.correct as usize).unwrap_or(0),
+                        pct: counts.iter().map(|c| if total > 0 { (100.0 * *c as f64 / total as f64).round() as u32 } else { 0 }).collect(),
+                        total,
+                        url: url.clone(),
+                    });
+                }
+            }
+            Some(Showing::Raffle) => {
+                if let Some(r) = &it.raffle {
+                    let spinning = now.saturating_sub(r.at_ms) < 2500;
+                    let names: Vec<&String> = r.pool.iter().chain(r.picked.iter()).collect();
+                    let name = if spinning {
+                        names.get(((now / 90) as usize) % names.len().max(1)).map(|s| s.to_string()).unwrap_or_default()
+                    } else {
+                        r.picked.last().cloned().unwrap_or_default()
+                    };
+                    let before = if !spinning && r.picked.len() > 1 {
+                        let prev = &r.picked[..r.picked.len() - 1];
+                        prev[prev.len().saturating_sub(4)..].join(" · ")
+                    } else {
+                        String::new()
+                    };
+                    v.spinning = spinning;
+                    v.raffle = Some((spinning, name, before));
+                }
+            }
+            None => {}
+        }
+        v.key = format!("{:?}|{:?}|{:?}|{:?}", v.kind, v.cd, v.quiz.as_ref().map(|q| (q.index, q.left, q.reveal, &q.pct, q.total, &q.ranking, &q.text)), v.raffle);
+        v
+    }
+}
+
+fn draw_interactive(c: &mut Canvas, v: &ItView) {
+    let (w, h) = (W as f32, H as f32);
+    c.radial(0.3 * w, 0.1 * h, 1.2 * w, h, &[(0.0, hex("#2a2366")), (0.6, hex("#12132a")), (1.0, hex("#0b0c16"))]);
+    let kicker = |color: [u8; 4]| Style::new(34.0, 800).center().spacing(0.24).color(color);
+    let gold = hex("#ffb547");
+    let dim = rgba(255, 255, 255, 0.75);
+    match v.kind {
+        Some(Showing::Countdown) => {
+            let Some((title, clock, sub)) = &v.cd else { return };
+            c.linear(0.0, 0.0, w, h, 0.0, 170.0, &[(0.0, hex("#1b3a4a")), (1.0, hex("#0e1a28"))]);
+            let mut k = c.layout(&title.to_uppercase(), &kicker(rgba(255, 255, 255, 0.85)), Some(w - 160.0));
+            let mut big = c.layout(clock, &Style::new(330.0, 900).center().line(1.0).spacing(-0.02), None);
+            let mut s = (!sub.is_empty()).then(|| c.layout(sub, &Style::new(40.0, 400).center().color(dim), Some(w - 160.0)));
+            let total = k.height + 12.0 + big.height + s.as_ref().map(|s| 12.0 + s.height).unwrap_or(0.0);
+            let mut y = (h - total) / 2.0;
+            c.draw(&mut k, 80.0, y, w - 160.0, 1.0);
+            y += k.height + 12.0;
+            let bw = big.width;
+            c.draw(&mut big, (w - bw) / 2.0, y, bw, 1.0);
+            y += big.height + 12.0;
+            if let Some(s) = &mut s {
+                c.draw(s, 80.0, y, w - 160.0, 1.0);
+            }
+        }
+        Some(Showing::Quiz) => {
+            let Some(q) = &v.quiz else { return };
+            if let Some(rank) = &q.ranking {
+                let (x, bw) = (360.0, 1200.0);
+                let mut y = 110.0;
+                y += c.text(&format!("Ranking · {}", q.title).to_uppercase(), &kicker(gold), x, y, bw) + 20.0 + 18.0;
+                if rank.is_empty() {
+                    c.text("Ninguém pontuou ainda.", &Style::new(40.0, 400).center().color(dim), x, y, bw);
+                }
+                for (i, (name, pts)) in rank.iter().enumerate() {
+                    let rh = 50.0 * 1.2 + 36.0;
+                    let bg = if i == 0 { rgba(255, 181, 71, 0.22) } else { rgba(255, 255, 255, 0.08) };
+                    c.rrect(x, y, bw, rh, 18.0, bg);
+                    let row = Style::new(50.0, 700);
+                    let ty = y + 18.0;
+                    c.text(&(i + 1).to_string(), &row.clone().color(gold), x + 34.0, ty, 60.0);
+                    c.text(&format!("{} pts", fmt_pts(*pts)), &row.clone().right().color(rgba(255, 255, 255, 0.8)), x + 34.0, ty, bw - 68.0);
+                    c.text(name, &row, x + 34.0 + 90.0, ty, bw - 68.0 - 90.0 - 300.0);
+                    y += rh + 18.0;
+                }
+                return;
+            }
+            let (x, bw) = (140.0, 1640.0);
+            let mut y = 90.0;
+            y += c.text(&format!("Pergunta {}", q.index + 1).to_uppercase(), &kicker(gold), x, y, bw);
+            if !q.reveal {
+                c.circle(x + bw - 55.0, 90.0 - 20.0 + 55.0, 55.0, rgba(255, 255, 255, 0.12));
+                let st = Style::new(52.0, 900).center();
+                let l = c.layout(&q.left.to_string(), &st, Some(110.0));
+                let mut l = l;
+                let lh = l.height;
+                c.draw(&mut l, x + bw - 110.0, 90.0 - 20.0 + (110.0 - lh) / 2.0, 110.0, 1.0);
+            }
+            y += 26.0;
+            let qx = x + (bw - 1500.0) / 2.0;
+            y += c.text(&q.text, &Style::new(84.0, 800).center().line(1.12), qx, y, 1500.0) + 60.0;
+            let colors = ["#e5484d", "#3e63dd", "#f5a524", "#30a46c"];
+            let ow = (bw - 28.0) / 2.0;
+            for (i, o) in q.options.iter().enumerate() {
+                let (col, row) = ((i % 2) as f32, (i / 2) as f32);
+                let (mut ox, mut oy, mut owi, mut oh) = (x + col * (ow + 28.0), y + row * (150.0 + 28.0), ow, 150.0);
+                let right = q.reveal && i == q.correct;
+                let faded = q.reveal && i != q.correct;
+                if right {
+                    // Maior e com contorno branco.
+                    let (dw, dh) = (owi * 0.04, oh * 0.04);
+                    ox -= dw / 2.0;
+                    oy -= dh / 2.0;
+                    owi += dw;
+                    oh += dh;
+                    c.rrect_ring(ox, oy, owi, oh, 22.0, 8.0, [255, 255, 255, 255]);
+                }
+                let mut color = hex(colors[i % 4]);
+                if faded {
+                    color[3] = (255.0 * 0.28) as u8;
+                }
+                c.rrect(ox, oy, owi, oh, 22.0, color);
+                let a = if faded { 0.28 } else { 1.0 };
+                let st = Style::new(54.0, 800).color(rgba(255, 255, 255, a));
+                let letter = ["A", "B", "C", "D"][i % 4];
+                let mut lt = c.layout(letter, &st.clone().color(rgba(255, 255, 255, 0.85 * a)), None);
+                let lw = lt.width;
+                let ty = oy + (oh - lt.height) / 2.0;
+                c.draw(&mut lt, ox + 40.0, ty, lw, 1.0);
+                let pct_w = if q.reveal { 170.0 } else { 0.0 };
+                let tx = ox + 40.0 + lw + 14.0;
+                let mut lo = c.layout(o, &st, Some(owi - (tx - ox) - 40.0 - pct_w));
+                let lh = lo.height;
+                c.draw(&mut lo, tx, oy + (oh - lh) / 2.0, owi - (tx - ox) - 40.0 - pct_w, 1.0);
+                if q.reveal {
+                    let p = q.pct.get(i).copied().unwrap_or(0);
+                    c.text(&format!("{p}%"), &st.clone().right(), ox, ty, owi - 40.0);
+                }
+            }
+            if let (Some(url), false) = (&q.url, q.reveal) {
+                let by = 90.0 + 900.0 + 40.0 - 170.0;
+                c.rrect(x, by, 170.0, 170.0, 16.0, [255, 255, 255, 255]);
+                c.qr(url, x + 6.0, by + 6.0, 158.0);
+                let tx = x + 170.0 + 22.0;
+                let mut a = c.layout("Vote pelo celular", &Style::new(36.0, 700), None);
+                let resp = if q.total == 1 { "resposta" } else { "respostas" };
+                let mut b = c.layout(&format!("{} {resp}", q.total), &Style::new(28.0, 500).color(rgba(255, 255, 255, 0.7)), None);
+                let th = a.height + b.height;
+                let ty = by + (170.0 - th) / 2.0;
+                let (aw, bw2, ah) = (a.width, b.width, a.height);
+                c.draw(&mut a, tx, ty, aw, 1.0);
+                c.draw(&mut b, tx, ty + ah, bw2, 1.0);
+            }
+        }
+        Some(Showing::Raffle) => {
+            let Some((spinning, name, before)) = &v.raffle else { return };
+            let mut k = c.layout(if *spinning { "SORTEANDO…" } else { "SORTEADO" }, &kicker(gold), Some(w - 160.0));
+            let color = if *spinning { rgba(255, 255, 255, 0.7) } else { [255, 255, 255, 255] };
+            let mut n = c.layout(name, &Style::new(170.0, 900).center().line(1.05).color(color), Some(w - 160.0));
+            let mut b = (!before.is_empty()).then(|| c.layout(&format!("Antes: {before}"), &Style::new(40.0, 400).center().color(dim), Some(w - 160.0)));
+            let total = k.height + 30.0 + n.height + b.as_ref().map(|b| 30.0 + b.height).unwrap_or(0.0);
+            let mut y = (h - total) / 2.0;
+            c.draw(&mut k, 80.0, y, w - 160.0, 1.0);
+            y += k.height + 30.0;
+            c.draw(&mut n, 80.0, y, w - 160.0, 1.0);
+            y += n.height + 30.0;
+            if let Some(b) = &mut b {
+                c.draw(b, 80.0, y, w - 160.0, 1.0);
+            }
+        }
+        None => {}
+    }
+}
+
+#[cfg(test)]
+mod tests {
+    use super::*;
+
+    #[test]
+    fn fade_crossfades_old_and_new() {
+        let mut f = Fader::default();
+        let t0 = Instant::now();
+        let d = Duration::from_millis(400);
+        f.set(Some("a".into()), t0, d);
+        f.set(Some("b".into()), t0 + Duration::from_millis(400), d);
+        let mid = f.items(t0 + Duration::from_millis(600));
+        assert_eq!(mid.len(), 2);
+        let (a, b) = (mid[0].1, mid[1].1);
+        assert!((a - 0.5).abs() < 0.01 && (b - 0.5).abs() < 0.01, "{mid:?}");
+        assert!(f.animating(t0 + Duration::from_millis(600)));
+        // Depois do fade, só a nova.
+        let end = f.items(t0 + Duration::from_millis(900));
+        assert_eq!(end, vec![("b".to_string(), 1.0)]);
+        assert!(!f.animating(t0 + Duration::from_millis(900)));
+    }
+
+    #[test]
+    fn cut_replaces_at_once() {
+        let mut f = Fader::default();
+        let t0 = Instant::now();
+        f.set(Some("a".into()), t0, Duration::ZERO);
+        f.set(Some("b".into()), t0, Duration::ZERO);
+        assert_eq!(f.items(t0), vec![("b".to_string(), 1.0)]);
+        f.set(None, t0, Duration::ZERO);
+        assert!(f.items(t0).is_empty());
+    }
+
+    #[test]
+    fn same_key_does_not_restart() {
+        let mut f = Fader::default();
+        let t0 = Instant::now();
+        let d = Duration::from_millis(400);
+        f.set(Some("a".into()), t0, d);
+        f.set(Some("a".into()), t0 + Duration::from_millis(200), d);
+        assert_eq!(f.items(t0 + Duration::from_millis(400)), vec![("a".to_string(), 1.0)]);
+    }
+
+    #[test]
+    fn clock_format() {
+        assert_eq!(fmt_clock(0), "00:00");
+        assert_eq!(fmt_clock(59_001), "01:00");
+        assert_eq!(fmt_clock(3_600_000 + 61_000), "1:01:01");
+        assert_eq!(fmt_pts(1234567), "1.234.567");
+    }
+}

@@ -40,10 +40,12 @@ import androidx.compose.ui.text.font.FontWeight
 import androidx.compose.ui.text.style.TextOverflow
 import androidx.compose.ui.unit.dp
 import androidx.compose.ui.unit.sp
+import androidx.lifecycle.compose.collectAsStateWithLifecycle
 
 /** Aba "Ao vivo" (prancha 11b). */
 @Composable
 fun LiveTab(client: LumenClient, s: LiveState) {
+    val general by client.general.collectAsStateWithLifecycle()
     // Botões de volume passam os slides enquanto esta aba está aberta.
     val current by rememberUpdatedState(client)
     DisposableEffect(Unit) {
@@ -70,7 +72,7 @@ fun LiveTab(client: LumenClient, s: LiveState) {
                 liveLine, color = if (liveLine == "NADA NO AR") C.dim else C.live, fontWeight = FontWeight.ExtraBold, fontSize = 13.sp,
                 letterSpacing = 0.5.sp, maxLines = 1, overflow = TextOverflow.Ellipsis,
             )
-            StagePreview(client.host, s)
+            StagePreview(client.host, s, general.text)
 
             // Próximo slide.
             SectionLabel("Próximo", Modifier.padding(top = 6.dp), C.prL)

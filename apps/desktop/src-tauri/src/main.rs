@@ -2,8 +2,11 @@
 #![cfg_attr(not(debug_assertions), windows_subsystem = "windows")]
 
 mod capture;
+mod config;
 mod hardware;
 mod media;
+mod midi;
+mod native;
 mod present;
 mod stream;
 mod screens;
@@ -172,11 +175,13 @@ fn open_output(app: AppHandle, monitor: Option<usize>) -> CmdResult<bool> {
         Some(i) => Some(app.available_monitors().map_err(err)?.into_iter().nth(i).ok_or("monitor não encontrado")?),
         None => None,
     };
-    screens::open_window(&app, "output", "/output", "Lumen — Telão", target)
+    let cfg = screens::outputs(&app.state::<AppState>()).into_iter().next().unwrap_or_default();
+    screens::show(&app, &cfg, target)
 }
 
 #[tauri::command]
 fn close_output(app: AppHandle) -> CmdResult<()> {
+    app.state::<native::Native>().close("main");
     if let Some(w) = app.get_webview_window("output") {
         w.close().map_err(err)?;
     }
@@ -200,6 +205,9 @@ fn server_info(st: State<AppState>) -> ServerInfo {
 /// IP da placa de rede usada para sair da rede local. Nenhum pacote é enviado:
 /// "conectar" um socket UDP só escolhe a rota.
 pub(crate) fn local_ip() -> Option<String> {
+    if let Some(ip) = config::chosen_interface() {
+        return Some(ip);
+    }
     let socket = std::net::UdpSocket::bind("0.0.0.0:0").ok()?;
     socket.connect("192.168.0.1:9").ok()?;
     Some(socket.local_addr().ok()?.ip().to_string())
@@ -263,10 +271,14 @@ async fn set_general(app: AppHandle, settings: GeneralSettings) -> CmdResult<()>
     let st = app.state::<AppState>();
     let before = load_general(&st.engine.db());
     settings.save(&st.engine.db()).map_err(err)?;
+    config::set_log_level(settings.log_level);
+    config::set_interface(settings.network.interface.clone());
     app.emit("general", &settings).map_err(err)?;
     settings_changed(&app);
     let server_changed = before.remote_enabled != settings.remote_enabled
-        || before.computer_name != settings.computer_name;
+        || before.computer_name != settings.computer_name
+        || before.network.port != settings.network.port
+        || before.network.mdns != settings.network.mdns;
     let running = st.server.lock().map(|s| s.is_some()).unwrap_or(false);
     if server_changed || (settings.remote_enabled && !running) {
         restart_server(app.clone()).await;
@@ -281,6 +293,7 @@ pub(crate) fn settings_changed(app: &AppHandle) {
             h.settings_changed();
         }
     }
+    native::refresh(app);
 }
 
 /// A interface para as telas pela rede: a mesma embutida no programa. No
@@ -332,7 +345,7 @@ async fn restart_server(app: AppHandle) {
         tracing::info!("controle pelo celular desligado: servidor só local");
     }
     let cfg = lumen_server::Config {
-        announce: remote,
+        announce: remote && general.network.mdns,
         bind: if remote { std::net::Ipv4Addr::UNSPECIFIED.into() } else { std::net::Ipv4Addr::LOCALHOST.into() },
         media_dir: media::media_dir(&app).ok(),
         assets: Some(web_assets(&app)),
@@ -345,7 +358,7 @@ async fn restart_server(app: AppHandle) {
                 let _ = app.emit("media", ());
             })
         }),
-        ..lumen_server::Config::new(&general.computer_name, lumen_server::DEFAULT_PORT)
+        ..lumen_server::Config::new(&general.computer_name, if general.network.port == 0 { lumen_server::DEFAULT_PORT } else { general.network.port })
     };
     match lumen_server::start(st.engine.clone(), cfg).await {
         Ok(server) => {
@@ -422,9 +435,7 @@ fn main() {
         std::env::set_var("WEBKIT_DISABLE_COMPOSITING_MODE", "1");
     }
 
-    tracing_subscriber::fmt()
-        .with_env_filter(tracing_subscriber::EnvFilter::try_from_default_env().unwrap_or_else(|_| "info".into()))
-        .init();
+    config::init_logging();
 
     tauri::Builder::default()
         // Só um Lumen aberto por vez: abrir de novo só traz a janela para frente.
@@ -437,13 +448,23 @@ fn main() {
         .plugin(tauri_plugin_dialog::init())
         .setup(|app| {
             let dir = app.path().app_data_dir()?;
+            config::open_log_file(app.handle());
+            std::fs::create_dir_all(&dir)?;
+            config::apply_pending_restore(&dir);
             let db = Db::open(&dir.join("lumen.db"))?;
             seed(&db);
+            {
+                let g = GeneralSettings::load(&db).unwrap_or_default();
+                config::set_log_level(g.log_level);
+                config::set_interface(g.network.interface.clone());
+            }
             let engine = Engine::new(db);
             app.manage(AppState { engine: engine.clone(), server: Mutex::new(None) });
             app.manage(screens::SysState::default());
             app.manage(capture::Captures::default());
             app.manage(stream::Streaming::default());
+            app.manage(native::Native::default());
+            native::forward_states(app.handle());
 
             // Repassa cada mudança de estado para todas as janelas.
             let handle = app.handle().clone();
@@ -457,8 +478,24 @@ fn main() {
                 }
             });
 
+            // Telas para abrir ao iniciar, pelos ids (computador dedicado ao
+            // telão, testes): LUMEN_OPEN_SCREENS=main,retorno
+            if let Ok(ids) = std::env::var("LUMEN_OPEN_SCREENS") {
+                let handle = app.handle().clone();
+                std::thread::spawn(move || {
+                    std::thread::sleep(std::time::Duration::from_millis(800));
+                    for id in ids.split(',').map(str::trim).filter(|s| !s.is_empty()) {
+                        if let Err(e) = screens::open_screen(handle.clone(), id.to_string()) {
+                            tracing::warn!("abrir a tela {id}: {e}");
+                        }
+                    }
+                });
+            }
+
             // Servidor de rede para app Android, navegador e telas Wi-Fi.
             tauri::async_runtime::spawn(restart_server(app.handle().clone()));
+            config::start_housekeeping(app.handle());
+            midi::start(app.handle());
 
             // Bíblias livres que vêm com o Lumen: instala na primeira vez, sem
             // atrasar a abertura da janela.
@@ -547,6 +584,15 @@ fn main() {
             stream::stream_stop,
             stream::stream_status,
             stream::ndi_runtime,
+            config::open_logs_folder,
+            config::open_media_folder,
+            config::save_text,
+            config::network_interfaces,
+            config::set_device_role,
+            config::backup_info,
+            config::backup_now,
+            config::restore_backup,
+            midi::midi_devices,
         ])
         .run(tauri::generate_context!())
         .expect("erro ao iniciar o Lumen");

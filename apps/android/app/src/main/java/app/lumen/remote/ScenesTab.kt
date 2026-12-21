@@ -236,7 +236,7 @@ fun SceneThumb(client: LumenClient, s: LiveState, sc: SceneDef?, modifier: Modif
                             contentAlignment = Alignment.Center,
                         ) {
                             if (text != null) Column(horizontalAlignment = Alignment.CenterHorizontally, modifier = Modifier.padding(4.dp)) {
-                                s.liveSlide?.footer?.let { Text(it, color = Color.White, fontWeight = FontWeight.Bold, fontSize = (13 * k * l.w / 100).coerceAtLeast(6f).sp, maxLines = 1) }
+                                s.liveSlide?.visibleFooter(general.text)?.let { Text(it, color = Color.White, fontWeight = FontWeight.Bold, fontSize = (13 * k * l.w / 100).coerceAtLeast(6f).sp, maxLines = 1) }
                                 Text(text, color = Color.White, fontSize = (11 * k * l.w / 100).coerceAtLeast(5f).sp, textAlign = TextAlign.Center, maxLines = 3, lineHeight = (13 * k * l.w / 100).coerceAtLeast(6f).sp)
                             }
                         }

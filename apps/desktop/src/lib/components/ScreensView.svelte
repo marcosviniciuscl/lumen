@@ -183,7 +183,7 @@
         {#if cur.network}
           <span class="label">Abrir no aparelho</span>
           {#if !netInfo?.running}
-            <div class="warnbox">O acesso pela rede está desligado. Ligue em <b>Ajustes › Celular</b> para TVs e navegadores
+            <div class="warnbox">O acesso pela rede está desligado. Ligue em <b>Configurações › Controle remoto</b> para TVs e navegadores
               conseguirem conectar.</div>
           {:else if netInfo.base_url}
             <div class="netbox">
@@ -282,7 +282,7 @@
       <button disabled title="Chromecast: em estudo. Hoje, use o navegador da TV ou espelhe uma aba do Chrome."><Icon name="monitor" size={20} /><span>Cast</span></button>
     </div>
     <span class="muted small">TV / Navegador: qualquer aparelho na mesma rede abre a tela pelo navegador (precisa do acesso pela rede ligado
-      em Ajustes › Celular). Telas pela rede não contam no limite de janelas: máximo de {live.perf.max_outputs} janelas abertas aqui.</span>
+      em Configurações › Controle remoto). Telas pela rede não contam no limite de janelas: máximo de {live.perf.max_outputs} janelas abertas aqui.</span>
   </div>
 </div>
 

@@ -3,6 +3,7 @@
   // Usado nos telões que seguem as cenas, na tela Cenas e no editor.
   import type { OutputConfig, Slide } from "../api";
   import { live } from "../live.svelte";
+  import { visibleFooter } from "../settings";
   import { slotLabel, type Layer, type SceneDef } from "../scenes";
   import SlideView from "./SlideView.svelte";
   import CameraFeed from "./CameraFeed.svelte";
@@ -95,7 +96,7 @@
             {:else if l.type === "caption"}
               {#if slide?.text.trim()}
                 <div class="cap">
-                  {#if slide.footer}<div class="ref">{slide.footer}</div>{/if}
+                  {#if visibleFooter(slide, live.general?.text)}<div class="ref">{visibleFooter(slide, live.general?.text)}</div>{/if}
                   <div class="txt">{slide.text}</div>
                 </div>
               {:else if placeholders}

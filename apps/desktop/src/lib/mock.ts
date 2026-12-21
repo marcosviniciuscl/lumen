@@ -2,6 +2,7 @@
 // sem o Tauri. Serve só para desenvolver e revisar telas: o comportamento
 // de verdade está em crates/lumen-core (Rust).
 import type { Command, GeneralSettings, LiveState, MediaFilter, MediaItem, MediaKind, OutputConfig, ServiceItem, Slide, Song, SongSummary } from "./api";
+import { DEFAULT_GENERAL, normalizeGeneral } from "./settings";
 import { applySceneCommand, defaultSceneSet, fillSlots, runAutos } from "./scenes";
 import { applyInteractive, emptyInteractive } from "./interactive";
 import { timerElapsed } from "./api";
@@ -18,12 +19,21 @@ const songs: Song[] = [
   },
 ];
 
+/** Configurações salvas do modo demonstração. */
+function demoGeneral(): GeneralSettings {
+  return normalizeGeneral(JSON.parse(localStorage.getItem("lumen-demo-general") ?? "{}"));
+}
+
 function toSlides(lyrics: string): Slide[] {
   const out: Slide[] = [];
   let label = "Slide";
   let block: string[] = [];
+  const max = demoGeneral().text.max_lines || Infinity;
+  // Partes do mesmo tamanho: 5 linhas com máximo 4 viram 3 + 2.
   const flush = () => {
-    for (let i = 0; i < block.length; i += 4) out.push({ label, text: block.slice(i, i + 4).join("\n") });
+    if (!block.length) return;
+    const size = Math.ceil(block.length / Math.ceil(block.length / max));
+    for (let i = 0; i < block.length; i += size) out.push({ label, text: block.slice(i, i + size).join("\n") });
     block = [];
   };
   for (const raw of lyrics.split("\n")) {
@@ -89,10 +99,7 @@ const perfListeners = new Set<(p: PerfSettings) => void>();
 const PERF_KEY = "lumen-demo-perf";
 const GENERAL_KEY = "lumen-demo-general";
 const generalListeners = new Set<(g: GeneralSettings) => void>();
-const defaultGeneral: GeneralSettings = {
-  church_name: "", computer_name: "Computador da igreja", remote_enabled: true,
-  output_monitor: null, auto_open_output: true, theme: "dark", setup_done: false, show_service: false,
-};
+const defaultGeneral: GeneralSettings = { ...DEFAULT_GENERAL, computer_name: "Computador da igreja" };
 const channel = typeof BroadcastChannel !== "undefined" ? new BroadcastChannel("lumen-mock") : null;
 // Janelas do modo demonstração (operador e telão) conversam por aqui.
 const isOutputWindow = typeof location !== "undefined" && location.hash.startsWith("#/output");
@@ -148,6 +155,12 @@ function songItem(id: number): ServiceItem {
   const s = songs.find((x) => x.id === id);
   if (!s) throw new Error("música não encontrada");
   const slides = toSlides(s.lyrics);
+  const g = demoGeneral();
+  const info = [s.title.trim(), s.artist.trim()].filter(Boolean).join(" · ").toUpperCase();
+  if (info && slides.length) {
+    for (const i of [0, slides.length - 1]) slides[i] = { ...slides[i], footer: info, footer_kind: "song_info" };
+  }
+  if (g.song_blank_end && slides.length) slides.push({ label: "Fim", text: "" });
   return { id: uid(), kind: "song", title: s.title, subtitle: `${s.artist} · ${slides.length} slides`, source: String(id), slides };
 }
 
@@ -346,6 +359,9 @@ function applyOther(cmd: Command) {
         stats: { slides: 0, songs: 0, verses: 0, videos: 0, alerts: 0, worship_ms: 0, worship_since: null } };
       break;
     }
+    case "approve_pending": case "reject_pending":
+      state.pending = (state.pending ?? []).filter((p) => p.id !== cmd.id);
+      break;
     case "set_item_loop": {
       const it = get(cmd.item);
       if (it.media) it.media.looped = cmd.looped;
@@ -470,11 +486,18 @@ export const mock = {
         screensChanged();
         return now;
       }
-      case "get_pairing": case "new_pin": case "set_pairing_required": case "remove_device": {
+      case "get_pairing": case "new_pin": case "set_pairing_required": case "remove_device": case "set_device_role": {
         const d = JSON.parse(localStorage.getItem("lumen-demo-pairing") ?? "null") ?? {
           pin: "4821", require: true,
-          devices: [{ token: "t1", name: "Celular do técnico", paired_ms: Date.now() - 86400000, last_ms: Date.now() - 60000 }],
+          devices: [
+            { token: "t1", name: "Celular do técnico", paired_ms: Date.now() - 86400000, last_ms: Date.now() - 60000 },
+            { token: "t2", name: "Tablet do louvor", paired_ms: Date.now() - 86400000, last_ms: Date.now() - 300000, role: "musician" },
+          ],
         };
+        if (cmd === "set_device_role") {
+          const dev = d.devices.find((x: { token: string }) => x.token === args?.token);
+          if (dev) dev.role = args?.role ?? null;
+        }
         if (cmd === "new_pin") d.pin = String(Math.floor(Math.random() * 10000)).padStart(4, "0");
         if (cmd === "set_pairing_required") d.require = args?.required;
         if (cmd === "remove_device") d.devices = d.devices.filter((x: { token: string }) => x.token !== args?.token);
@@ -551,6 +574,12 @@ export const mock = {
           gpu_name: webgl,
         });
       }
+      case "network_interfaces": return [{ name: "wlan0", ip: "192.168.0.10" }];
+      case "midi_devices": return [];
+      case "backup_info": return { dir: null, default_dir: "(pasta do Lumen)/backups", last_ms: 0, files: [] };
+      case "open_logs_folder": case "open_media_folder": case "save_text":
+      case "backup_now": case "restore_backup":
+        throw new Error("Disponível só no programa instalado.");
       default: throw new Error(`“${cmd}” não existe no modo demonstração`);
     }
   },

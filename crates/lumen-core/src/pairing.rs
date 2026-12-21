@@ -1,11 +1,13 @@
 //! Pareamento de celulares: só controla o telão quem digitou o código de
-//! 4 dígitos mostrado no computador (Ajustes › Celular). Depois disso o
+//! 4 dígitos mostrado no computador (Configurações › Controle remoto). Depois disso o
 //! aparelho recebe um token e não precisa digitar de novo.
 //!
 //! Telas pela rede (TV, navegador) só assistem: não precisam de código.
 
 use serde::{Deserialize, Serialize};
 
+use crate::engine::Command;
+use crate::model::{ItemKind, LiveState};
 use crate::{Db, Result};
 
 const KEY: &str = "pairing";
@@ -17,6 +19,26 @@ pub struct Device {
     pub name: String,
     pub paired_ms: u64,
     pub last_ms: u64,
+    /// Função própria (`None` = a função padrão de Controle remoto).
+    #[serde(default, skip_serializing_if = "Option::is_none")]
+    pub role: Option<Role>,
+}
+
+/// O que um aparelho pode fazer (Controle remoto › Aparelhos e funções).
+#[derive(Debug, Clone, Copy, PartialEq, Eq, Default, Serialize, Deserialize)]
+#[serde(rename_all = "snake_case")]
+pub enum Role {
+    /// Tudo, inclusive tirar do telão a mídia de qualquer um.
+    Admin,
+    /// Projetar, enviar e controlar mídia.
+    #[default]
+    Operator,
+    /// Ver letra e cifra e passar os slides da música.
+    Musician,
+    /// Ver o retorno, a Bíblia e o cronômetro.
+    Preacher,
+    /// Só mostra o telão.
+    Display,
 }
 
 #[derive(Debug, Clone, PartialEq, Serialize, Deserialize)]
@@ -40,6 +62,45 @@ fn random_u128() -> u128 {
 
 pub fn new_pin() -> String {
     format!("{:04}", random_u128() % 10_000)
+}
+
+impl Role {
+    /// Este aparelho pode mandar este comando agora? (O computador pode tudo.)
+    pub fn allows(self, cmd: &Command, st: &LiveState) -> bool {
+        let kind = |item: &uuid::Uuid| st.service.items.iter().find(|i| i.id == *item).map(|i| i.kind);
+        let live_kind = st.live.as_ref().and_then(|c| kind(&c.item));
+        let preview_kind = st.preview.as_ref().and_then(|c| kind(&c.item));
+        match self {
+            Role::Admin => true,
+            // Aprovar pedidos é do computador e do administrador.
+            Role::Operator => !matches!(cmd, Command::ApprovePending { .. } | Command::RejectPending { .. }),
+            // Passa os slides da música, e só da música.
+            Role::Musician => match cmd {
+                Command::Next | Command::Prev => live_kind == Some(ItemKind::Song),
+                Command::GoLive { item, .. } | Command::Preview { item, .. } => kind(item) == Some(ItemKind::Song),
+                Command::PreviewToLive => preview_kind == Some(ItemKind::Song),
+                _ => false,
+            },
+            // O cronômetro da pregação.
+            Role::Preacher => matches!(cmd, Command::PreachStart | Command::PreachPause | Command::PreachReset | Command::SetPreachGoal { .. }),
+            Role::Display => false,
+        }
+    }
+
+    /// Pode enviar fotos, vídeos e câmera.
+    pub fn can_send_media(self) -> bool {
+        matches!(self, Role::Admin | Role::Operator)
+    }
+
+    pub fn label(self) -> &'static str {
+        match self {
+            Role::Admin => "Administrador",
+            Role::Operator => "Operador",
+            Role::Musician => "Músico",
+            Role::Preacher => "Pregador",
+            Role::Display => "Só tela",
+        }
+    }
 }
 
 impl Pairing {
@@ -72,12 +133,33 @@ impl Pairing {
             name: if name.is_empty() { "Celular".into() } else { name },
             paired_ms: now_ms,
             last_ms: now_ms,
+            role: None,
         });
         Some(token)
     }
 
     pub fn valid(&self, token: Option<&str>) -> bool {
         !self.require || token.is_some_and(|t| self.devices.iter().any(|d| d.token == t))
+    }
+
+    /// Aparelho pelo token.
+    pub fn device(&self, token: Option<&str>) -> Option<&Device> {
+        token.and_then(|t| self.devices.iter().find(|d| d.token == t))
+    }
+
+    /// Função do aparelho. Sem exigir código, quem não pareou fica com a padrão.
+    pub fn role(&self, token: Option<&str>, default: Role) -> Role {
+        self.device(token).and_then(|d| d.role).unwrap_or(default)
+    }
+
+    pub fn set_role(&mut self, token: &str, role: Option<Role>) -> bool {
+        match self.devices.iter_mut().find(|d| d.token == token) {
+            Some(d) => {
+                d.role = role;
+                true
+            }
+            None => false,
+        }
     }
 
     pub fn remove(&mut self, token: &str) {
@@ -124,5 +206,36 @@ mod tests {
 
         back.require = false;
         assert!(back.valid(None), "sem exigir código, todo mundo controla");
+    }
+
+    #[test]
+    fn roles_limit_commands() {
+        use crate::engine::Engine;
+        let e = Engine::new(Db::open_in_memory().unwrap());
+        e.apply(Command::AddText { title: "Aviso".into(), text: "a".into() }).unwrap();
+        let st = e.snapshot();
+        let text_item = st.service.items[0].id;
+        let mut st2 = st.clone();
+        st2.service.items[0].kind = ItemKind::Song;
+
+        assert!(Role::Operator.allows(&Command::Next, &st));
+        assert!(!Role::Operator.allows(&Command::RejectPending { id: text_item }, &st));
+        assert!(Role::Admin.allows(&Command::RejectPending { id: text_item }, &st));
+        assert!(!Role::Display.allows(&Command::Next, &st));
+        // Músico só mexe em música.
+        let go = Command::GoLive { item: text_item, slide: 0 };
+        assert!(!Role::Musician.allows(&go, &st));
+        assert!(Role::Musician.allows(&go, &st2));
+        assert!(!Role::Musician.allows(&Command::ClearLive, &st2));
+        assert!(Role::Preacher.allows(&Command::PreachStart, &st));
+        assert!(!Role::Preacher.allows(&Command::Next, &st));
+        assert!(Role::Operator.can_send_media() && !Role::Musician.can_send_media());
+
+        let mut p = Pairing { pin: "1234".into(), ..Default::default() };
+        let t = p.pair("1234", "Tablet", 1).unwrap();
+        assert_eq!(p.role(Some(&t), Role::Operator), Role::Operator, "segue o padrão");
+        assert!(p.set_role(&t, Some(Role::Musician)));
+        assert_eq!(p.role(Some(&t), Role::Operator), Role::Musician);
+        assert_eq!(p.role(None, Role::Display), Role::Display);
     }
 }

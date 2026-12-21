@@ -1,0 +1,15 @@
+{
+  "bundle": {
+    "linux": {
+      "appimage": {
+        "files": {
+          "/usr/lib/libmpv.so": "vendor/linux/libmpv.so",
+          "/usr/share/doc/lumen/COPYRIGHT-libmpv.txt": "vendor/linux/COPYRIGHT-libmpv.txt"
+        }
+      },
+      "deb": {
+        "depends": ["libmpv2 | libmpv1"]
+      }
+    }
+  }
+}

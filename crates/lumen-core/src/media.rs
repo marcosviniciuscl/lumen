@@ -218,6 +218,49 @@ impl Db {
     }
 }
 
+const PHONE_KEY: &str = "media.from_phone";
+
+/// Arquivo que chegou de um celular (para apagar depois do prazo de
+/// Controle remoto › "Guardar mídia enviada por").
+#[derive(Debug, Clone, Serialize, Deserialize)]
+struct FromPhone {
+    id: i64,
+    at_ms: u64,
+}
+
+fn phone_list(db: &Db) -> Vec<FromPhone> {
+    db.setting(PHONE_KEY).ok().flatten().and_then(|j| serde_json::from_str(&j).ok()).unwrap_or_default()
+}
+
+/// Anota que a mídia veio de um celular agora.
+pub fn mark_from_phone(db: &Db, id: i64, now_ms: u64) -> Result<()> {
+    let mut list = phone_list(db);
+    list.push(FromPhone { id, at_ms: now_ms });
+    db.set_setting(PHONE_KEY, &serde_json::to_string(&list)?)
+}
+
+/// Tira da biblioteca a mídia do celular mais velha que `keep_days` (0 =
+/// guarda sempre), menos a que está em uso. Devolve o que saiu, para o
+/// chamador apagar os arquivos.
+pub fn expire_phone_media(db: &Db, keep_days: u32, now_ms: u64, in_use: &std::collections::HashSet<i64>) -> Result<Vec<MediaItem>> {
+    let list = phone_list(db);
+    if keep_days == 0 || list.is_empty() {
+        return Ok(vec![]);
+    }
+    let limit = now_ms.saturating_sub(keep_days as u64 * 86_400_000);
+    let mut keep = vec![];
+    let mut gone = vec![];
+    for f in list {
+        if f.at_ms >= limit || in_use.contains(&f.id) {
+            keep.push(f);
+        } else if let Ok(m) = db.delete_media(f.id) {
+            gone.push(m);
+        }
+    }
+    db.set_setting(PHONE_KEY, &serde_json::to_string(&keep)?)?;
+    Ok(gone)
+}
+
 /// Nome mostrado a partir do caminho original: "Fundo Azul.mp4" → "Fundo Azul".
 pub fn display_name(path: &str) -> String {
     let base = path.rsplit(['/', '\\']).next().unwrap_or(path);
@@ -269,5 +312,22 @@ mod tests {
         assert!(db.rename_media(img.id, "  ").is_err());
         assert_eq!(db.delete_media(img.id).unwrap().file, "a.jpg");
         assert!(db.get_media(img.id).is_err());
+    }
+
+    #[test]
+    fn phone_media_expires_after_keep_days() {
+        let db = Db::open_in_memory().unwrap();
+        let old = db.add_media(MediaKind::Image, "velha", "a.jpg", 1, false).unwrap();
+        let used = db.add_media(MediaKind::Image, "em uso", "b.jpg", 1, false).unwrap();
+        let new = db.add_media(MediaKind::Image, "nova", "c.jpg", 1, false).unwrap();
+        let day = 86_400_000;
+        mark_from_phone(&db, old.id, 0).unwrap();
+        mark_from_phone(&db, used.id, 0).unwrap();
+        mark_from_phone(&db, new.id, 40 * day).unwrap();
+        let in_use = [used.id].into_iter().collect();
+        assert!(expire_phone_media(&db, 0, 41 * day, &in_use).unwrap().is_empty(), "0 = sempre");
+        let gone = expire_phone_media(&db, 30, 41 * day, &in_use).unwrap();
+        assert_eq!(gone.iter().map(|m| m.name.as_str()).collect::<Vec<_>>(), vec!["velha"]);
+        assert!(db.get_media(used.id).is_ok() && db.get_media(new.id).is_ok());
     }
 }

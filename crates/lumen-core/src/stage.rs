@@ -236,7 +236,7 @@ mod tests {
         assert_eq!(l[0].id, "main");
 
         let p = OutputConfig { id: "p1".into(), name: "Pregador".into(), role: OutputRole::Preacher, text_scale: 999, ..Default::default() };
-        save_outputs(&db, &[p.clone()]).unwrap();
+        save_outputs(&db, std::slice::from_ref(&p)).unwrap();
         let l = load_outputs(&db).unwrap();
         assert_eq!(l.iter().map(|o| o.id.as_str()).collect::<Vec<_>>(), ["main", "p1"]);
         assert_eq!(l[1].text_scale, 200);

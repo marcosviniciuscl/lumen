@@ -3,6 +3,7 @@ import { initMedia } from "./media";
 import { net } from "./net";
 import { api, inNet, onGeneral, onPerf, onState, type Command, type GeneralSettings, type LiveState } from "./api";
 import { forProfile, type PerfSettings } from "./perf";
+import { normalizeGeneral } from "./settings";
 
 class Live {
   state = $state<LiveState | null>(null);
@@ -27,15 +28,15 @@ class Live {
       if (fresh || !this.state || s.revision >= this.state.revision) this.state = s;
       fresh = false;
     });
-    await onPerf((p) => (this.perf = p));
+    await onPerf((p) => (this.perf = { ...forProfile("balanced"), ...p }));
     await onGeneral((g) => {
-      this.general = g;
+      this.general = normalizeGeneral(g);
       this.needsSetup = !g.setup_done;
     });
     const [state, perf, general] = await Promise.all([api.getState(), api.getPerf(), api.getGeneral(), initMedia()]);
     this.state = state;
-    if (perf) this.perf = perf;
-    this.general = general;
+    if (perf) this.perf = { ...forProfile("balanced"), ...perf };
+    this.general = normalizeGeneral(general);
     this.needsSetup = !general.setup_done || !perf;
   }
 

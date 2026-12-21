@@ -32,12 +32,16 @@ crates/lumen-core/      Núcleo em Rust: estado ao vivo, comandos, banco SQLite,
 crates/lumen-server/    Servidor HTTP/WebSocket (axum), porta 7070: app Android, telas pela rede,
                         overlay do OBS, página de votação do quiz
   examples/demo.rs      Servidor de demonstração sem interface (para testar o Android)
+crates/lumen-render/    Renderizador nativo dos telões HDMI (prancha 12): wgpu compõe as camadas,
+                        libmpv toca os vídeos (carregada em tempo de execução, sem nada na compilação)
 apps/desktop/           Programa do computador: Tauri 2 + Svelte 5 + TypeScript (Vite)
   src-tauri/src/        Lado Rust do app (comandos Tauri)
   src/lib/              Interface: api.ts, live.svelte.ts, mock.ts, components/
 apps/android/           App Android em Kotlin + Jetpack Compose (pacote app.lumen.remote)
 docs/design/            PNGs das pranchas do Penpot (a referência visual)
 scripts/android-app.sh  Compila o APK e o copia para apps/desktop/src-tauri/android/
+scripts/vendor-libmpv.sh  Põe a libmpv em apps/desktop/src-tauri/vendor/ (vai dentro dos pacotes)
+.github/workflows/release.yml  Pacotes: AppImage e .deb (Ubuntu 22.04), .exe e .msi (Windows)
 ```
 
 ### Núcleo (`crates/lumen-core`)
@@ -63,7 +67,12 @@ scripts/android-app.sh  Compila o APK e o copia para apps/desktop/src-tauri/andr
 - `song.rs`: letras com `[Verso 1]`, `[Coro]`…; uma linha em branco começa um novo slide.
 - `perf.rs`: perfis de desempenho (leve, equilibrado, completo). O espelho em TypeScript é
   `apps/desktop/src/lib/perf.ts`.
-- `pairing.rs`: PIN e aparelhos autorizados.
+- `pairing.rs`: PIN, aparelhos autorizados e a função de cada um (`Role`: administrador, operador,
+  músico, pregador, só tela). `Role::allows` diz que comandos cada função pode mandar.
+- `style.rs`: estilo do texto do telão (`TextStyle`, perfis prontos). `Slide::visible_footer` decide
+  se o rodapé aparece (referência do versículo, nome da música) conforme o estilo.
+- Aprovação: comandos de celular que precisam do operador entram em `LiveState.pending`
+  (`RequestApproval`); `ApprovePending` aplica e `RejectPending` descarta.
 
 ### Servidor (`crates/lumen-server`, porta 7070)
 
@@ -76,7 +85,11 @@ scripts/android-app.sh  Compila o APK e o copia para apps/desktop/src-tauri/andr
   - `/quiz`: página de votação (`quiz.html`);
   - `/quiz/state`: estado sem a resposta certa até a revelação;
   - `/quiz/qr.svg` e `/quiz/vote`.
-- O app Android para instalar e atualizar (QR em Ajustes › Celular).
+- O app Android para instalar e atualizar (QR em Configurações › Controle remoto).
+- Porteiro (`AppState::gate`): cada comando de celular passa pela função do aparelho e pelas opções
+  de Controle remoto. O resultado é aplicar, pedir aprovação (`ServerMsg::Notice` avisa quem enviou)
+  ou negar (`ServerMsg::Error`). A mensagem `auth` leva a função do aparelho.
+- Porta e mDNS vêm de `general.network` (mudou, o programa reinicia o servidor).
 - Qualquer outro caminho serve a interface web (fallback `index.html`). Por isso `/overlay/letra`
   e `#/output/<id>` funcionam pelo navegador.
 - O servidor fica sempre ligado. Com o controle pelo celular desligado, só atende este computador.
@@ -105,13 +118,18 @@ scripts/android-app.sh  Compila o APK e o copia para apps/desktop/src-tauri/andr
   | `TransmissionView` | transmissão | 08 |
   | `PluginsView` | plugins | 04 |
   | `ScreensView` | telas e saídas | — |
-  | `setup/SettingsDialog` | ajustes; aba Avançado em `StepAdvanced`, prancha 13b | 13b |
+  | `settings/SettingsView` | Configurações: barra lateral, busca, gravação automática; uma `Page*.svelte` por página | 13a, 13b, 13c |
   | `setup/SetupWizard` | assistente inicial | — |
 
 - Desenho das saídas:
-  - `LiveOutput` desenha cada saída;
+  - **telão de apresentação em HDMI:** renderizador nativo (`src-tauri/src/native.rs` +
+    `crates/lumen-render`), se `perf.native_render` (padrão ligado), houver placa de vídeo e libmpv.
+    Senão, e para retornos, cenas, fundo transparente e telas pela rede, a versão web abaixo;
+  - `LiveOutput` desenha cada saída na versão web;
   - com `cfg.scenes`, usa `SceneRender` sobre o programa do bus;
   - sem cenas, usa `SlideView` + `InteractiveScreen`.
+  - **As duas versões têm que ficar iguais:** `crates/lumen-render/src/output.rs` repete as medidas
+    de `SlideView` e `InteractiveScreen` no quadro 1920×1080. Mudou o visual de um, mude o outro.
 - `src-tauri/src`:
   - `main.rs`: comandos e janelas;
   - `screens.rs`: monitores e telas, mais `qr_svg`;
@@ -119,9 +137,28 @@ scripts/android-app.sh  Compila o APK e o copia para apps/desktop/src-tauri/andr
   - `media.rs`: biblioteca;
   - `hardware.rs`: detecção de placa de vídeo;
   - `present.rs`: PowerPoint/PDF, via LibreOffice headless e `pdftoppm`/`pdftotext`;
-  - `stream.rs`: transmissão RTMP direta via ffmpeg, entradas de áudio e detecção do NDI.
+  - `stream.rs`: transmissão RTMP direta via ffmpeg, entradas de áudio e detecção do NDI;
+  - `config.rs`: log (`lumen.log`, nível em Desempenho e rede; `RUST_LOG` manda mais), pastas,
+    placas de rede, função dos aparelhos, backup e restauração (troca o banco ao abrir de novo),
+    limpeza da mídia vinda do celular e cópia automática diária;
+  - `midi.rs`: MIDI no Linux lendo `/dev/snd/midiC*D*` direto (sem libasound); no Windows o front usa
+    o Web MIDI;
+  - `native.rs`: telões nativos. Uma thread do winit para todas as janelas (só pode haver um
+    `EventLoop` por processo) e uma thread de desenho por telão, no ritmo da tela. Esc ou duplo
+    clique fecham; se o nativo falhar, `screens::show` abre a versão web.
 - O controle do OBS (obs-websocket 5) roda no front: `src/lib/obs.svelte.ts`.
 - `modules.svelte.ts`: módulos ligáveis na tela Plugins (desligado = some do menu).
+- Configurações:
+  - `src/lib/settings.ts`: padrões (`DEFAULT_*`), `normalizeGeneral` (completa configurações antigas),
+    páginas (`PAGES`) e o índice da busca (`SEARCH`). Configuração nova: campo com `#[serde(default)]`
+    no Rust (`settings.rs`), tipo em `api.ts`, padrão em `settings.ts`, uma linha em `SEARCH` e a
+    `Row` na página. A barra laranja (`changed`) compara com o padrão.
+  - `components/settings/`: `Card`, `Row` (com `advanced` = só aparece com "Mostrar opções
+    avançadas"), `Seg`, `PageHead`; `ui.svelte.ts` guarda a página aberta e a busca.
+  - As páginas mudam `live.general` e `live.perf` direto; `SettingsView` grava 400 ms depois.
+  - `src/lib/toml.ts`: o `lumen.toml` (aba Arquivo de Desempenho e rede), só o TOML que o arquivo usa.
+  - `src/lib/controls.svelte.ts`: atalhos de teclado (combinações de `e.code`, ex. `Ctrl+KeyK`) e MIDI
+    (`note:canal:nota`, `cc:canal:n`, `pc:canal:n`).
 
 ### App Android (`apps/android`)
 
@@ -196,6 +233,30 @@ Gerar o APK e colocá-lo junto do programa do computador (assinado se houver `ke
 JAVA_HOME=$(ls -d /usr/lib/jvm/*21* | head -1) ANDROID_HOME=~/Android/Sdk bash scripts/android-app.sh
 ```
 
+Renderizador nativo, sem janela (desenha fora da tela e confere pixels; o teste de vídeo precisa da
+libmpv e do ffmpeg). Com `LUMEN_RENDER_PNG=pasta`, grava cada quadro em PNG:
+
+```bash
+~/.cargo/bin/cargo test -p lumen-render
+```
+
+Variáveis úteis no app: `LUMEN_OPEN_SCREENS=main,retorno` abre telas ao iniciar (com um monitor só,
+nada abre sozinho); `LUMEN_RENDER=web` força a versão web; `LUMEN_LIBMPV=/caminho` escolhe a libmpv;
+`XDG_DATA_HOME=pasta` usa outro banco (testes sem mexer nos dados de verdade).
+
+Pacotes (a libmpv vai dentro do AppImage e do instalador do Windows; o .deb depende de `libmpv2`):
+
+```bash
+scripts/vendor-libmpv.sh linux
+```
+
+```bash
+cd apps/desktop && npx tauri build --bundles deb,appimage
+```
+
+No Windows, `scripts/vendor-libmpv.sh windows` (Git Bash, com 7-Zip) e `npx tauri build`. O
+workflow `Pacotes` faz tudo isso no GitHub ao publicar uma tag `v*`.
+
 **Antes de entregar:** `cargo test --workspace` e `npx svelte-check` sem erros nem avisos. Se mexeu
 no Android, rode também compile, test e lint. O lint tem 9 avisos antigos aceitos (versões de
 dependências, HTTP na rede local, um recurso sem uso). Não crie avisos novos.
@@ -204,7 +265,11 @@ dependências, HTTP na rede local, um recurso sem uso). Não crie avisos novos.
 
 - **ffmpeg:** câmeras do computador e transmissão RTMP. Pode ser trocado pela variável `LUMEN_FFMPEG`.
 - **LibreOffice** (`libreoffice-impress`) e **poppler-utils:** importar PowerPoint/PDF.
-- **GStreamer** (`gstreamer1.0-plugins-good`, `-bad`, `-libav`): vídeo na WebView no Linux.
+- **libmpv:** vídeo no telão nativo. Vem dentro do AppImage (`usr/lib`) e do instalador do Windows
+  (`libmpv-2.dll` junto do .exe); no .deb, o apt instala. Ordem de busca em `crates/lumen-render/src/mpv.rs`.
+  Sem ela, o telão usa a versão web. É GPL: os pacotes que a levam seguem a GPL (o código é MIT).
+- **GStreamer** (`gstreamer1.0-plugins-good`, `-bad`, `-libav`): vídeo na WebView no Linux (versão web
+  dos telões).
 - **NDI Runtime:** só é detectado. O envio NDI ainda não existe.
 
 ## Como adicionar um comando novo
@@ -224,6 +289,9 @@ dependências, HTTP na rede local, um recurso sem uso). Não crie avisos novos.
   - não use `{@const}`, que é marcado como obsoleto (use funções ou `$derived`);
   - para copiar estado `$state`, use `$state.snapshot()` ou clone por JSON. O `structuredClone`
     falha em proxies.
+  - `bind:` só aceita variável ou propriedade, não `live.general!`. Para passar a um componente que
+    muda a prop, use `let general = $state(live.general!)` e `bind:general`;
+  - ações (`use:`) estão obsoletas: use `{@attach ...}`.
 - **TypeScript:** o alvo não tem `.at()` (es2022). Use índice.
 - **CSS:** classes genéricas (`name`, `quiz`, `right`…) colidem entre componentes aninhados. Use
   prefixos (`k-quiz`, `nametag`, `side`).
@@ -232,6 +300,13 @@ dependências, HTTP na rede local, um recurso sem uso). Não crie avisos novos.
   - o assistente inicial cobre a tela enquanto `lumen-demo-general.setup_done` e `lumen-demo-perf`
     não existem no `localStorage`;
   - um papel de parede salvo como blob fica inválido depois de recarregar a página.
+- **libmpv:** `mpv_create` falha se `LC_NUMERIC` não for "C" (o GTK põe o do português). `mpv::api()`
+  ajusta isso ao carregar; não chame `setlocale(LC_ALL, ...)` depois.
+- **Testes do renderizador:** o primeiro quadro de um fade tem opacidade 0. Use `Transition::Cut`.
+- **wgpu 31:** `get_current_texture()` devolve o enum `CurrentSurfaceTexture`; `queue.present(frame)`;
+  descritores ganharam campos novos (`apply_limit_buckets`, `texture_binding_view_dimension`).
+- **Android, mensagens novas:** o servidor manda `notice` (aviso que não é erro) e `auth` com `role`.
+  O estilo do texto chega em `settings.general.text`; use `Slide.visibleFooter(style)` para o rodapé.
 - **Android lint:** use `onKeyDown`/`onKeyUp` e não `dispatchKeyEvent` (RestrictedApi). Coloque
   `modifier` como primeiro parâmetro opcional dos composables.
 
@@ -265,8 +340,9 @@ Abra o PNG correspondente antes de mexer numa tela.
 ## O que ainda não existe (não finja que existe)
 
 - Plugins de terceiros (WASM/JS). A aba Desenvolver mostra só a proposta da API.
+- Renderizador nativo para retorno do pregador, retorno técnico, cenas e fundo transparente (usam a
+  versão web).
 - NDI e Chromecast.
 - Chroma key e desfoque de fundo nas cenas; medidores de áudio das fontes.
-- Funções por aparelho definidas no computador (prancha 13c). Hoje a função é escolhida no celular.
 - Extras do Interativos (fundo da contagem, avisos rotativos, sorteio "presentes no culto") e do
   Importar (notas do orador, vídeo embutido).

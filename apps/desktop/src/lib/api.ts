@@ -37,7 +37,55 @@ export type GeneralSettings = {
   setup_done: boolean;
   /** Mostra a coluna "Ordem do culto" (padrão: escondida). */
   show_service: boolean;
+  /** Como o texto aparece no telão (Configurações › Texto e slides). */
+  text: TextStyle;
+  /** Slide vazio no fim de cada música. */
+  song_blank_end: boolean;
+  /** Vídeo que não repete fica no último quadro ao terminar. */
+  video_end_hold: boolean;
+  remote: RemoteSettings;
+  network: NetworkSettings;
+  backup: BackupSettings;
+  controls: Controls;
+  log_level: LogLevel;
 };
+
+// Espelho de crates/lumen-core/src/style.rs e settings.rs (padrões em settings.ts).
+export type TextPreset = "standard" | "big_room" | "small_room" | "broadcast" | "high_contrast" | "custom";
+export type TextSize = "auto" | "small" | "medium" | "large";
+export type TextWeight = "normal" | "semibold" | "bold";
+export type TextAlign = "left" | "center" | "right";
+export type TextPosition = "top" | "middle" | "bottom";
+export type TextStyle = {
+  preset: TextPreset;
+  font: string;
+  size: TextSize;
+  weight: TextWeight;
+  shadow: boolean;
+  align: TextAlign;
+  position: TextPosition;
+  /** 0 = livre. */
+  max_lines: number;
+  show_reference: boolean;
+  show_song_info: boolean;
+  contrast: boolean;
+};
+export type Role = "admin" | "operator" | "musician" | "preacher" | "display";
+export type RemoteSettings = {
+  allow_upload: boolean;
+  control_others: boolean;
+  notify_sender: boolean;
+  project_without_approval: boolean;
+  /** 0 = sempre. */
+  keep_days: number;
+  default_role: Role;
+};
+export type NetworkSettings = { port: number; mdns: boolean; interface: string | null };
+export type BackupSettings = { auto: boolean; dir: string | null; keep: number; include_media: boolean };
+export type MidiBinding = { message: string; action: string };
+export type Controls = { keys: Record<string, string>; midi: MidiBinding[]; midi_device: string | null };
+export type LogLevel = "errors" | "normal" | "verbose";
+export type Pending = { id: string; device: string; label: string; command: Command; at_ms: number };
 
 /** Recebe mudanças nas configurações gerais. */
 /** Lista de Bíblias mudou (instalação inicial, importação, remoção). */
@@ -65,7 +113,8 @@ export async function onState(cb: (s: LiveState) => void) {
   else mock.onState(cb);
 }
 
-export type Slide = { label: string; text: string; footer?: string; image?: string };
+export type FooterKind = "other" | "reference" | "song_info";
+export type Slide = { label: string; text: string; footer?: string; image?: string; footer_kind?: FooterKind };
 export type Presentation = { title: string; slides: Slide[]; ms: number; size: number; tools: string };
 export type ItemKind = "song" | "bible" | "text" | "image" | "video" | "audio" | "presentation";
 export type ServiceItem = {
@@ -141,6 +190,8 @@ export type LiveState = {
   transition_ms: number;
   alert: { text: string } | null;
   stage: Stage;
+  /** Pedidos de celulares esperando aprovação. */
+  pending?: Pending[];
 };
 
 export type Timer = { running: boolean; elapsed_ms: number; at_ms: number; goal_ms: number };
@@ -169,7 +220,7 @@ export type OutputConfig = {
   /** Fundo transparente (fonte Navegador do OBS). */
   transparent: boolean;
 };
-export type PairedDevice = { token: string; name: string; paired_ms: number; last_ms: number };
+export type PairedDevice = { token: string; name: string; paired_ms: number; last_ms: number; role?: Role | null };
 export type Pairing = { pin: string; require: boolean; devices: PairedDevice[] };
 export type NetworkInfo = {
   running: boolean;
@@ -256,6 +307,8 @@ export type Command =
   | { type: "preach_reset" }
   | { type: "set_preach_goal"; minutes: number }
   | { type: "reset_service_clock" }
+  | { type: "approve_pending"; id: string }
+  | { type: "reject_pending"; id: string }
   | SceneCommand
   | InteractiveCommand
   | { type: "add_presentation"; title: string; slides: Slide[] };
@@ -340,4 +393,20 @@ export const api = {
   detectHardware: (webgl: string | null) => invoke<Recommendation>("detect_hardware", { webgl }),
   getPerf: () => invoke<PerfSettings | null>("get_perf"),
   setPerf: (settings: PerfSettings) => invoke<void>("set_perf", { settings }),
+  setDeviceRole: (token: string, role: Role | null) => invoke<Pairing>("set_device_role", { token, role }),
+  networkInterfaces: () => invoke<{ name: string; ip: string }[]>("network_interfaces"),
+  openLogsFolder: () => invoke<void>("open_logs_folder"),
+  openMediaFolder: () => invoke<void>("open_media_folder"),
+  backupInfo: () => invoke<BackupInfo>("backup_info"),
+  backupNow: (dir: string | null, includeMedia: boolean) => invoke<string>("backup_now", { dir, includeMedia }),
+  restoreBackup: (path: string) => invoke<void>("restore_backup", { path }),
+  saveText: (path: string, contents: string) => invoke<void>("save_text", { path, contents }),
+  midiDevices: () => invoke<{ id: string; name: string }[]>("midi_devices"),
 };
+
+export type BackupInfo = { dir: string | null; default_dir: string | null; last_ms: number; files: [string, number][] };
+
+/** Mensagem MIDI do controle (pedaleira, teclado): "note:1:60", "cc:1:64"… */
+export async function onMidi(cb: (m: { device: string; message: string }) => void) {
+  if (inTauri) await listen<{ device: string; message: string }>("midi", (e) => cb(e.payload));
+}

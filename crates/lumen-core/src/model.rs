@@ -20,6 +20,57 @@ pub struct Slide {
     /// Slide em imagem (apresentação importada): arquivo na pasta de mídia.
     #[serde(default, skip_serializing_if = "Option::is_none")]
     pub image: Option<String>,
+    /// O que é o rodapé: o telão esconde a referência ou o nome da música
+    /// conforme Configurações › Texto e slides.
+    #[serde(default, skip_serializing_if = "FooterKind::is_other")]
+    pub footer_kind: FooterKind,
+}
+
+impl Slide {
+    pub fn new(label: impl Into<String>, text: impl Into<String>) -> Self {
+        Self { label: label.into(), text: text.into(), footer: None, image: None, footer_kind: FooterKind::Other }
+    }
+
+    /// Rodapé que aparece com este estilo.
+    pub fn visible_footer(&self, style: &crate::style::TextStyle) -> Option<&str> {
+        let show = match self.footer_kind {
+            FooterKind::Other => true,
+            FooterKind::Reference => style.show_reference,
+            FooterKind::SongInfo => style.show_song_info,
+        };
+        self.footer.as_deref().filter(|f| show && !f.trim().is_empty())
+    }
+}
+
+#[derive(Debug, Clone, Copy, PartialEq, Eq, Default, Serialize, Deserialize)]
+#[serde(rename_all = "snake_case")]
+pub enum FooterKind {
+    /// Sempre aparece.
+    #[default]
+    Other,
+    /// Referência do versículo.
+    Reference,
+    /// Nome e autor da música.
+    SongInfo,
+}
+
+impl FooterKind {
+    pub fn is_other(&self) -> bool {
+        *self == FooterKind::Other
+    }
+}
+
+/// Mídia do celular esperando o operador aprovar (Controle remoto ›
+/// "Projetar sem aprovação do computador" desligado).
+#[derive(Debug, Clone, PartialEq, Serialize, Deserialize)]
+pub struct Pending {
+    pub id: Uuid,
+    /// Nome do aparelho que pediu.
+    pub device: String,
+    /// O que vai ao ar: "Foto: Batismo.jpg".
+    pub label: String,
+    pub command: Box<crate::engine::Command>,
+    pub at_ms: u64,
 }
 
 #[derive(Debug, Clone, Copy, PartialEq, Eq, Serialize, Deserialize)]
@@ -224,6 +275,9 @@ pub struct LiveState {
     /// Bastidores: recado ao pregador, cronômetro, estatísticas (só retornos).
     #[serde(default)]
     pub stage: crate::stage::Stage,
+    /// Pedidos de celulares esperando aprovação.
+    #[serde(default)]
+    pub pending: Vec<Pending>,
 }
 
 impl Default for LiveState {
@@ -253,6 +307,7 @@ impl Default for LiveState {
             transition_ms: 300,
             alert: None,
             stage: Default::default(),
+            pending: vec![],
         }
     }
 }

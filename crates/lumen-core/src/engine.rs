@@ -150,6 +150,14 @@ pub enum Command {
     SetPreachGoal { minutes: u32 },
     /// Zera o relógio do culto, o cronômetro e as estatísticas.
     ResetServiceClock,
+
+    // ---- Aprovação da mídia dos celulares ----
+    /// Pedido de um celular que só vai ao ar se o operador aprovar (o
+    /// servidor cria quando "Projetar sem aprovação" está desligado).
+    RequestApproval { device: String, label: String, command: Box<Command> },
+    /// Aplica o pedido.
+    ApprovePending { id: Uuid },
+    RejectPending { id: Uuid },
 }
 
 /// Relógio em ms desde 1970 (para sincronizar vídeo).
@@ -201,6 +209,20 @@ impl Engine {
     }
 
     pub fn apply(&self, cmd: Command) -> Result<()> {
+        // Aprovado: sai da fila e o pedido é aplicado como se viesse agora.
+        if let Command::ApprovePending { id } = &cmd {
+            let p = self
+                .snapshot()
+                .pending
+                .into_iter()
+                .find(|p| p.id == *id)
+                .ok_or_else(|| Error::NotFound("pedido (já foi resolvido?)".into()))?;
+            self.tx.send_modify(|s| {
+                s.pending.retain(|x| x.id != *id);
+                s.revision += 1;
+            });
+            return self.apply(*p.command);
+        }
         // Itens que precisam do banco são montados antes de travar o estado.
         let new_item = match &cmd {
             Command::AddSong { song_id } | Command::RefreshSong { song_id } => Some(self.song_item(*song_id)?),
@@ -220,7 +242,7 @@ impl Engine {
                 title: title.clone(),
                 subtitle: String::new(),
                 source: None,
-                slides: song::to_slides(text, song::DEFAULT_MAX_LINES),
+                slides: song::to_slides(text, self.style().lines()),
                 media: None,
             }),
             Command::AddMedia { media_id } | Command::SetMediaLayer { media_id, .. } => Some(self.media_item(*media_id)?),
@@ -310,9 +332,27 @@ impl Engine {
         }
     }
 
+    fn style(&self) -> crate::style::TextStyle {
+        crate::GeneralSettings::load(&self.db()).unwrap_or_default().text
+    }
+
     fn song_item(&self, id: i64) -> Result<ServiceItem> {
         let s = self.db().get_song(id)?;
-        let slides = song::to_slides(&s.lyrics, song::DEFAULT_MAX_LINES);
+        let g = crate::GeneralSettings::load(&self.db()).unwrap_or_default();
+        let mut slides = song::to_slides(&s.lyrics, g.text.lines());
+        // Nome e autor no primeiro e no último slide (o telão mostra se a
+        // opção estiver ligada).
+        let info = [s.title.trim(), s.artist.trim()].iter().filter(|x| !x.is_empty()).cloned().collect::<Vec<_>>().join(" · ");
+        if !info.is_empty() && !slides.is_empty() {
+            let last = slides.len() - 1;
+            for i in [0, last] {
+                slides[i].footer = Some(info.to_uppercase());
+                slides[i].footer_kind = FooterKind::SongInfo;
+            }
+        }
+        if g.song_blank_end && !slides.is_empty() {
+            slides.push(Slide::new("Fim", ""));
+        }
         let subtitle = [s.artist.as_str(), &format!("{} slides", slides.len())]
             .iter()
             .filter(|x| !x.is_empty())
@@ -349,7 +389,7 @@ impl Engine {
             title: m.name.clone(),
             subtitle,
             source: Some(m.id.to_string()),
-            slides: vec![Slide { label: label.into(), text: String::new(), footer: None, image: None }],
+            slides: vec![Slide::new(label, "")],
             media: Some(MediaRef {
                 id: m.id,
                 kind: m.kind,
@@ -373,10 +413,9 @@ impl Engine {
         let slides = verses
             .iter()
             .map(|v| Slide {
-                label: format!("{}:{}", v.chapter, v.verse),
-                text: v.text.clone(),
                 footer: Some(format!("{book} {}:{} · {version}", v.chapter, v.verse)),
-                image: None,
+                footer_kind: FooterKind::Reference,
+                ..Slide::new(format!("{}:{}", v.chapter, v.verse), v.text.clone())
             })
             .collect::<Vec<_>>();
         let shown = Reference { verse_start: Some(verses[0].verse), verse_end: Some(verses.last().unwrap().verse), ..r };
@@ -865,6 +904,20 @@ fn apply_to_state(s: &mut LiveState, cmd: Command, new_item: Option<ServiceItem>
             s.stage = Stage::default();
             s.stage.preach.goal_ms = goal;
         }
+        Command::RequestApproval { device, label, command } => {
+            if matches!(*command, Command::RequestApproval { .. } | Command::ApprovePending { .. } | Command::RejectPending { .. }) {
+                return Err(Error::Invalid("pedido inválido".into()));
+            }
+            // O mesmo aparelho pedindo de novo troca o pedido anterior.
+            s.pending.retain(|p| p.device != device);
+            s.pending.push(Pending { id: Uuid::new_v4(), device, label, command, at_ms: now_ms() });
+            // Fila curta: os mais antigos caem.
+            let extra = s.pending.len().saturating_sub(8);
+            s.pending.drain(..extra);
+        }
+        // Tratado em `Engine::apply` (precisa reaplicar o pedido).
+        Command::ApprovePending { .. } => {}
+        Command::RejectPending { id } => s.pending.retain(|p| p.id != id),
     }
     Ok(())
 }
@@ -1251,5 +1304,61 @@ mod tests {
         assert_eq!(e.snapshot().buses[0].program, "projecao");
         e.apply(Command::MoveScene { id: "louvor".into(), to: 0 }).unwrap();
         assert_eq!(e.snapshot().scene_set.scenes[0].id, "louvor");
+    }
+
+    #[test]
+    fn approval_queue_applies_only_when_approved() {
+        let e = Engine::new(Db::open_in_memory().unwrap());
+        let inner = Command::ShowAlert { text: "do celular".into() };
+        e.apply(Command::RequestApproval { device: "Celular da Ana".into(), label: "Aviso".into(), command: Box::new(inner.clone()) }).unwrap();
+        let st = e.snapshot();
+        assert_eq!(st.pending.len(), 1);
+        assert!(st.alert.is_none(), "ainda não foi ao ar");
+        // Pedir de novo troca o anterior.
+        e.apply(Command::RequestApproval { device: "Celular da Ana".into(), label: "Aviso 2".into(), command: Box::new(inner) }).unwrap();
+        let id = e.snapshot().pending[0].id;
+        assert_eq!(e.snapshot().pending.len(), 1);
+        e.apply(Command::ApprovePending { id }).unwrap();
+        let st = e.snapshot();
+        assert!(st.pending.is_empty());
+        assert_eq!(st.alert.unwrap().text, "do celular");
+        assert!(e.apply(Command::ApprovePending { id }).is_err(), "não aplica duas vezes");
+        // Recusar só tira da fila.
+        e.apply(Command::RequestApproval { device: "x".into(), label: "y".into(), command: Box::new(Command::HideAlert) }).unwrap();
+        let id = e.snapshot().pending[0].id;
+        e.apply(Command::RejectPending { id }).unwrap();
+        assert!(e.snapshot().pending.is_empty());
+        assert!(e.snapshot().alert.is_some());
+        // Pedido dentro de pedido é recusado.
+        let nested = Command::RequestApproval { device: "x".into(), label: "y".into(), command: Box::new(Command::ApprovePending { id }) };
+        assert!(e.apply(nested).is_err());
+    }
+
+    #[test]
+    fn songs_follow_text_style() {
+        let db = Db::open_in_memory().unwrap();
+        let id = db
+            .save_song(&crate::model::Song { title: "Te Louvarei".into(), artist: "Ministério".into(), lyrics: "a\nb\nc\nd\ne\n\nf".into(), ..Default::default() })
+            .unwrap();
+        let mut g = crate::GeneralSettings::default();
+        g.text.max_lines = 2;
+        g.song_blank_end = true;
+        g.save(&db).unwrap();
+        let e = Engine::new(db);
+        e.apply(Command::AddSong { song_id: id }).unwrap();
+        let item = &e.snapshot().service.items[0];
+        let texts: Vec<_> = item.slides.iter().map(|s| s.text.as_str()).collect();
+        assert_eq!(texts, vec!["a\nb", "c\nd", "e", "f", ""]);
+        assert_eq!(item.slides[0].footer.as_deref(), Some("TE LOUVAREI · MINISTÉRIO"));
+        assert_eq!(item.slides[0].footer_kind, FooterKind::SongInfo);
+        assert_eq!(item.slides[3].footer_kind, FooterKind::SongInfo, "último com letra");
+        assert!(item.slides[1].footer.is_none());
+        // Escondido por padrão; a referência da Bíblia aparece.
+        let style = crate::style::TextStyle::default();
+        assert!(item.slides[0].visible_footer(&style).is_none());
+        let mut bible = Slide::new("1:1", "x");
+        bible.footer = Some("JOÃO 1:1".into());
+        bible.footer_kind = FooterKind::Reference;
+        assert_eq!(bible.visible_footer(&style), Some("JOÃO 1:1"));
     }
 }

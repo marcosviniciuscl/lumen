@@ -1,0 +1,9 @@
+{
+  "bundle": {
+    "resources": {
+      "android/*": "android/",
+      "vendor/windows/libmpv-2.dll": "libmpv-2.dll",
+      "vendor/windows/COPYRIGHT-libmpv.txt": "COPYRIGHT-libmpv.txt"
+    }
+  }
+}

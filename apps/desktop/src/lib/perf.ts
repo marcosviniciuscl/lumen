@@ -18,7 +18,14 @@ export type PerfSettings = {
   output_resolution: Resolution;
   hw_decode: boolean;
   max_cameras: number;
+  /** Telões HDMI com o renderizador nativo (wgpu + libmpv). */
+  native_render: boolean;
+  /** API gráfica do telão nativo. */
+  render_backend: RenderBackend;
+  /** Quadros por segundo dos telões nativos (0 = igual ao monitor). */
+  output_fps: number;
 };
+export type RenderBackend = "auto" | "vulkan" | "gl" | "dx12";
 
 export type HardwareInfo = {
   os: string;
@@ -38,19 +45,19 @@ export function forProfile(profile: Profile): PerfSettings {
       return {
         profile, transitions: false, ui_animations: false, text_effects: false, live_thumbnails: false,
         video_backgrounds: false, camera_preview_fps: 1, max_outputs: 2, output_resolution: "p720",
-        hw_decode: false, max_cameras: 1,
+        hw_decode: false, max_cameras: 1, native_render: true, render_backend: "auto", output_fps: 0,
       };
     case "full":
       return {
         profile, transitions: true, ui_animations: true, text_effects: true, live_thumbnails: true,
         video_backgrounds: true, camera_preview_fps: 15, max_outputs: 6, output_resolution: "native",
-        hw_decode: true, max_cameras: 4,
+        hw_decode: true, max_cameras: 4, native_render: true, render_backend: "auto", output_fps: 0,
       };
     default:
       return {
         profile: "balanced", transitions: true, ui_animations: true, text_effects: true, live_thumbnails: true,
         video_backgrounds: true, camera_preview_fps: 5, max_outputs: 3, output_resolution: "p1080",
-        hw_decode: true, max_cameras: 2,
+        hw_decode: true, max_cameras: 2, native_render: true, render_backend: "auto", output_fps: 0,
       };
   }
 }

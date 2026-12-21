@@ -1,0 +1,561 @@
+//! Telões HDMI com o renderizador nativo (wgpu + libmpv, prancha 12).
+//!
+//! As janelas ficam numa thread própria do winit (o Tauri usa a principal);
+//! cada telão desenha na sua thread, no ritmo da tela (vsync). O estado ao
+//! vivo chega pelo mesmo canal das outras janelas.
+//!
+//! Usado no telão de apresentação. Retorno do pregador, retorno técnico,
+//! saídas com cenas e fundo transparente continuam na versão web, que
+//! também é a reserva se a placa de vídeo ou a libmpv faltarem.
+
+use std::collections::HashMap;
+use std::sync::mpsc;
+use std::sync::{Arc, Mutex};
+use std::time::{Duration, Instant};
+
+use lumen_core::perf::{PerfSettings, Resolution};
+use lumen_core::stage::{OutputConfig, OutputRole};
+use lumen_core::{GeneralSettings, LiveState};
+use lumen_render::{wgpu, Gpu, Output, Settings, Wake};
+use tauri::{AppHandle, Emitter, Manager};
+use winit::application::ApplicationHandler;
+use winit::event::{ElementState, MouseButton, WindowEvent};
+use winit::event_loop::{ActiveEventLoop, EventLoop, EventLoopProxy};
+use winit::keyboard::{Key, NamedKey};
+use winit::window::{Fullscreen, Window, WindowId};
+
+use crate::AppState;
+
+/// Monitor escolhido (como o Tauri vê: nome e posição).
+#[derive(Debug, Clone)]
+pub struct Target {
+    pub name: Option<String>,
+    pub position: (i32, i32),
+}
+
+#[allow(clippy::large_enum_variant)] // poucas mensagens; não vale a caixa
+enum Msg {
+    Open { id: String, title: String, target: Option<Target>, settings: Settings, state: Option<LiveState>, reply: mpsc::Sender<Result<bool, String>> },
+    Close(String),
+    State(LiveState),
+    Settings(String, Settings),
+}
+
+/// Mensagens para a thread de desenho de um telão.
+#[allow(clippy::large_enum_variant)]
+enum Draw {
+    State(LiveState),
+    Settings(Settings),
+    Resize(u32, u32),
+    Mouse,
+    Stop,
+}
+
+struct Screen {
+    id: String,
+    window: Arc<Window>,
+    tx: mpsc::Sender<Draw>,
+    thread: Option<std::thread::JoinHandle<()>>,
+    last_click: Option<Instant>,
+}
+
+/// Os telões nativos abertos (compartilhado com os comandos do Tauri).
+#[derive(Default)]
+pub struct Native {
+    proxy: Mutex<Option<EventLoopProxy<Msg>>>,
+    open: Arc<Mutex<Vec<String>>>,
+    /// A libmpv ou a placa de vídeo faltaram: não tenta de novo.
+    broken: Mutex<Option<String>>,
+}
+
+impl Native {
+    pub fn is_open(&self, id: &str) -> bool {
+        self.open.lock().map(|o| o.iter().any(|x| x == id)).unwrap_or(false)
+    }
+
+    pub fn ids(&self) -> Vec<String> {
+        self.open.lock().map(|o| o.clone()).unwrap_or_default()
+    }
+
+    fn send(&self, m: Msg) -> bool {
+        self.proxy.lock().ok().and_then(|p| p.as_ref().map(|p| p.send_event(m).is_ok())).unwrap_or(false)
+    }
+
+    pub fn close(&self, id: &str) {
+        self.send(Msg::Close(id.to_string()));
+    }
+}
+
+/// Esta saída usa o renderizador nativo?
+pub fn wants_native(cfg: &OutputConfig, perf: &PerfSettings) -> bool {
+    perf.native_render && cfg.role == OutputRole::Presentation && !cfg.scenes && !cfg.transparent && !cfg.network && std::env::var("LUMEN_RENDER").as_deref() != Ok("web")
+}
+
+fn settings_for(app: &AppHandle, cfg: &OutputConfig) -> Settings {
+    let st = app.state::<AppState>();
+    let db = st.engine.db();
+    let perf = PerfSettings::load(&db).ok().flatten().unwrap_or_default();
+    let general = GeneralSettings::load(&db).unwrap_or_default();
+    drop(db);
+    let quiz_url = st
+        .server
+        .lock()
+        .ok()
+        .and_then(|s| s.as_ref().filter(|h| !h.addr.ip().is_loopback()).map(|h| h.addr.port()))
+        .and_then(|port| crate::local_ip().map(|ip| format!("http://{ip}:{port}/quiz")));
+    Settings {
+        cfg: cfg.clone(),
+        transitions: perf.transitions,
+        text_effects: perf.text_effects,
+        video_backgrounds: perf.video_backgrounds,
+        hw_decode: perf.hw_decode,
+        max_height: match perf.output_resolution {
+            Resolution::P720 => Some(720),
+            Resolution::P1080 => Some(1080),
+            Resolution::Native => None,
+        },
+        church: general.church_name,
+        media_dir: crate::media::media_dir(app).unwrap_or_default(),
+        // Só o telão principal toca o som (senão sairia dobrado).
+        audible: cfg.id == "main",
+        quiz_url,
+        dpi: 1.0,
+        fps: perf.output_fps,
+        end_hold: general.video_end_hold,
+        text: general.text,
+    }
+}
+
+/// API gráfica escolhida em Desempenho e rede (vale ao abrir o primeiro telão).
+fn backends(app: &AppHandle) -> Option<lumen_render::wgpu::Backends> {
+    use lumen_core::perf::RenderBackend;
+    use lumen_render::wgpu::Backends;
+    let perf = PerfSettings::load(&app.state::<AppState>().engine.db()).ok().flatten().unwrap_or_default();
+    match perf.render_backend {
+        RenderBackend::Auto => None,
+        RenderBackend::Vulkan => Some(Backends::VULKAN),
+        RenderBackend::Gl => Some(Backends::GL),
+        RenderBackend::Dx12 => Some(Backends::DX12),
+    }
+}
+
+/// Abre (ou move) o telão nativo. `Err` = use a versão web.
+pub fn open(app: &AppHandle, cfg: &OutputConfig, title: &str, target: Option<Target>) -> Result<bool, String> {
+    let native = app.state::<Native>();
+    if let Some(why) = native.broken.lock().ok().and_then(|b| b.clone()) {
+        return Err(why);
+    }
+    if lumen_render::mpv::api().is_none() {
+        let why = "libmpv não encontrada".to_string();
+        *native.broken.lock().unwrap() = Some(why.clone());
+        return Err(why);
+    }
+    ensure_thread(app);
+    let (reply, rx) = mpsc::channel();
+    let state = Some(app.state::<AppState>().engine.snapshot());
+    let ok = native.send(Msg::Open {
+        id: cfg.id.clone(),
+        title: title.to_string(),
+        target,
+        settings: settings_for(app, cfg),
+        state,
+        reply,
+    });
+    if !ok {
+        return Err("thread das janelas parou".into());
+    }
+    match rx.recv_timeout(Duration::from_secs(15)) {
+        Ok(Ok(full)) => {
+            let _ = app.emit("screens", ());
+            Ok(full)
+        }
+        Ok(Err(e)) => {
+            *native.broken.lock().unwrap() = Some(e.clone());
+            Err(e)
+        }
+        Err(_) => Err("o telão nativo não respondeu".into()),
+    }
+}
+
+/// Configurações mudaram: atualiza os telões abertos (ou devolve para a
+/// versão web os que não devem mais ser nativos).
+pub fn refresh(app: &AppHandle) {
+    let native = app.state::<Native>();
+    let ids = native.ids();
+    let st = app.state::<AppState>();
+    let perf = PerfSettings::load(&st.engine.db()).ok().flatten().unwrap_or_default();
+    let outputs = crate::screens::outputs(&st);
+    // Abertos na versão web que agora devem ser nativos (opção ligada).
+    let broken = native.broken.lock().map(|b| b.is_some()).unwrap_or(true);
+    for cfg in outputs.iter().filter(|c| !broken && wants_native(c, &perf) && !ids.contains(&c.id)) {
+        if app.get_webview_window(&crate::screens::label_for(&cfg.id)).is_some() {
+            let (app, id) = (app.clone(), cfg.id.clone());
+            std::thread::spawn(move || {
+                let _ = crate::screens::open_screen(app, id);
+            });
+        }
+    }
+    for id in ids {
+        match outputs.iter().find(|o| o.id == id) {
+            Some(cfg) if wants_native(cfg, &perf) => {
+                native.send(Msg::Settings(id.clone(), settings_for(app, cfg)));
+            }
+            Some(_) => {
+                // Virou retorno, cenas...: reabre na versão web.
+                native.close(&id);
+                let (app, id) = (app.clone(), id.clone());
+                std::thread::spawn(move || {
+                    std::thread::sleep(Duration::from_millis(300));
+                    let _ = crate::screens::open_screen(app, id);
+                });
+            }
+            None => native.close(&id),
+        }
+    }
+}
+
+fn ensure_thread(app: &AppHandle) {
+    let native = app.state::<Native>();
+    let mut proxy = native.proxy.lock().unwrap();
+    if proxy.is_some() {
+        return;
+    }
+    let (tx, rx) = mpsc::channel();
+    let app2 = app.clone();
+    let open = native.open.clone();
+    std::thread::Builder::new()
+        .name("lumen-telões".into())
+        .spawn(move || {
+            let mut builder = EventLoop::<Msg>::with_user_event();
+            #[cfg(target_os = "linux")]
+            {
+                use winit::platform::x11::EventLoopBuilderExtX11;
+                EventLoopBuilderExtX11::with_any_thread(&mut builder, true);
+            }
+            #[cfg(target_os = "linux")]
+            {
+                use winit::platform::wayland::EventLoopBuilderExtWayland;
+                EventLoopBuilderExtWayland::with_any_thread(&mut builder, true);
+            }
+            #[cfg(windows)]
+            {
+                use winit::platform::windows::EventLoopBuilderExtWindows;
+                builder.with_any_thread(true);
+            }
+            let event_loop = match builder.build() {
+                Ok(l) => l,
+                Err(e) => {
+                    tracing::warn!("janelas nativas indisponíveis: {e}");
+                    let _ = tx.send(None);
+                    return;
+                }
+            };
+            let _ = tx.send(Some(event_loop.create_proxy()));
+            let mut handler = Handler { app: app2, open, screens: HashMap::new(), gpu: None, state: None };
+            if let Err(e) = event_loop.run_app(&mut handler) {
+                tracing::warn!("janelas nativas: {e}");
+            }
+        })
+        .expect("thread dos telões");
+    *proxy = rx.recv().ok().flatten();
+}
+
+struct Handler {
+    app: AppHandle,
+    open: Arc<Mutex<Vec<String>>>,
+    screens: HashMap<WindowId, Screen>,
+    gpu: Option<Arc<Gpu>>,
+    state: Option<LiveState>,
+}
+
+impl Handler {
+    fn sync_open(&self) {
+        if let Ok(mut o) = self.open.lock() {
+            *o = self.screens.values().map(|s| s.id.clone()).collect();
+        }
+    }
+
+    fn close(&mut self, wid: WindowId) {
+        if let Some(mut s) = self.screens.remove(&wid) {
+            let _ = s.tx.send(Draw::Stop);
+            if let Some(t) = s.thread.take() {
+                let _ = t.join();
+            }
+            drop(s);
+            self.sync_open();
+            let _ = self.app.emit("screens", ());
+        }
+    }
+
+    fn open(&mut self, el: &ActiveEventLoop, id: String, title: String, target: Option<Target>, mut settings: Settings) -> Result<bool, String> {
+        // Monitor pelo nome; se não achar, pela posição.
+        let monitor = target.as_ref().and_then(|t| {
+            let list: Vec<_> = el.available_monitors().collect();
+            list.iter()
+                .find(|m| t.name.is_some() && m.name() == t.name)
+                .or_else(|| list.iter().find(|m| (m.position().x, m.position().y) == t.position))
+                .cloned()
+        });
+        // Já aberto: só move.
+        if let Some(s) = self.screens.values().find(|s| s.id == id) {
+            let w = s.window.clone();
+            match &monitor {
+                Some(m) => w.set_fullscreen(Some(Fullscreen::Borderless(Some(m.clone())))),
+                None => {
+                    w.set_fullscreen(None);
+                    let _ = w.request_inner_size(winit::dpi::LogicalSize::new(960.0, 540.0));
+                }
+            }
+            w.focus_window();
+            let _ = s.tx.send(Draw::Settings(settings));
+            return Ok(monitor.is_some());
+        }
+        let mut attrs = Window::default_attributes()
+            .with_title(title)
+            .with_inner_size(winit::dpi::LogicalSize::new(960.0, 540.0))
+            .with_active(false);
+        if let Some(m) = &monitor {
+            attrs = attrs.with_fullscreen(Some(Fullscreen::Borderless(Some(m.clone()))));
+        }
+        let window = Arc::new(el.create_window(attrs).map_err(|e| e.to_string())?);
+        if monitor.is_some() {
+            window.set_cursor_visible(false);
+        }
+        let instance = match &self.gpu {
+            Some(g) => g.instance.clone(),
+            None => lumen_render::instance_with(backends(&self.app)),
+        };
+        let surface = instance.create_surface(window.clone()).map_err(|e| format!("superfície: {e}"))?;
+        let gpu = match &self.gpu {
+            Some(g) => g.clone(),
+            None => {
+                let g = Arc::new(Gpu::new(instance, Some(&surface)).map_err(|e| e.to_string())?);
+                tracing::info!("telão nativo na placa {}", g.name());
+                self.gpu = Some(g.clone());
+                g
+            }
+        };
+        settings.dpi = window.scale_factor() as f32;
+        let (tx, rx) = mpsc::channel();
+        let cams = camera_opener(self.app.clone());
+        let win = window.clone();
+        let state = self.state.clone();
+        let thread = std::thread::Builder::new()
+            .name(format!("lumen-telão-{id}"))
+            .spawn(move || draw_loop(win, surface, gpu, settings, cams, state, rx))
+            .map_err(|e| e.to_string())?;
+        self.screens.insert(window.id(), Screen { id, window, tx, thread: Some(thread), last_click: None });
+        self.sync_open();
+        Ok(monitor.is_some())
+    }
+}
+
+impl ApplicationHandler<Msg> for Handler {
+    fn resumed(&mut self, _el: &ActiveEventLoop) {}
+
+    fn user_event(&mut self, el: &ActiveEventLoop, msg: Msg) {
+        match msg {
+            Msg::Open { id, title, target, settings, state, reply } => {
+                if self.state.is_none() {
+                    self.state = state;
+                }
+                let r = self.open(el, id, title, target, settings);
+                let _ = reply.send(r);
+            }
+            Msg::Close(id) => {
+                if let Some(wid) = self.screens.iter().find(|(_, s)| s.id == id).map(|(w, _)| *w) {
+                    self.close(wid);
+                }
+            }
+            Msg::State(st) => {
+                for s in self.screens.values() {
+                    let _ = s.tx.send(Draw::State(st.clone()));
+                }
+                self.state = Some(st);
+            }
+            Msg::Settings(id, mut set) => {
+                if let Some(s) = self.screens.values().find(|s| s.id == id) {
+                    set.dpi = s.window.scale_factor() as f32;
+                    let _ = s.tx.send(Draw::Settings(set));
+                }
+            }
+        }
+    }
+
+    fn window_event(&mut self, _el: &ActiveEventLoop, wid: WindowId, event: WindowEvent) {
+        let Some(s) = self.screens.get_mut(&wid) else { return };
+        match event {
+            WindowEvent::CloseRequested => self.close(wid),
+            WindowEvent::Resized(size) => {
+                let _ = s.tx.send(Draw::Resize(size.width, size.height));
+            }
+            WindowEvent::KeyboardInput { event, .. } => {
+                if event.state == ElementState::Pressed && event.logical_key == Key::Named(NamedKey::Escape) {
+                    self.close(wid);
+                }
+            }
+            WindowEvent::MouseInput { state: ElementState::Pressed, button: MouseButton::Left, .. } => {
+                // Duplo clique fecha, como na versão web.
+                let now = Instant::now();
+                if s.last_click.is_some_and(|t| now - t < Duration::from_millis(450)) {
+                    self.close(wid);
+                } else {
+                    s.last_click = Some(now);
+                }
+            }
+            WindowEvent::CursorMoved { .. } => {
+                s.window.set_cursor_visible(true);
+                let _ = s.tx.send(Draw::Mouse);
+            }
+            _ => {}
+        }
+    }
+}
+
+/// Câmeras pelo servidor local (celulares e as deste computador).
+fn camera_opener(app: AppHandle) -> lumen_render::CameraOpener {
+    struct Feed(lumen_server::watch::Receiver<lumen_server::Bytes>);
+    impl lumen_render::FrameSource for Feed {
+        fn poll(&mut self) -> Option<Vec<u8>> {
+            if self.0.has_changed().unwrap_or(false) {
+                let b = self.0.borrow_and_update().clone();
+                return (!b.is_empty()).then(|| b.to_vec());
+            }
+            None
+        }
+    }
+    Box::new(move |id: &str| {
+        let st = app.state::<AppState>();
+        let srv = st.server.lock().ok()?;
+        let mut rx = srv.as_ref()?.camera_frames(id)?;
+        rx.mark_changed();
+        Some(Box::new(Feed(rx)) as Box<dyn lumen_render::FrameSource>)
+    })
+}
+
+fn draw_loop(
+    window: Arc<Window>,
+    surface: wgpu::Surface<'static>,
+    gpu: Arc<Gpu>,
+    settings: Settings,
+    cams: lumen_render::CameraOpener,
+    state: Option<LiveState>,
+    rx: mpsc::Receiver<Draw>,
+) {
+    let fullscreen = window.fullscreen().is_some();
+    let size = window.inner_size();
+    let caps = surface.get_capabilities(&gpu.adapter);
+    // Sem sRGB: mistura as cores como o navegador.
+    let Some(&first) = caps.formats.first() else {
+        tracing::warn!("telão: a placa não desenha nesta janela");
+        return;
+    };
+    let surf_format = caps.formats.iter().copied().find(|f| f.remove_srgb_suffix() == *f).unwrap_or(first);
+    let format = surf_format.remove_srgb_suffix();
+    let mut config = match surface.get_default_config(&gpu.adapter, size.width.max(1), size.height.max(1)) {
+        Some(c) => c,
+        None => {
+            tracing::warn!("telão: superfície sem configuração");
+            return;
+        }
+    };
+    config.format = surf_format;
+    if surf_format != format {
+        config.view_formats = vec![format];
+    }
+    config.present_mode = wgpu::PresentMode::Fifo;
+    config.desired_maximum_frame_latency = 2;
+    config.alpha_mode = wgpu::CompositeAlphaMode::Opaque;
+    surface.configure(&gpu.device, &config);
+
+    let mut fps = settings.fps;
+    let mut last_frame = std::time::Instant::now();
+    let mut out = Output::new(gpu.clone(), settings, cams);
+    out.resize(config.width, config.height);
+    if let Some(st) = state {
+        out.set_state(st);
+    }
+    let mut wake = Wake::Now;
+    let mut hint_was = false;
+    loop {
+        let timeout = match wake {
+            Wake::Now => Duration::ZERO,
+            Wake::In(d) => d,
+            Wake::Idle => Duration::from_secs(3600),
+        };
+        let mut msgs = vec![];
+        match rx.recv_timeout(timeout) {
+            Ok(m) => msgs.push(m),
+            Err(mpsc::RecvTimeoutError::Timeout) => {}
+            Err(mpsc::RecvTimeoutError::Disconnected) => return,
+        }
+        msgs.extend(rx.try_iter());
+        for m in msgs {
+            match m {
+                Draw::Stop => return,
+                Draw::State(st) => out.set_state(st),
+                Draw::Settings(s) => {
+                    fps = s.fps;
+                    out.set_settings(s)
+                }
+                Draw::Resize(w, h) => {
+                    if w > 0 && h > 0 {
+                        config.width = w;
+                        config.height = h;
+                        surface.configure(&gpu.device, &config);
+                        out.resize(w, h);
+                    }
+                }
+                Draw::Mouse => out.mouse_moved(),
+            }
+        }
+        let frame = match surface.get_current_texture() {
+            wgpu::CurrentSurfaceTexture::Success(f) | wgpu::CurrentSurfaceTexture::Suboptimal(f) => f,
+            wgpu::CurrentSurfaceTexture::Outdated | wgpu::CurrentSurfaceTexture::Lost => {
+                surface.configure(&gpu.device, &config);
+                wake = Wake::In(Duration::from_millis(16));
+                continue;
+            }
+            _ => {
+                wake = Wake::In(Duration::from_millis(100));
+                continue;
+            }
+        };
+        let view = frame.texture.create_view(&wgpu::TextureViewDescriptor { format: Some(format), ..Default::default() });
+        wake = out.render(&view, format);
+        window.pre_present_notify();
+        gpu.queue.present(frame);
+        // Limite de quadros por segundo (Desempenho e rede › Taxa de quadros).
+        if fps > 0 {
+            let min = Duration::from_secs_f64(1.0 / fps as f64);
+            let next = min.saturating_sub(last_frame.elapsed());
+            wake = match wake {
+                Wake::Now => Wake::In(next),
+                Wake::In(d) => Wake::In(d.max(next)),
+                Wake::Idle => Wake::Idle,
+            };
+        }
+        last_frame = std::time::Instant::now();
+        // Mouse parado: esconde o cursor de novo (tela cheia).
+        let hint = out.hint_visible();
+        if hint_was && !hint && fullscreen {
+            window.set_cursor_visible(false);
+        }
+        hint_was = hint;
+    }
+}
+
+/// Repassa cada estado novo aos telões nativos.
+pub fn forward_states(app: &AppHandle) {
+    let app = app.clone();
+    let mut rx = app.state::<AppState>().engine.subscribe();
+    tauri::async_runtime::spawn(async move {
+        while rx.changed().await.is_ok() {
+            let st = rx.borrow_and_update().clone();
+            let native = app.state::<Native>();
+            if !native.ids().is_empty() {
+                native.send(Msg::State(st));
+            }
+        }
+    });
+}

@@ -55,6 +55,24 @@ pub struct PerfSettings {
     pub hw_decode: bool,
     /// Quantas câmeras podem estar ligadas ao mesmo tempo nas cenas.
     pub max_cameras: u8,
+    /// Telões HDMI com o renderizador nativo (wgpu + libmpv). Desligado,
+    /// usam a versão web (a mesma das telas pela rede).
+    pub native_render: bool,
+    /// API gráfica do telão nativo.
+    pub render_backend: RenderBackend,
+    /// Quadros por segundo dos telões nativos (0 = igual ao monitor).
+    pub output_fps: u16,
+}
+
+#[derive(Debug, Clone, Copy, PartialEq, Eq, Default, Serialize, Deserialize)]
+#[serde(rename_all = "snake_case")]
+pub enum RenderBackend {
+    /// O melhor para a placa (Vulkan, DirectX 12 ou Metal).
+    #[default]
+    Auto,
+    Vulkan,
+    Gl,
+    Dx12,
 }
 
 impl Default for PerfSettings {
@@ -78,6 +96,9 @@ impl PerfSettings {
                 output_resolution: Resolution::P720,
                 hw_decode: false,
                 max_cameras: 1,
+                native_render: true,
+                render_backend: RenderBackend::Auto,
+                output_fps: 0,
             },
             Profile::Balanced | Profile::Custom => Self {
                 profile: Profile::Balanced,
@@ -91,6 +112,9 @@ impl PerfSettings {
                 output_resolution: Resolution::P1080,
                 hw_decode: true,
                 max_cameras: 2,
+                native_render: true,
+                render_backend: RenderBackend::Auto,
+                output_fps: 0,
             },
             Profile::Full => Self {
                 profile,
@@ -104,6 +128,9 @@ impl PerfSettings {
                 output_resolution: Resolution::Native,
                 hw_decode: true,
                 max_cameras: 4,
+                native_render: true,
+                render_backend: RenderBackend::Auto,
+                output_fps: 0,
             },
         }
     }
@@ -215,9 +242,9 @@ pub fn recommend(hw: HardwareInfo) -> Recommendation {
     let ram_known = hw.ram_mb > 0;
     let profile = if light {
         Profile::Light
-    } else if hw.gpu == GpuKind::Dedicated && (!ram_known || hw.ram_mb >= 8 * 1024) && hw.threads >= 4 {
-        Profile::Full
-    } else if hw.gpu == GpuKind::Integrated && hw.ram_mb >= 16 * 1024 && hw.threads >= 8 {
+    } else if (hw.gpu == GpuKind::Dedicated && (!ram_known || hw.ram_mb >= 8 * 1024) && hw.threads >= 4)
+        || (hw.gpu == GpuKind::Integrated && hw.ram_mb >= 16 * 1024 && hw.threads >= 8)
+    {
         Profile::Full
     } else {
         Profile::Balanced
