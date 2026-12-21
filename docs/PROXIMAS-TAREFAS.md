@@ -9,27 +9,68 @@ Ao terminar todas, faça commit na `main` e push. O usuário pediu: "Depois de t
 
 ---
 
-## 1. Protetor de tela: em Configurações, não no menu
+## 1. Tirar "Fundos" do menu; fundo da Bíblia em Configurações (só imagem)
 
 > "O protetor de tela coloca em configurações, não deixar no menu."
+>
+> Depois, explicando (o "protetor de tela" era o item **Fundos**): "Eu acho que isso fica muito
+> confuso. No papel de parede pode colocar fotos e vídeo. Não precisa desse fundo no menu. Esse
+> recurso vai ficar na configuração também, na da Bíblia, para colocar fundo ou sem fundo. Apenas
+> imagem: vídeo tira o foco das pessoas lendo."
 
-- **Confirme com o usuário numa frase o que ele chama de "protetor de tela".** O provável é o item
-  **Fundos** do menu lateral (`Operator.svelte`, lista `nav`, `{ id: "backgrounds", label: "Fundos" }`
-  e a view `backgrounds`, que abre `<MediaView mode="backgrounds">`). O **papel de parede** (o que o
-  telão mostra quando nada está no ar) já fica em Configurações › Mídia (`settings/PageMedia.svelte`
-  com `setup/WallpaperPicker.svelte`).
-- Se for o Fundos:
-  - tire o item do menu (`nav`);
-  - leve o conteúdo para Configurações, ao lado do papel de parede. Pode ser um card "Fundos" em
-    `PageMedia.svelte` que reaproveite `MediaView mode="backgrounds"`, ou uma página nova em `PAGES`
-    (`src/lib/settings.ts`);
-  - adicione as linhas na busca de Configurações (`SEARCH` em `settings.ts`);
-  - troque os lugares que mandam para a view `backgrounds` (procure `"backgrounds"` em `Operator.svelte`
-    e em `MediaView.svelte`, o `onmode`);
-  - os vídeos e imagens marcados "Usar também como fundo" continuam na Mídia.
-- O atalho F2 ("Fundo") da barra de cima continua; ele só troca o modo do telão.
-- **Pronto quando:** o menu não tem mais o item e tudo o que ele fazia está em Configurações, achado
-  também pela busca de Configurações.
+**Decisão do usuário:** o conceito "Fundos" (nível 1 escolhido na hora pelo operador) sai da
+interface. Ficam só:
+
+- o **papel de parede** (Configurações › Vídeos e imagens, `PageMedia.svelte` +
+  `setup/WallpaperPicker.svelte`), que já aceita cor, degradê, foto e vídeo
+  (`Background` em `crates/lumen-core/src/model.rs`). Não muda;
+- um **fundo da Bíblia**, novo, em **Configurações › Bíblia** (`settings/PageBible.svelte`, card
+  "No telão"): **Sem fundo** ou **Imagem**. **Vídeo não é permitido aqui** (tira a atenção de quem
+  está lendo).
+
+**Tirar os Fundos:**
+
+- `Operator.svelte`: tire `{ id: "backgrounds", label: "Fundos" }` da lista `nav`, a view
+  `backgrounds` (o `{:else if view === "backgrounds"}` com `<MediaView mode="backgrounds">`) e o
+  `"backgrounds"` do tipo `View`;
+- `MediaView.svelte`: tire o modo `backgrounds` (`isBg`, o título "Fundos", o texto "Clique num fundo
+  para pôr no telão (nível 1)…", o `set_media_layer` do clique) e o item do menu "Usar também como
+  fundo" / "Tirar dos fundos";
+- Android, `MediaTab.kt` › `ComputerMedia`: tire o filtro `"backgrounds" to "Fundos"`;
+- o botão **F2 (Fundo)** da barra de cima e o modo `OutputMode::Background` continuam: mostram só o
+  papel de parede (o nome "Fundo" ali pode confundir; considere "Papel de parede" no rótulo);
+- não apague dados: a coluna `background` da mídia e o comando `set_media_layer` podem ficar no
+  núcleo (o servidor e versões antigas do app ainda mandam). Só a interface deixa de usar;
+- atualize o `AGENTS.md` (tabela de telas: `MediaView` não tem mais "a tela Fundos") e o README
+  (seção "Vídeos, imagens e fundos").
+
+**Fundo da Bíblia (novo):**
+
+- Configuração nova, seguindo o roteiro do `AGENTS.md` ("Configuração nova"): campo com
+  `#[serde(default)]` no Rust (`settings.rs`, junto das opções de texto/Bíblia), tipo em `api.ts`,
+  padrão em `settings.ts`, linha em `SEARCH` ("Fundo da Bíblia", palavras: fundo, imagem, versículo)
+  e a `Row` em `PageBible.svelte`. Formato sugerido: `bible_background: Option<String>` com o
+  `file` de uma **imagem** da biblioteca (`None` = sem fundo).
+- Na tela: um `Seg` "Sem fundo / Imagem"; em "Imagem", escolher entre as **imagens** da Mídia
+  (`api.listMedia("images", "")`), com miniatura. Não liste vídeos. Mostre a prévia de um versículo
+  sobre a imagem, para ver se dá para ler.
+- **Sem fundo** = texto sobre cor lisa escura (sem papel de parede nem mídia por trás). Assim nada
+  se mexe atrás do versículo, mesmo que o papel de parede seja vídeo. (Se o usuário disser que
+  "sem fundo" é o papel de parede, troque; diga a ele qual foi a escolha.)
+- **Desenho:** enquanto o item no ar for da Bíblia (`ServiceItem.kind` Bible), o telão usa o fundo
+  da Bíblia **no lugar** do papel de parede e da mídia (níveis 0 e 1 da pilha de `SlideView.svelte`).
+  Ao sair da Bíblia, volta ao normal. Faça igual no renderizador nativo
+  (`crates/lumen-render/src/output.rs`): as duas versões têm que ficar iguais. Cenas usam
+  `SceneRender`/`SlideView`; confira a camada "projeção".
+- `mock.ts` precisa da mesma regra (modo demonstração), e o Android não precisa mudar (o telão do
+  celular, `ScreenMode.kt`, desenha o que o estado manda; confira se ele mostra o papel de parede por
+  conta própria e, se sim, aplique a mesma regra).
+- Teste no núcleo ou no front: Bíblia no ar com fundo "Imagem" mostra a imagem; com "Sem fundo",
+  cor lisa; música no ar continua com o papel de parede.
+
+**Pronto quando:** o menu não tem "Fundos", a Mídia não fala mais em fundo, e em Configurações ›
+Bíblia dá para escolher "Sem fundo" ou uma imagem (nunca vídeo), que aparece atrás dos versículos no
+telão (web e nativo).
 
 ## 2. Ctrl+K: busca geral, não só música
 

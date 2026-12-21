@@ -42,6 +42,9 @@ https://github.com/marcosviniciuscl/lumen
   programa. Não exija montar o culto para projetar nada.
 - Funções secundárias não ganham item próprio no menu. Exemplo: Importar PowerPoint/PDF ficou dentro
   da Mídia, como a aba Apresentações.
+- Atrás do texto: só o **papel de parede** (foto, vídeo, cor) e, na Bíblia, um fundo próprio que é
+  **só imagem ou nenhum**. Vídeo atrás do versículo tira a atenção de quem lê. O item "Fundos" do
+  menu sai (tarefa 1 de `docs/PROXIMAS-TAREFAS.md`).
 - O usuário roda o programa no Linux (Debian) em casa e também em outro PC; o celular é Android.
 
 ## Estrutura
