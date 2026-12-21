@@ -1,0 +1,163 @@
+package app.lumen.remote
+
+import android.content.ContentResolver
+import kotlinx.coroutines.CoroutineScope
+import kotlinx.coroutines.Dispatchers
+import kotlinx.coroutines.SupervisorJob
+import kotlinx.coroutines.cancel
+import kotlinx.coroutines.channels.Channel
+import kotlinx.coroutines.flow.MutableStateFlow
+import kotlinx.coroutines.flow.StateFlow
+import kotlinx.coroutines.flow.asStateFlow
+import kotlinx.coroutines.flow.update
+import kotlinx.coroutines.launch
+import kotlinx.serialization.json.buildJsonArray
+import kotlinx.serialization.json.buildJsonObject
+import kotlinx.serialization.json.put
+import java.util.concurrent.atomic.AtomicLong
+
+/**
+ * Fila de envio do celular para o computador. Um arquivo por vez; continua
+ * mesmo saindo da tela de mídia. O que o computador já tem (mesmo nome e
+ * tamanho) não é enviado de novo: abre na hora.
+ */
+class Uploads(private val client: LumenClient) {
+    enum class Status { Waiting, Sending, Done, Failed }
+
+    /** O que fazer quando o arquivo chegar ao computador. */
+    enum class Then {
+        /** Põe no telão na hora (vídeo com som). */
+        Project,
+        /** Põe no fim da ordem do culto. */
+        AddToService,
+        /** Põe no culto e projeta (o primeiro de vários selecionados). */
+        AddAndProject,
+        /** Só guarda no computador (outro arquivo foi projetado depois). */
+        Keep,
+    }
+
+    data class Job(
+        val id: Long,
+        val file: PhoneMedia,
+        val then: Then,
+        val status: Status = Status.Waiting,
+        val progress: Float = 0f,
+        val media: MediaItem? = null,
+        val error: String? = null,
+    )
+
+    private val scope = CoroutineScope(SupervisorJob() + Dispatchers.IO)
+    private val queue = Channel<Pair<Long, ContentResolver>>(Channel.UNLIMITED)
+    private val ids = AtomicLong(1)
+
+    private val _jobs = MutableStateFlow<List<Job>>(emptyList())
+    val jobs: StateFlow<List<Job>> = _jobs.asStateFlow()
+
+    /** Arquivos do celular que o computador já tem (chave: [PhoneMedia.key]). */
+    private val _known = MutableStateFlow<Map<String, MediaItem>>(emptyMap())
+    val known: StateFlow<Map<String, MediaItem>> = _known.asStateFlow()
+
+    init {
+        scope.launch {
+            for ((id, resolver) in queue) run(id, resolver)
+        }
+    }
+
+    /** Pergunta ao computador quais destes ele já tem. */
+    suspend fun refreshKnown(files: List<PhoneMedia>) {
+        if (files.isEmpty()) return
+        val params = buildJsonObject {
+            put("files", buildJsonArray {
+                files.forEach { f -> add(buildJsonObject { put("name", f.name); put("size", f.size) }) }
+            })
+        }
+        val found = runCatching { client.query<List<MediaItem?>>("known_media", params) }.getOrNull() ?: return
+        _known.update { cur ->
+            val next = cur.toMutableMap()
+            files.forEachIndexed { i, f ->
+                val m = found.getOrNull(i)
+                if (m != null) next[f.key] = m else next.remove(f.key)
+            }
+            next
+        }
+    }
+
+    /**
+     * Manda (ou reaproveita) e depois faz `then`. Arquivos que já estão no
+     * computador são usados na hora.
+     */
+    fun add(resolver: ContentResolver, files: List<PhoneMedia>, then: Then) {
+        if (then == Then.Project || then == Then.AddAndProject) {
+            // O último pedido manda: um vídeo grande que ainda está indo não
+            // entra por cima do que a pessoa escolheu depois.
+            _jobs.update { list ->
+                list.map { if (it.status != Status.Done && it.then != Then.AddToService) it.copy(then = Then.Keep) else it }
+            }
+        }
+        files.forEachIndexed { i, f ->
+            // Vários selecionados para projetar: o primeiro vai ao ar, os outros
+            // ficam na ordem do culto (o "Próximo" passa por eles).
+            val action = if (then == Then.AddAndProject && i > 0) Then.AddToService else then
+            val known = _known.value[f.key]
+            val job = Job(ids.getAndIncrement(), f, action)
+            if (known != null) {
+                _jobs.update { it + job.copy(status = Status.Done, progress = 1f, media = known) }
+                scope.launch { finish(job.copy(media = known)) }
+            } else {
+                _jobs.update { it + job }
+                queue.trySend(job.id to resolver)
+            }
+        }
+    }
+
+    fun close() = scope.cancel()
+
+    /** Tira da lista os que já terminaram. */
+    fun clearDone() = _jobs.update { list -> list.filter { it.status == Status.Waiting || it.status == Status.Sending } }
+
+    /** Tenta de novo um envio que falhou. */
+    fun retry(resolver: ContentResolver, id: Long) {
+        val job = _jobs.value.firstOrNull { it.id == id && it.status == Status.Failed } ?: return
+        set(id) { it.copy(status = Status.Waiting, progress = 0f, error = null) }
+        queue.trySend(job.id to resolver)
+    }
+
+    /** Arquivo do celular que virou esta mídia (para mostrar a miniatura local). */
+    fun phoneFileOf(mediaId: Long): PhoneMedia? =
+        _jobs.value.lastOrNull { it.media?.id == mediaId }?.file
+            ?: _known.value.entries.firstOrNull { it.value.id == mediaId }?.let { e -> _jobs.value.firstOrNull { it.file.key == e.key }?.file }
+
+    private fun set(id: Long, f: (Job) -> Job) = _jobs.update { list -> list.map { if (it.id == id) f(it) else it } }
+
+    private suspend fun run(id: Long, resolver: ContentResolver) {
+        val job = _jobs.value.firstOrNull { it.id == id } ?: return
+        set(id) { it.copy(status = Status.Sending, progress = 0f) }
+        try {
+            var last = 0f
+            val m = client.upload(resolver, job.file.uri, false, job.file) { p ->
+                // Não atualiza a tela a cada pedacinho.
+                if (p - last >= 0.01f || p >= 1f) {
+                    last = p
+                    set(id) { it.copy(progress = p) }
+                }
+            }
+            _known.update { it + (job.file.key to m) }
+            set(id) { it.copy(status = Status.Done, progress = 1f, media = m) }
+            finish(_jobs.value.first { it.id == id })
+        } catch (e: Exception) {
+            set(id) { it.copy(status = Status.Failed, error = e.message ?: "Não consegui enviar") }
+            client.reportError("${job.file.name}: ${e.message ?: "não consegui enviar"}")
+        }
+    }
+
+    private suspend fun finish(job: Job) {
+        val m = job.media ?: return
+        when (job.then) {
+            Then.Project -> client.send(cmd("set_media_layer", "media_id" to m.id, "sound" to true))
+            Then.AddToService -> client.send(cmd("add_media", "media_id" to m.id))
+            Then.Keep -> {}
+            Then.AddAndProject -> runCatching { client.addAndProject(cmd("add_media", "media_id" to m.id)) }
+                .onFailure { client.reportError("Não consegui projetar: ${it.message}") }
+        }
+    }
+}

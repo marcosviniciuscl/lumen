@@ -1,0 +1,1140 @@
+//! Servidor de rede do Lumen.
+//!
+//! - `GET /ws`: WebSocket. O servidor manda o estado completo ao conectar e a
+//!   cada mudança, mais as configurações que as telas precisam; o cliente
+//!   manda [`lumen_core::Command`] em JSON (ou `ping`, para acertar o relógio).
+//!   `?screen=<id>` identifica uma tela pela rede (aparece como conectada).
+//! - `GET /media/<arquivo>`: arquivos da pasta de mídia (com Range, para vídeo).
+//! - `POST /upload?token=&name=&background=`: o celular pareado manda uma foto,
+//!   vídeo ou música (corpo = o arquivo); vai para a biblioteca.
+//! - `GET /camera/publish?token=&id=&name=`: WebSocket do celular pareado que
+//!   transmite a câmera (cada mensagem binária é um quadro JPEG).
+//! - `GET /camera/watch?id=`: WebSocket de quem mostra a câmera; recebe sempre
+//!   o quadro mais novo (quem está lento pula quadros, não acumula atraso).
+//! - `GET /` e o resto: a própria interface do Lumen, para TVs, celulares e
+//!   outros computadores abrirem uma tela no navegador.
+//! - `GET /app`: página para baixar o app Android (o QR do computador aponta
+//!   para cá); `GET /app/android.json`: versão publicada; `GET /app/lumen.apk`:
+//!   o APK. O app instalado consulta a versão e se atualiza.
+//! - `GET /health`, `GET /info`: verificação simples.
+//! - Anuncia `_lumen._tcp` na rede local (mDNS) para o app achar o computador.
+//!
+//! Por enquanto as mensagens são JSON (fácil de depurar). Quando o app Android
+//! entrar, o mesmo protocolo passa a ter versão Protobuf.
+
+use axum::{
+    body::Body,
+    extract::{
+        ws::{Message, WebSocket, WebSocketUpgrade},
+        DefaultBodyLimit, Query, State,
+    },
+    http::{header, StatusCode, Uri},
+    response::{IntoResponse, Response},
+    routing::{get, post},
+    Json, Router,
+};
+pub use bytes::Bytes;
+use futures_util::{SinkExt, StreamExt};
+use lumen_core::{
+    media, stage, Camera, Command, Engine, GeneralSettings, LiveState, MediaItem, MediaKind, OutputConfig, Pairing,
+    PerfSettings,
+};
+use serde::{Deserialize, Serialize};
+use std::{
+    collections::HashMap,
+    net::SocketAddr,
+    path::PathBuf,
+    sync::{Arc, Mutex},
+    time::{SystemTime, UNIX_EPOCH},
+};
+pub use tokio::sync::watch;
+
+pub const DEFAULT_PORT: u16 = 7070;
+pub const SERVICE_TYPE: &str = "_lumen._tcp.local.";
+
+#[derive(Debug, Serialize, Deserialize)]
+#[serde(tag = "type", rename_all = "snake_case")]
+pub enum ServerMsg {
+    Hello { app: String, version: String, name: String },
+    State { state: LiveState },
+    /// Configurações que as telas usam (desempenho, nome da igreja, saídas).
+    Settings { perf: Option<PerfSettings>, general: GeneralSettings, outputs: Vec<OutputConfig> },
+    /// Resposta ao `ping`: a hora deste computador, para a tela acertar o
+    /// relógio (os vídeos e cronômetros usam a hora do computador).
+    Pong { t: f64, now_ms: u64 },
+    /// Resposta a um `request` (consultas do app: músicas, Bíblia, mídia).
+    Reply {
+        id: u64,
+        #[serde(skip_serializing_if = "Option::is_none")]
+        result: Option<serde_json::Value>,
+        #[serde(skip_serializing_if = "Option::is_none")]
+        error: Option<String>,
+    },
+    /// Situação do pareamento deste aparelho. Sem pareamento, só assiste
+    /// (recebe o estado), não manda comandos nem consultas.
+    Auth { required: bool, paired: bool },
+    /// Código certo: guarde o token e use em `?token=` nas próximas conexões.
+    Paired { token: String },
+    PairFailed { message: String },
+    Error { message: String },
+}
+
+#[derive(Debug, Deserialize)]
+#[serde(tag = "type", rename_all = "snake_case")]
+enum ClientMsg {
+    Ping { t: f64 },
+    /// Pareia este aparelho com o código mostrado no computador.
+    Pair {
+        pin: String,
+        #[serde(default)]
+        name: String,
+    },
+    /// Consulta com resposta (`reply` com o mesmo id).
+    Request {
+        id: u64,
+        method: String,
+        #[serde(default)]
+        params: serde_json::Value,
+    },
+}
+
+#[derive(Deserialize, Default)]
+#[serde(default)]
+struct Params {
+    query: String,
+    reference: String,
+    version: String,
+    filter: lumen_core::MediaFilter,
+    /// `known_media`: arquivos do celular (nome original e tamanho).
+    files: Vec<PhoneFile>,
+}
+
+#[derive(Deserialize, Default)]
+struct PhoneFile {
+    name: String,
+    size: u64,
+}
+
+/// Consultas que não mudam o estado ao vivo. Para mudar, o app manda comandos.
+fn request(engine: &Engine, method: &str, params: serde_json::Value) -> Result<serde_json::Value, String> {
+    let p: Params = if params.is_null() {
+        Params::default()
+    } else {
+        serde_json::from_value(params).map_err(|e| format!("parâmetros inválidos: {e}"))?
+    };
+    let db = engine.db();
+    let json = |r: Result<serde_json::Value, serde_json::Error>| r.map_err(|e| e.to_string());
+    match method {
+        "search_songs" => json(serde_json::to_value(db.search_songs(&p.query, 100).map_err(|e| e.to_string())?)),
+        "get_song" => {
+            let id: i64 = p.query.parse().map_err(|_| "id inválido".to_string())?;
+            json(serde_json::to_value(db.get_song(id).map_err(|e| e.to_string())?))
+        }
+        "bible_versions" => json(serde_json::to_value(db.bible_versions().map_err(|e| e.to_string())?)),
+        "bible_lookup" => json(serde_json::to_value(
+            lumen_core::reference::lookup(&db, &p.reference, &p.version).map_err(|e| e.to_string())?,
+        )),
+        // O que o computador já tem (mesmo nome e tamanho): o celular marca e
+        // não envia de novo.
+        "known_media" => {
+            let found: Vec<Option<MediaItem>> = p
+                .files
+                .iter()
+                .take(2000)
+                .map(|f| {
+                    let kind = MediaKind::from_path(&f.name)?;
+                    db.find_media(kind, &media::display_name(&f.name), f.size).ok().flatten()
+                })
+                .collect();
+            json(serde_json::to_value(found))
+        }
+        "list_media" => json(serde_json::to_value(db.list_media(p.filter, &p.query).map_err(|e| e.to_string())?)),
+        _ => Err(format!("consulta desconhecida: {method}")),
+    }
+}
+
+/// Um arquivo da interface (HTML, JS, CSS...).
+pub struct Asset {
+    pub bytes: Vec<u8>,
+    pub mime: String,
+}
+
+/// Procura um arquivo da interface pelo caminho (sem a barra inicial).
+pub type AssetFn = Arc<dyn Fn(&str) -> Option<Asset> + Send + Sync>;
+
+/// Avisa quem usa o servidor que chegou um arquivo do celular (o computador
+/// gera a miniatura e descobre a duração).
+pub type UploadFn = Arc<dyn Fn(&MediaItem) + Send + Sync>;
+
+/// Tamanho máximo de um arquivo enviado pelo celular.
+pub const MAX_UPLOAD: u64 = 4 * 1024 * 1024 * 1024;
+/// Tamanho máximo de um quadro da câmera.
+const MAX_FRAME: usize = 3 * 1024 * 1024;
+
+/// O APK do app Android que este computador distribui.
+#[derive(Debug, Clone, PartialEq, Serialize)]
+pub struct AndroidRelease {
+    pub version_code: u64,
+    pub version_name: String,
+    pub size: u64,
+    #[serde(skip)]
+    pub file: PathBuf,
+}
+
+/// Lê a pasta gerada pelo Gradle (`output-metadata.json` + o APK).
+pub fn android_release(dir: &std::path::Path) -> Option<AndroidRelease> {
+    let meta: serde_json::Value = serde_json::from_slice(&std::fs::read(dir.join("output-metadata.json")).ok()?).ok()?;
+    if meta["applicationId"].as_str() != Some("app.lumen.remote") {
+        return None;
+    }
+    let el = meta["elements"].as_array()?.first()?;
+    let name = el["outputFile"].as_str()?;
+    if name.contains('/') || name.contains('\\') || !name.ends_with(".apk") {
+        return None;
+    }
+    let file = dir.join(name);
+    let size = std::fs::metadata(&file).ok()?.len();
+    Some(AndroidRelease {
+        version_code: el["versionCode"].as_u64()?,
+        version_name: el["versionName"].as_str().unwrap_or("").to_string(),
+        size,
+        file,
+    })
+}
+
+pub struct Config {
+    /// Nome deste computador na rede.
+    pub name: String,
+    /// 0 = porta livre.
+    pub port: u16,
+    /// `0.0.0.0` (rede toda) ou `127.0.0.1` (só este computador: as janelas
+    /// daqui ainda usam o servidor para as câmeras).
+    pub bind: std::net::IpAddr,
+    pub announce: bool,
+    /// Pasta de mídia servida em `/media`.
+    pub media_dir: Option<PathBuf>,
+    /// A interface web; sem ela, só o WebSocket funciona.
+    pub assets: Option<AssetFn>,
+    pub on_upload: Option<UploadFn>,
+    /// Pasta com o APK do app (veja [`android_release`]).
+    pub android: Option<PathBuf>,
+}
+
+impl Config {
+    pub fn new(name: &str, port: u16) -> Self {
+        Self { name: name.into(), port, bind: std::net::Ipv4Addr::UNSPECIFIED.into(), announce: false, media_dir: None, assets: None, on_upload: None, android: None }
+    }
+}
+
+/// Mantém o servidor e o anúncio mDNS vivos enquanto existir.
+pub struct ServerHandle {
+    pub addr: SocketAddr,
+    _mdns: Option<mdns_sd::ServiceDaemon>,
+    task: tokio::task::JoinHandle<()>,
+    settings: watch::Sender<u64>,
+    screens: Screens,
+    hub: AppState,
+}
+
+impl ServerHandle {
+    /// Avisa as telas que desempenho, configurações gerais ou saídas mudaram.
+    pub fn settings_changed(&self) {
+        self.settings.send_modify(|v| *v += 1);
+    }
+
+    /// Telas pela rede conectadas agora: id → quantos aparelhos.
+    pub fn connected(&self) -> HashMap<String, usize> {
+        self.screens.lock().map(|m| m.clone()).unwrap_or_default()
+    }
+
+    /// Câmera deste computador (webcam, placa de captura): aparece junto com
+    /// as dos celulares. Cada valor novo no canal é um quadro JPEG.
+    pub fn add_camera(&self, id: &str, name: &str, frames: watch::Receiver<Bytes>) {
+        let conn = CONN.fetch_add(1, std::sync::atomic::Ordering::Relaxed);
+        if let Ok(mut m) = self.hub.cameras.lock() {
+            m.insert(id.into(), Feed { name: name.into(), frames, tx: None, conn });
+        }
+        self.hub.cameras_changed();
+    }
+
+    pub fn remove_camera(&self, id: &str) {
+        let removed = self.hub.cameras.lock().map(|mut m| m.remove(id).is_some()).unwrap_or(false);
+        if removed {
+            self.hub.cameras_changed();
+        }
+    }
+}
+
+impl Drop for ServerHandle {
+    fn drop(&mut self) {
+        self.task.abort();
+        // As câmeras deste servidor somem do estado ao vivo.
+        if let Ok(mut m) = self.hub.cameras.lock() {
+            m.clear();
+        }
+        self.hub.cameras_changed();
+        if let Some(m) = self._mdns.take() {
+            let _ = m.shutdown();
+        }
+    }
+}
+
+type Screens = Arc<Mutex<HashMap<String, usize>>>;
+
+/// Uma câmera de celular transmitindo agora.
+struct Feed {
+    name: String,
+    /// Último quadro (JPEG). Quem assiste observa este canal.
+    frames: watch::Receiver<Bytes>,
+    /// Do celular: guardado para quem assiste continuar se ele só reconectar.
+    tx: Option<watch::Sender<Bytes>>,
+    /// Conexão dona (o mesmo celular reconectando substitui a anterior).
+    conn: u64,
+}
+
+type Cameras = Arc<Mutex<HashMap<String, Feed>>>;
+
+#[derive(Clone)]
+struct AppState {
+    engine: Arc<Engine>,
+    name: String,
+    settings: watch::Receiver<u64>,
+    screens: Screens,
+    assets: Option<AssetFn>,
+    /// Tentativas erradas de código: (quantas, início da janela).
+    fails: Arc<Mutex<(u32, u64)>>,
+    media_dir: Option<PathBuf>,
+    on_upload: Option<UploadFn>,
+    cameras: Cameras,
+    android: Option<PathBuf>,
+}
+
+const MAX_FAILS: u32 = 5;
+const FAIL_WINDOW_MS: u64 = 60_000;
+const NOT_PAIRED: &str = "Este aparelho não está autorizado. Digite o código que aparece no Lumen (Ajustes › Celular).";
+
+impl AppState {
+    fn pairing(&self) -> Pairing {
+        Pairing::load(&self.engine.db()).unwrap_or_default()
+    }
+
+    fn authorized(&self, token: Option<&str>) -> bool {
+        self.pairing().valid(token)
+    }
+
+    /// Publica a lista de câmeras no estado ao vivo (o operador vê e escolhe).
+    fn cameras_changed(&self) {
+        let mut list: Vec<Camera> = match self.cameras.lock() {
+            Ok(m) => m.iter().map(|(id, f)| Camera { id: id.clone(), name: f.name.clone() }).collect(),
+            Err(_) => return,
+        };
+        list.sort_by(|a, b| a.name.cmp(&b.name).then(a.id.cmp(&b.id)));
+        self.engine.set_cameras(list);
+    }
+
+    /// Tenta parear. Muitas tentativas erradas bloqueiam por um minuto
+    /// (para ninguém descobrir o código tentando todos).
+    fn pair(&self, pin: &str, name: &str) -> Result<String, String> {
+        let now = now_ms();
+        let mut fails = self.fails.lock().map_err(|_| "erro interno".to_string())?;
+        if now.saturating_sub(fails.1) > FAIL_WINDOW_MS {
+            *fails = (0, now);
+        }
+        if fails.0 >= MAX_FAILS {
+            return Err("Muitas tentativas erradas. Espere um minuto e tente de novo.".into());
+        }
+        let db = self.engine.db();
+        let mut p = Pairing::load(&db).map_err(|e| e.to_string())?;
+        match p.pair(pin, name, now) {
+            Some(token) => {
+                p.save(&db).map_err(|e| e.to_string())?;
+                *fails = (0, now);
+                Ok(token)
+            }
+            None => {
+                fails.0 += 1;
+                Err("Código errado. Confira em Ajustes › Celular, no computador.".into())
+            }
+        }
+    }
+}
+
+fn router(st: AppState) -> Router {
+    let mut r = Router::new()
+        .route("/ws", get(ws_handler))
+        .route("/health", get(|| async { "ok" }))
+        .route("/info", get(info))
+        .route("/upload", post(upload).layer(DefaultBodyLimit::disable()))
+        .route("/camera/publish", get(camera_publish))
+        .route("/camera/watch", get(camera_watch))
+        .route("/app", get(app_page))
+        .route("/app/android.json", get(app_info))
+        .route("/app/lumen.apk", get(app_apk));
+    if let Some(dir) = st.media_dir.clone() {
+        r = r.nest_service("/media", tower_http::services::ServeDir::new(dir));
+    }
+    r.fallback(get(asset)).with_state(st)
+}
+
+/// Sobe o servidor em `0.0.0.0:port` e anuncia na rede.
+pub async fn start(engine: Arc<Engine>, cfg: Config) -> anyhow::Result<ServerHandle> {
+    let listener = tokio::net::TcpListener::bind((cfg.bind, cfg.port)).await?;
+    let addr = listener.local_addr()?;
+    let (settings, settings_rx) = watch::channel(0u64);
+    let screens: Screens = Arc::default();
+    let st = AppState {
+        engine,
+        name: cfg.name.clone(),
+        settings: settings_rx,
+        screens: screens.clone(),
+        assets: cfg.assets,
+        fails: Arc::default(),
+        media_dir: cfg.media_dir,
+        on_upload: cfg.on_upload,
+        cameras: Arc::default(),
+        android: cfg.android,
+    };
+    let hub = st.clone();
+    let app = router(st);
+    let task = tokio::spawn(async move {
+        if let Err(e) = axum::serve(listener, app).await {
+            tracing::error!("servidor parou: {e}");
+        }
+    });
+    let mdns = if cfg.announce {
+        match announce_mdns(&cfg.name, addr.port()) {
+            Ok(d) => Some(d),
+            Err(e) => {
+                tracing::warn!("mDNS indisponível ({e}); o app ainda conecta pelo QR ou IP");
+                None
+            }
+        }
+    } else {
+        None
+    };
+    tracing::info!("servidor Lumen em {addr}");
+    Ok(ServerHandle { addr, _mdns: mdns, task, settings, screens, hub })
+}
+
+fn announce_mdns(name: &str, port: u16) -> anyhow::Result<mdns_sd::ServiceDaemon> {
+    let daemon = mdns_sd::ServiceDaemon::new()?;
+    let host = std::env::var("HOSTNAME")
+        .or_else(|_| std::fs::read_to_string("/etc/hostname"))
+        .map(|h| h.trim().to_string())
+        .ok()
+        .filter(|h| !h.is_empty())
+        .unwrap_or_else(|| "lumen".into());
+    let props = [("app", "lumen"), ("v", env!("CARGO_PKG_VERSION"))];
+    let info = mdns_sd::ServiceInfo::new(SERVICE_TYPE, name, &format!("{host}.local."), "", port, &props[..])?
+        .enable_addr_auto();
+    daemon.register(info)?;
+    Ok(daemon)
+}
+
+async fn info(State(st): State<AppState>) -> impl IntoResponse {
+    Json(ServerMsg::Hello { app: "lumen".into(), version: env!("CARGO_PKG_VERSION").into(), name: st.name })
+}
+
+/// A interface. Caminho desconhecido devolve o index.html (as telas usam
+/// rotas depois do `#`, então isso só acontece com endereço digitado errado).
+async fn asset(State(st): State<AppState>, uri: Uri) -> Response {
+    let Some(find) = &st.assets else {
+        return (StatusCode::NOT_FOUND, "interface indisponível").into_response();
+    };
+    let path = uri.path().trim_start_matches('/');
+    let path = if path.is_empty() { "index.html" } else { path };
+    let found = find(path).or_else(|| if path.contains('.') { None } else { find("index.html") });
+    match found {
+        Some(a) => {
+            // index.html sempre fresco; o resto tem nome com hash (pode guardar).
+            let cache = if a.mime.starts_with("text/html") { "no-cache" } else { "public, max-age=31536000, immutable" };
+            ([(header::CONTENT_TYPE, a.mime), (header::CACHE_CONTROL, cache.to_string())], a.bytes).into_response()
+        }
+        None => StatusCode::NOT_FOUND.into_response(),
+    }
+}
+
+fn release(st: &AppState) -> Option<AndroidRelease> {
+    st.android.as_deref().and_then(android_release)
+}
+
+async fn app_info(State(st): State<AppState>) -> Response {
+    match release(&st) {
+        Some(r) => Json(r).into_response(),
+        None => fail(StatusCode::NOT_FOUND, "este computador não tem o app Android"),
+    }
+}
+
+async fn app_apk(State(st): State<AppState>) -> Response {
+    let Some(r) = release(&st) else {
+        return fail(StatusCode::NOT_FOUND, "este computador não tem o app Android");
+    };
+    let file = match tokio::fs::File::open(&r.file).await {
+        Ok(f) => f,
+        Err(e) => return fail(StatusCode::INTERNAL_SERVER_ERROR, e.to_string()),
+    };
+    let body = Body::from_stream(tokio_util::io::ReaderStream::new(file));
+    let name = format!("attachment; filename=\"Lumen-{}.apk\"", r.version_name);
+    (
+        [
+            (header::CONTENT_TYPE, "application/vnd.android.package-archive".to_string()),
+            (header::CONTENT_LENGTH, r.size.to_string()),
+            (header::CONTENT_DISPOSITION, name),
+            (header::CACHE_CONTROL, "no-cache".to_string()),
+        ],
+        body,
+    )
+        .into_response()
+}
+
+/// Página simples para instalar o app pela primeira vez (aberta pelo QR).
+async fn app_page(State(st): State<AppState>) -> Response {
+    let esc = |s: &str| s.replace('&', "&amp;").replace('<', "&lt;").replace('>', "&gt;");
+    let body = match release(&st) {
+        Some(r) => format!(
+            r#"<h1>Lumen para Android</h1><p>Versão {v} · {mb:.1} MB</p>
+<a class="b" href="/app/lumen.apk">Baixar o app</a>
+<ol><li>Toque em <b>Baixar o app</b> e abra o arquivo baixado.</li>
+<li>Se o Android pedir, permita instalar apps desta fonte (o navegador).</li>
+<li>Abra o Lumen: ele acha <b>{name}</b> sozinho. Digite o código de Ajustes › Celular.</li></ol>
+<p class="m">Depois disso o app se atualiza por aqui mesmo, quando o Lumen do computador tiver versão nova.</p>"#,
+            v = esc(&r.version_name),
+            mb = r.size as f64 / 1_048_576.0,
+            name = esc(&st.name),
+        ),
+        None => "<h1>Lumen para Android</h1><p>Este computador ainda não tem o app para distribuir.</p>".into(),
+    };
+    let html = format!(
+        r#"<!doctype html><html lang="pt-BR"><meta charset="utf-8"><meta name="viewport" content="width=device-width,initial-scale=1">
+<title>Lumen para Android</title><style>body{{font-family:system-ui,sans-serif;background:#0b0d12;color:#e8eaf0;max-width:520px;margin:0 auto;padding:28px;line-height:1.5}}
+.b{{display:block;text-align:center;background:#7c5cff;color:#fff;text-decoration:none;font-weight:700;padding:16px;border-radius:14px;font-size:18px;margin:20px 0}}
+.m{{color:#8a91a8;font-size:14px}}</style>{body}</html>"#
+    );
+    ([(header::CONTENT_TYPE, "text/html; charset=utf-8")], html).into_response()
+}
+
+#[derive(Deserialize)]
+struct UploadQuery {
+    token: Option<String>,
+    /// Nome original do arquivo (a extensão diz o tipo).
+    name: String,
+    #[serde(default)]
+    background: bool,
+    /// O celular já sabe a duração e o tamanho (a barra do vídeo funciona
+    /// antes de o computador abrir o arquivo).
+    #[serde(default)]
+    duration_ms: u64,
+    #[serde(default)]
+    width: u32,
+    #[serde(default)]
+    height: u32,
+}
+
+fn fail(code: StatusCode, msg: impl Into<String>) -> Response {
+    (code, Json(serde_json::json!({ "error": msg.into() }))).into_response()
+}
+
+/// Recebe um arquivo do celular, gravando aos pedaços (vídeo pode ter GBs).
+async fn upload(State(st): State<AppState>, Query(q): Query<UploadQuery>, body: Body) -> Response {
+    use tokio::io::AsyncWriteExt;
+    if !st.authorized(q.token.as_deref()) {
+        return fail(StatusCode::UNAUTHORIZED, NOT_PAIRED);
+    }
+    let Some(dir) = st.media_dir.clone() else {
+        return fail(StatusCode::SERVICE_UNAVAILABLE, "este computador não recebe arquivos");
+    };
+    let Some(kind) = MediaKind::from_path(&q.name) else {
+        return fail(StatusCode::UNSUPPORTED_MEDIA_TYPE, "formato não suportado (use foto, vídeo ou música)");
+    };
+    let ext = q.name.rsplit('.').next().unwrap_or("bin").to_lowercase();
+    let file = format!("{}.{ext}", uuid::Uuid::new_v4().simple());
+    let path = dir.join(&file);
+    let result: Result<u64, (StatusCode, String)> = async {
+        let io = |e: std::io::Error| (StatusCode::INTERNAL_SERVER_ERROR, format!("não consegui gravar: {e}"));
+        let mut f = tokio::fs::File::create(&path).await.map_err(io)?;
+        let mut stream = body.into_data_stream();
+        let mut size = 0u64;
+        while let Some(chunk) = stream.next().await {
+            let chunk = chunk.map_err(|e| (StatusCode::BAD_REQUEST, format!("envio interrompido: {e}")))?;
+            size += chunk.len() as u64;
+            if size > MAX_UPLOAD {
+                return Err((StatusCode::PAYLOAD_TOO_LARGE, "arquivo grande demais (máximo 4 GB)".into()));
+            }
+            f.write_all(&chunk).await.map_err(io)?;
+        }
+        f.flush().await.map_err(io)?;
+        if size == 0 {
+            return Err((StatusCode::BAD_REQUEST, "arquivo vazio".into()));
+        }
+        Ok(size)
+    }
+    .await;
+    let size = match result {
+        Ok(s) => s,
+        Err((code, msg)) => {
+            let _ = tokio::fs::remove_file(&path).await;
+            return fail(code, msg);
+        }
+    };
+    let name = media::display_name(&q.name);
+    let added = {
+        let db = st.engine.db();
+        db.add_media(kind, &name, &file, size, q.background).and_then(|m| {
+            if q.duration_ms == 0 && q.width == 0 {
+                return Ok(m);
+            }
+            let info = lumen_core::MediaInfo { width: q.width, height: q.height, duration_ms: q.duration_ms };
+            db.set_media_info(m.id, &info)?;
+            db.get_media(m.id)
+        })
+    };
+    match added {
+        Ok(item) => {
+            if let Some(cb) = &st.on_upload {
+                cb(&item);
+            }
+            Json(item).into_response()
+        }
+        Err(e) => {
+            let _ = tokio::fs::remove_file(&path).await;
+            fail(StatusCode::INTERNAL_SERVER_ERROR, e.to_string())
+        }
+    }
+}
+
+#[derive(Deserialize)]
+struct PublishQuery {
+    token: Option<String>,
+    /// Fixo por celular: reconectar não cria outra câmera.
+    id: String,
+    #[serde(default)]
+    name: String,
+}
+
+async fn camera_publish(ws: WebSocketUpgrade, Query(q): Query<PublishQuery>, State(st): State<AppState>) -> Response {
+    if !st.authorized(q.token.as_deref()) {
+        return fail(StatusCode::UNAUTHORIZED, NOT_PAIRED);
+    }
+    let id: String = q.id.chars().filter(|c| c.is_ascii_alphanumeric() || *c == '-').take(64).collect();
+    if id.is_empty() {
+        return fail(StatusCode::BAD_REQUEST, "id da câmera inválido");
+    }
+    let name = match q.name.trim() {
+        "" => "Celular".to_string(),
+        n => n.chars().take(60).collect(),
+    };
+    ws.max_message_size(MAX_FRAME).on_upgrade(move |socket| publish(socket, st, id, name, q.token))
+}
+
+static CONN: std::sync::atomic::AtomicU64 = std::sync::atomic::AtomicU64::new(1);
+
+async fn publish(mut socket: WebSocket, st: AppState, id: String, name: String, token: Option<String>) {
+    let conn = CONN.fetch_add(1, std::sync::atomic::Ordering::Relaxed);
+    let frames = {
+        let Ok(mut m) = st.cameras.lock() else { return };
+        // Reaproveita o canal se o celular só reconectou: quem assiste continua.
+        let frames = m.remove(&id).and_then(|f| f.tx).unwrap_or_else(|| watch::channel(Bytes::new()).0);
+        m.insert(id.clone(), Feed { name, frames: frames.subscribe(), tx: Some(frames.clone()), conn });
+        frames
+    };
+    st.cameras_changed();
+    let mut check = tokio::time::interval(std::time::Duration::from_secs(5));
+    loop {
+        tokio::select! {
+            msg = socket.recv() => match msg {
+                Some(Ok(Message::Binary(b))) => { frames.send_replace(b); }
+                Some(Ok(Message::Close(_))) | None | Some(Err(_)) => break,
+                _ => {}
+            },
+            // Removido no computador: para de transmitir na hora.
+            _ = check.tick() => if !st.authorized(token.as_deref()) {
+                let _ = socket.send(Message::Close(None)).await;
+                break;
+            },
+        }
+    }
+    drop(frames);
+    let removed = st.cameras.lock().map(|mut m| match m.get(&id) {
+        Some(f) if f.conn == conn => m.remove(&id).is_some(),
+        _ => false,
+    });
+    if removed.unwrap_or(false) {
+        st.cameras_changed();
+    }
+}
+
+#[derive(Deserialize)]
+struct WatchQuery {
+    id: String,
+}
+
+async fn camera_watch(ws: WebSocketUpgrade, Query(q): Query<WatchQuery>, State(st): State<AppState>) -> Response {
+    let rx = st.cameras.lock().ok().and_then(|m| m.get(&q.id).map(|f| f.frames.clone()));
+    match rx {
+        Some(rx) => ws.on_upgrade(move |socket| watch_camera(socket, rx)),
+        None => fail(StatusCode::NOT_FOUND, "câmera desconectada"),
+    }
+}
+
+async fn watch_camera(socket: WebSocket, mut rx: watch::Receiver<Bytes>) {
+    let (mut tx, mut incoming) = socket.split();
+    let first = rx.borrow_and_update().clone();
+    if !first.is_empty() && tx.send(Message::Binary(first)).await.is_err() {
+        return;
+    }
+    loop {
+        tokio::select! {
+            // O canal fecha quando o celular desconecta de vez.
+            changed = rx.changed() => {
+                if changed.is_err() { break; }
+                let frame = rx.borrow_and_update().clone();
+                if tx.send(Message::Binary(frame)).await.is_err() { break; }
+            }
+            msg = incoming.next() => match msg {
+                Some(Ok(Message::Close(_))) | None | Some(Err(_)) => break,
+                _ => {}
+            },
+        }
+    }
+    let _ = tx.send(Message::Close(None)).await;
+}
+
+#[derive(Deserialize)]
+struct WsQuery {
+    screen: Option<String>,
+    /// Token de um aparelho já pareado.
+    token: Option<String>,
+}
+
+async fn ws_handler(ws: WebSocketUpgrade, Query(q): Query<WsQuery>, State(st): State<AppState>) -> impl IntoResponse {
+    let screen = q.screen.filter(|s| !s.is_empty() && s.len() <= 64);
+    let token = q.token.filter(|t| !t.is_empty() && t.len() <= 128);
+    ws.on_upgrade(move |socket| client(socket, st, screen, token))
+}
+
+fn encode(msg: &ServerMsg) -> Message {
+    Message::Text(serde_json::to_string(msg).unwrap_or_default().into())
+}
+
+fn now_ms() -> u64 {
+    SystemTime::now().duration_since(UNIX_EPOCH).map(|d| d.as_millis() as u64).unwrap_or(0)
+}
+
+fn settings_msg(engine: &Engine) -> ServerMsg {
+    let db = engine.db();
+    ServerMsg::Settings {
+        perf: PerfSettings::load(&db).ok().flatten(),
+        general: GeneralSettings::load(&db).unwrap_or_default(),
+        outputs: stage::load_outputs(&db).unwrap_or_default(),
+    }
+}
+
+/// Conta a tela como conectada enquanto existir.
+struct Presence {
+    screens: Screens,
+    id: Option<String>,
+}
+
+impl Presence {
+    fn new(screens: Screens, id: Option<String>) -> Self {
+        if let (Some(id), Ok(mut m)) = (&id, screens.lock()) {
+            *m.entry(id.clone()).or_default() += 1;
+        }
+        Self { screens, id }
+    }
+}
+
+impl Drop for Presence {
+    fn drop(&mut self) {
+        if let (Some(id), Ok(mut m)) = (&self.id, self.screens.lock()) {
+            if let Some(n) = m.get_mut(id) {
+                *n = n.saturating_sub(1);
+                if *n == 0 {
+                    m.remove(id);
+                }
+            }
+        }
+    }
+}
+
+async fn client(socket: WebSocket, st: AppState, screen: Option<String>, mut token: Option<String>) {
+    let _presence = Presence::new(st.screens.clone(), screen);
+    let pairing = st.pairing();
+    let paired = pairing.valid(token.as_deref());
+    if let Some(t) = token.as_deref().filter(|_| paired) {
+        let db = st.engine.db();
+        let mut p = pairing.clone();
+        if p.touch(t, now_ms()) {
+            let _ = p.save(&db);
+        }
+    }
+    let (mut tx, mut rx) = socket.split();
+    let mut updates = st.engine.subscribe();
+    let mut settings = st.settings.clone();
+    settings.borrow_and_update();
+
+    let hello = ServerMsg::Hello { app: "lumen".into(), version: env!("CARGO_PKG_VERSION").into(), name: st.name.clone() };
+    let first = ServerMsg::State { state: updates.borrow_and_update().clone() };
+    let auth = ServerMsg::Auth { required: pairing.require, paired };
+    if tx.send(encode(&hello)).await.is_err()
+        || tx.send(encode(&auth)).await.is_err()
+        || tx.send(encode(&settings_msg(&st.engine))).await.is_err()
+        || tx.send(encode(&first)).await.is_err()
+    {
+        return;
+    }
+
+    loop {
+        tokio::select! {
+            changed = updates.changed() => {
+                if changed.is_err() { break; }
+                let state = updates.borrow_and_update().clone();
+                if tx.send(encode(&ServerMsg::State { state })).await.is_err() { break; }
+            }
+            changed = settings.changed() => {
+                if changed.is_err() { break; }
+                settings.borrow_and_update();
+                if tx.send(encode(&settings_msg(&st.engine))).await.is_err() { break; }
+            }
+            incoming = rx.next() => {
+                let Some(Ok(msg)) = incoming else { break };
+                let text = match msg {
+                    Message::Text(t) => t.to_string(),
+                    Message::Close(_) => break,
+                    _ => continue,
+                };
+                // Comandos e consultas só de aparelho pareado. Confere a cada
+                // vez: o operador pode remover o aparelho ou mudar a exigência.
+                let allowed = |token: &Option<String>| st.pairing().valid(token.as_deref());
+                let mut out = Vec::new();
+                if let Ok(m) = serde_json::from_str::<ClientMsg>(&text) {
+                    match m {
+                        ClientMsg::Ping { t } => out.push(ServerMsg::Pong { t, now_ms: now_ms() }),
+                        ClientMsg::Pair { pin, name } => match st.pair(&pin, &name) {
+                            Ok(t) => {
+                                token = Some(t.clone());
+                                out.push(ServerMsg::Paired { token: t });
+                                out.push(ServerMsg::Auth { required: true, paired: true });
+                            }
+                            Err(message) => out.push(ServerMsg::PairFailed { message }),
+                        },
+                        ClientMsg::Request { id, method, params } => {
+                            if !allowed(&token) {
+                                out.push(ServerMsg::Reply { id, result: None, error: Some(NOT_PAIRED.into()) });
+                                out.push(ServerMsg::Auth { required: true, paired: false });
+                            } else {
+                                out.push(match request(&st.engine, &method, params) {
+                                    Ok(v) => ServerMsg::Reply { id, result: Some(v), error: None },
+                                    Err(e) => ServerMsg::Reply { id, result: None, error: Some(e) },
+                                });
+                            }
+                        }
+                    }
+                } else {
+                    match serde_json::from_str::<Command>(&text) {
+                        Ok(_) if !allowed(&token) => {
+                            out.push(ServerMsg::Error { message: NOT_PAIRED.into() });
+                            out.push(ServerMsg::Auth { required: true, paired: false });
+                        }
+                        Ok(cmd) => {
+                            if let Err(e) = st.engine.apply(cmd) {
+                                out.push(ServerMsg::Error { message: e.to_string() });
+                            }
+                        }
+                        Err(e) => out.push(ServerMsg::Error { message: format!("comando inválido: {e}") }),
+                    }
+                }
+                let mut failed = false;
+                for msg in &out {
+                    if tx.send(encode(msg)).await.is_err() { failed = true; break; }
+                }
+                if failed { break; }
+            }
+        }
+    }
+}
+
+#[cfg(test)]
+mod tests {
+    use super::*;
+    use lumen_core::{Db, Song};
+    use tokio_tungstenite::{connect_async, tungstenite::Message as TMsg};
+
+    async fn next_msg(
+        ws: &mut (impl StreamExt<Item = Result<TMsg, tokio_tungstenite::tungstenite::Error>> + Unpin),
+    ) -> ServerMsg {
+        loop {
+            if let TMsg::Text(t) = ws.next().await.unwrap().unwrap() {
+                return serde_json::from_str(t.as_str()).unwrap();
+            }
+        }
+    }
+
+    #[tokio::test]
+    async fn client_gets_state_and_can_send_commands() {
+        let db = Db::open_in_memory().unwrap();
+        let id = db.save_song(&Song { title: "T".into(), lyrics: "a\n\nb".into(), ..Default::default() }).unwrap();
+        let engine = Engine::new(db);
+        let server = start(engine.clone(), Config::new("Teste", 0)).await.unwrap();
+
+        let (mut ws, _) = connect_async(format!("ws://{}/ws?screen=tv1", server.addr)).await.unwrap();
+        assert!(matches!(next_msg(&mut ws).await, ServerMsg::Hello { .. }));
+        assert!(matches!(next_msg(&mut ws).await, ServerMsg::Auth { required: true, paired: false }));
+        assert!(matches!(next_msg(&mut ws).await, ServerMsg::Settings { .. }));
+        assert!(matches!(next_msg(&mut ws).await, ServerMsg::State { .. }));
+        assert_eq!(server.connected().get("tv1"), Some(&1));
+
+        ws.send(TMsg::Text(r#"{"type":"ping","t":12.5}"#.into())).await.unwrap();
+        let ServerMsg::Pong { t, now_ms } = next_msg(&mut ws).await else { panic!() };
+        assert!(t == 12.5 && now_ms > 0);
+
+        // Sem parear: assiste, mas não manda nem consulta.
+        ws.send(TMsg::Text(r#"{"type":"next"}"#.into())).await.unwrap();
+        assert!(matches!(next_msg(&mut ws).await, ServerMsg::Error { .. }));
+        assert!(matches!(next_msg(&mut ws).await, ServerMsg::Auth { paired: false, .. }));
+        let pin = Pairing::load(&engine.db()).unwrap().pin;
+        let wrong = if pin == "0000" { "1111" } else { "0000" };
+        ws.send(TMsg::Text(format!(r#"{{"type":"pair","pin":"{wrong}"}}"#).into())).await.unwrap();
+        assert!(matches!(next_msg(&mut ws).await, ServerMsg::PairFailed { .. }));
+        ws.send(TMsg::Text(format!(r#"{{"type":"pair","pin":"{pin}","name":"Teste"}}"#).into())).await.unwrap();
+        let ServerMsg::Paired { token } = next_msg(&mut ws).await else { panic!() };
+        assert!(matches!(next_msg(&mut ws).await, ServerMsg::Auth { paired: true, .. }));
+
+        ws.send(TMsg::Text(r#"{"type":"request","id":7,"method":"search_songs","params":{"query":"T"}}"#.into()))
+            .await
+            .unwrap();
+        let ServerMsg::Reply { id: 7, result: Some(songs), error: None } = next_msg(&mut ws).await else { panic!() };
+        assert_eq!(songs[0]["title"], "T");
+        ws.send(TMsg::Text(r#"{"type":"request","id":8,"method":"nada"}"#.into())).await.unwrap();
+        assert!(matches!(next_msg(&mut ws).await, ServerMsg::Reply { id: 8, error: Some(_), .. }));
+
+        server.settings_changed();
+        assert!(matches!(next_msg(&mut ws).await, ServerMsg::Settings { .. }));
+
+        let cmd = serde_json::json!({"type": "add_song", "song_id": id}).to_string();
+        ws.send(TMsg::Text(cmd.into())).await.unwrap();
+        let ServerMsg::State { state } = next_msg(&mut ws).await else { panic!() };
+        assert_eq!(state.service.items.len(), 1);
+
+        ws.send(TMsg::Text(r#"{"type":"go_live","item":"00000000-0000-0000-0000-000000000000","slide":0}"#.into()))
+            .await
+            .unwrap();
+        assert!(matches!(next_msg(&mut ws).await, ServerMsg::Error { .. }));
+
+        drop(ws);
+        tokio::time::sleep(std::time::Duration::from_millis(200)).await;
+        assert!(server.connected().is_empty(), "tela desconectada sai da lista");
+
+        // Próxima conexão com o token: já entra pareado.
+        let (mut ws2, _) = connect_async(format!("ws://{}/ws?token={token}", server.addr)).await.unwrap();
+        assert!(matches!(next_msg(&mut ws2).await, ServerMsg::Hello { .. }));
+        assert!(matches!(next_msg(&mut ws2).await, ServerMsg::Auth { paired: true, .. }));
+
+        // Aparelho removido no computador: perde o controle na hora.
+        {
+            let db = engine.db();
+            let mut p = Pairing::load(&db).unwrap();
+            p.remove(&token);
+            p.save(&db).unwrap();
+        }
+        next_msg(&mut ws2).await; // settings
+        next_msg(&mut ws2).await; // state
+        ws2.send(TMsg::Text(r#"{"type":"next"}"#.into())).await.unwrap();
+        assert!(matches!(next_msg(&mut ws2).await, ServerMsg::Error { .. }));
+    }
+
+    #[tokio::test]
+    async fn too_many_wrong_pins_block_for_a_minute() {
+        let engine = Engine::new(Db::open_in_memory().unwrap());
+        let server = start(engine.clone(), Config::new("T", 0)).await.unwrap();
+        let pin = Pairing::load(&engine.db()).unwrap().pin;
+        let wrong = if pin == "0000" { "1111" } else { "0000" };
+        let (mut ws, _) = connect_async(format!("ws://{}/ws", server.addr)).await.unwrap();
+        for _ in 0..3 {
+            next_msg(&mut ws).await; // hello, auth, settings…
+        }
+        next_msg(&mut ws).await; // state
+        for _ in 0..MAX_FAILS {
+            ws.send(TMsg::Text(format!(r#"{{"type":"pair","pin":"{wrong}"}}"#).into())).await.unwrap();
+            assert!(matches!(next_msg(&mut ws).await, ServerMsg::PairFailed { .. }));
+        }
+        // Até o código certo é recusado durante o bloqueio.
+        ws.send(TMsg::Text(format!(r#"{{"type":"pair","pin":"{pin}"}}"#).into())).await.unwrap();
+        let ServerMsg::PairFailed { message } = next_msg(&mut ws).await else { panic!() };
+        assert!(message.contains("Espere"));
+    }
+
+    #[tokio::test]
+    async fn serves_interface_and_media() {
+        let dir = std::env::temp_dir().join(format!("lumen-srv-{}", std::process::id()));
+        std::fs::create_dir_all(&dir).unwrap();
+        std::fs::write(dir.join("a.txt"), b"0123456789").unwrap();
+        let assets: AssetFn = Arc::new(|p: &str| {
+            (p == "index.html").then(|| Asset { bytes: b"<html>ok</html>".to_vec(), mime: "text/html".into() })
+        });
+        let cfg = Config { media_dir: Some(dir.clone()), assets: Some(assets), ..Config::new("T", 0) };
+        let server = start(Engine::new(Db::open_in_memory().unwrap()), cfg).await.unwrap();
+
+        let get = |path: &str, range: Option<&str>| {
+            let addr = server.addr;
+            let path = path.to_string();
+            let range = range.map(str::to_string);
+            async move {
+                use tokio::io::{AsyncReadExt, AsyncWriteExt};
+                let mut s = tokio::net::TcpStream::connect(addr).await.unwrap();
+                let extra = range.map(|r| format!("Range: {r}\r\n")).unwrap_or_default();
+                s.write_all(format!("GET {path} HTTP/1.1\r\nHost: x\r\n{extra}Connection: close\r\n\r\n").as_bytes()).await.unwrap();
+                let mut out = String::new();
+                s.read_to_string(&mut out).await.unwrap();
+                out
+            }
+        };
+        assert!(get("/", None).await.ends_with("<html>ok</html>"));
+        assert!(get("/tela", None).await.ends_with("<html>ok</html>"), "rota da interface cai no index");
+        let part = get("/media/a.txt", Some("bytes=2-4")).await;
+        assert!(part.starts_with("HTTP/1.1 206") && part.ends_with("234"), "vídeo precisa de Range: {part}");
+        let _ = std::fs::remove_dir_all(dir);
+    }
+
+    /// Pareia direto no banco (como se o celular tivesse digitado o código).
+    fn paired_token(engine: &Engine) -> String {
+        let db = engine.db();
+        let mut p = Pairing::load(&db).unwrap();
+        let pin = p.pin.clone();
+        let t = p.pair(&pin, "Cel", 1).unwrap();
+        p.save(&db).unwrap();
+        t
+    }
+
+    async fn http(addr: SocketAddr, head: &str, body: &[u8]) -> String {
+        use tokio::io::{AsyncReadExt, AsyncWriteExt};
+        let mut s = tokio::net::TcpStream::connect(addr).await.unwrap();
+        s.write_all(format!("{head}\r\nHost: x\r\nContent-Length: {}\r\nConnection: close\r\n\r\n", body.len()).as_bytes())
+            .await
+            .unwrap();
+        s.write_all(body).await.unwrap();
+        let mut out = String::new();
+        s.read_to_string(&mut out).await.unwrap();
+        out
+    }
+
+    #[tokio::test]
+    async fn phone_uploads_media_only_when_paired() {
+        let dir = tempfile::tempdir().unwrap();
+        let engine = Engine::new(Db::open_in_memory().unwrap());
+        let got = Arc::new(Mutex::new(Vec::<i64>::new()));
+        let g = got.clone();
+        let cfg = Config {
+            media_dir: Some(dir.path().into()),
+            on_upload: Some(Arc::new(move |m: &MediaItem| g.lock().unwrap().push(m.id))),
+            ..Config::new("T", 0)
+        };
+        let server = start(engine.clone(), cfg).await.unwrap();
+        let no = http(server.addr, "POST /upload?name=foto.jpg HTTP/1.1", b"jpg").await;
+        assert!(no.starts_with("HTTP/1.1 401"), "{no}");
+
+        let token = paired_token(&engine);
+        let bad = http(server.addr, &format!("POST /upload?token={token}&name=x.exe HTTP/1.1"), b"x").await;
+        assert!(bad.starts_with("HTTP/1.1 415"), "{bad}");
+        let ok = http(server.addr, &format!("POST /upload?token={token}&name=Culto%20domingo.MP4&duration_ms=42000 HTTP/1.1"), b"0123456789").await;
+        assert!(ok.starts_with("HTTP/1.1 200"), "{ok}");
+        let items = engine.db().list_media(Default::default(), "").unwrap();
+        assert_eq!(items.len(), 1);
+        assert_eq!((items[0].name.as_str(), items[0].kind, items[0].size_bytes), ("Culto domingo", MediaKind::Video, 10));
+        assert_eq!(std::fs::read(dir.path().join(&items[0].file)).unwrap(), b"0123456789");
+        assert_eq!(*got.lock().unwrap(), vec![items[0].id]);
+        assert_eq!(items[0].duration_ms, 42_000, "duração informada pelo celular");
+
+        // O celular pergunta o que já está no computador para não mandar de novo.
+        let files = serde_json::json!({ "files": [
+            { "name": "Culto domingo.MP4", "size": 10 },
+            { "name": "Culto domingo.MP4", "size": 11 },
+            { "name": "nota.txt", "size": 10 },
+        ]});
+        let known = request(&engine, "known_media", files).unwrap();
+        assert_eq!(known[0]["id"], items[0].id);
+        assert!(known[1].is_null() && known[2].is_null(), "{known}");
+    }
+
+    #[tokio::test]
+    async fn phone_camera_streams_frames_to_screens() {
+        let engine = Engine::new(Db::open_in_memory().unwrap());
+        let server = start(engine.clone(), Config::new("T", 0)).await.unwrap();
+        let url = |q: &str| format!("ws://{}/camera/{q}", server.addr);
+        assert!(connect_async(url("publish?id=cel1&name=Galaxy")).await.is_err(), "sem parear não transmite");
+
+        let token = paired_token(&engine);
+        let (mut cam, _) = connect_async(url(&format!("publish?token={token}&id=cel1&name=Galaxy"))).await.unwrap();
+        let mut state = engine.subscribe();
+        while state.borrow_and_update().cameras.is_empty() {
+            state.changed().await.unwrap();
+        }
+        assert_eq!(engine.snapshot().cameras[0].name, "Galaxy");
+        engine.apply(Command::ShowCamera { id: "cel1".into() }).unwrap();
+
+        let (mut tv, _) = connect_async(url("watch?id=cel1")).await.unwrap();
+        cam.send(TMsg::Binary(vec![0xFF, 0xD8, 1, 2].into())).await.unwrap();
+        loop {
+            if let TMsg::Binary(b) = tv.next().await.unwrap().unwrap() {
+                if !b.is_empty() {
+                    assert_eq!(&b[..], &[0xFF, 0xD8, 1, 2]);
+                    break;
+                }
+            }
+        }
+
+        cam.close(None).await.unwrap();
+        while !state.borrow_and_update().cameras.is_empty() {
+            state.changed().await.unwrap();
+        }
+        assert!(engine.snapshot().live_camera.is_none(), "celular saiu: a câmera sai do ar");
+        assert!(connect_async(url("watch?id=cel1")).await.is_err());
+    }
+
+    #[tokio::test]
+    async fn serves_android_app_with_version() {
+        let dir = tempfile::tempdir().unwrap();
+        std::fs::write(dir.path().join("app-debug.apk"), b"APK!").unwrap();
+        std::fs::write(
+            dir.path().join("output-metadata.json"),
+            r#"{"applicationId":"app.lumen.remote","elements":[{"versionCode":42,"versionName":"0.2.0","outputFile":"app-debug.apk"}]}"#,
+        )
+        .unwrap();
+        let r = android_release(dir.path()).unwrap();
+        assert_eq!((r.version_code, r.version_name.as_str(), r.size), (42, "0.2.0", 4));
+
+        let cfg = Config { android: Some(dir.path().into()), ..Config::new("T", 0) };
+        let server = start(Engine::new(Db::open_in_memory().unwrap()), cfg).await.unwrap();
+        let info = http(server.addr, "GET /app/android.json HTTP/1.1", b"").await;
+        assert!(info.contains(r#""version_code":42"#), "{info}");
+        let apk = http(server.addr, "GET /app/lumen.apk HTTP/1.1", b"").await;
+        assert!(apk.starts_with("HTTP/1.1 200") && apk.ends_with("APK!"), "{apk}");
+        assert!(apk.contains("application/vnd.android.package-archive"));
+        assert!(http(server.addr, "GET /app HTTP/1.1", b"").await.contains("Versão 0.2.0"));
+
+        let none = start(Engine::new(Db::open_in_memory().unwrap()), Config::new("T", 0)).await.unwrap();
+        assert!(http(none.addr, "GET /app/android.json HTTP/1.1", b"").await.starts_with("HTTP/1.1 404"));
+    }
+
+    #[tokio::test]
+    async fn computer_camera_joins_the_hub() {
+        let engine = Engine::new(Db::open_in_memory().unwrap());
+        let server = start(engine.clone(), Config::new("T", 0)).await.unwrap();
+        let (tx, rx) = watch::channel(Bytes::new());
+        server.add_camera("pc-video0", "Webcam", rx);
+        assert_eq!(engine.snapshot().cameras[0].name, "Webcam");
+        let (mut tv, _) = connect_async(format!("ws://{}/camera/watch?id=pc-video0", server.addr)).await.unwrap();
+        tx.send_replace(Bytes::from_static(b"jpg"));
+        loop {
+            if let TMsg::Binary(b) = tv.next().await.unwrap().unwrap() {
+                assert_eq!(&b[..], b"jpg");
+                break;
+            }
+        }
+        server.remove_camera("pc-video0");
+        assert!(engine.snapshot().cameras.is_empty());
+        server.add_camera("pc-video0", "Webcam", tx.subscribe());
+        drop(server);
+        assert!(engine.snapshot().cameras.is_empty(), "servidor desligado: câmeras somem");
+    }
+}

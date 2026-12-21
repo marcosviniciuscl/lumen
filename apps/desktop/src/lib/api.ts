@@ -1,0 +1,330 @@
+// Tipos espelhados do núcleo em Rust (crates/lumen-core/src/model.rs) e
+// funções para chamar os comandos do Tauri.
+import { invoke as tauriInvoke } from "@tauri-apps/api/core";
+import { listen } from "@tauri-apps/api/event";
+import { mock } from "./mock";
+import { net } from "./net";
+import { now } from "./clock";
+import type { PerfSettings, Recommendation } from "./perf";
+
+/** Rodando dentro do app (Tauri) ou num navegador comum (modo demonstração). */
+export const inTauri = typeof window !== "undefined" && "__TAURI_INTERNALS__" in window;
+
+/**
+ * Tela pela rede: a interface servida pelo próprio Lumen (porta 7070) e
+ * aberta no navegador de uma TV, celular ou outro computador. O modo
+ * demonstração (`npm run dev`, sem o app) continua usando dados de exemplo.
+ */
+export const inNet = !inTauri && typeof window !== "undefined" && !import.meta.env.DEV;
+
+function invoke<T>(cmd: string, args?: Record<string, unknown>): Promise<T> {
+  if (inTauri) return tauriInvoke<T>(cmd, args);
+  if (inNet) return net.invoke(cmd, args) as Promise<T>;
+  return mock.invoke(cmd, args) as Promise<T>;
+}
+
+export type Theme = "dark" | "light" | "system";
+
+export type GeneralSettings = {
+  church_name: string;
+  computer_name: string;
+  remote_enabled: boolean;
+  output_monitor: string | null;
+  auto_open_output: boolean;
+  theme: Theme;
+  setup_done: boolean;
+  /** Mostra a coluna "Ordem do culto" (padrão: escondida). */
+  show_service: boolean;
+};
+
+/** Recebe mudanças nas configurações gerais. */
+/** Lista de Bíblias mudou (instalação inicial, importação, remoção). */
+export async function onBibles(cb: () => void) {
+  if (inTauri) await listen("bibles", () => cb());
+}
+
+export async function onGeneral(cb: (g: GeneralSettings) => void) {
+  if (inTauri) await listen<GeneralSettings>("general", (e) => cb(e.payload));
+  else if (inNet) net.on("general", cb);
+  else mock.onGeneral(cb);
+}
+
+/** Recebe mudanças no perfil de desempenho (feitas em qualquer janela). */
+export async function onPerf(cb: (p: PerfSettings) => void) {
+  if (inTauri) await listen<PerfSettings>("perf", (e) => cb(e.payload));
+  else if (inNet) net.on("perf", cb);
+  else mock.onPerf(cb);
+}
+
+/** Recebe cada novo estado ao vivo. */
+export async function onState(cb: (s: LiveState) => void) {
+  if (inTauri) await listen<LiveState>("state", (e) => cb(e.payload));
+  else if (inNet) net.on("state", cb);
+  else mock.onState(cb);
+}
+
+export type Slide = { label: string; text: string; footer?: string };
+export type ItemKind = "song" | "bible" | "text" | "image" | "video" | "audio";
+export type ServiceItem = {
+  id: string;
+  kind: ItemKind;
+  title: string;
+  subtitle: string;
+  source?: string;
+  slides: Slide[];
+  media?: MediaRef;
+};
+export type MediaKind = "image" | "video" | "audio";
+export type MediaRef = { id: number; kind: MediaKind; file: string; thumb: string | null; looped: boolean; duration_ms: number; name?: string };
+export type Playback = { playing: boolean; position_ms: number; at_ms: number; volume: number; muted: boolean };
+export type MediaItem = {
+  id: number;
+  kind: MediaKind;
+  name: string;
+  file: string;
+  thumb: string | null;
+  width: number;
+  height: number;
+  duration_ms: number;
+  size_bytes: number;
+  background: boolean;
+  looped: boolean;
+};
+export type MediaInfo = { width: number; height: number; duration_ms: number };
+export type MediaFilter = "all" | "images" | "videos" | "audios" | "backgrounds";
+export type MediaImport = { added: MediaItem[]; skipped: [string, string][] };
+export type Cursor = { item: string; slide: number };
+export type OutputMode = "normal" | "clear" | "background" | "logo" | "black";
+export type Background =
+  | { type: "gradient"; from: string; to: string }
+  | { type: "color"; color: string }
+  | { type: "image"; file: string }
+  | { type: "video"; file: string; thumb: string | null };
+export type Transition = "cut" | "fade";
+export type Camera = { id: string; name: string };
+export type SceneLayout = "projection" | "camera" | "camera_caption" | "caption" | "side_by_side" | "pip";
+export type Scene = { layout: SceneLayout; camera: string | null };
+/** Câmera ligada neste computador (webcam, placa de captura). */
+export type LocalCamera = { device: string; name: string; id: string; on: boolean };
+/** App Android que este computador distribui (QR para instalar). */
+export type AndroidApp = { version_name: string; version_code: number; size: number; url: string | null; qr: string | null };
+
+export type LiveState = {
+  revision: number;
+  service: { name: string; items: ServiceItem[] };
+  preview: Cursor | null;
+  live: Cursor | null;
+  preview_slide: Slide | null;
+  live_slide: Slide | null;
+  preview_media: MediaRef | null;
+  /** Nível 1: foto/vídeo no ar. */
+  live_media: MediaRef | null;
+  live_media_item: string | null;
+  playback: Playback;
+  /** Música tocando (só som). */
+  live_audio: MediaRef | null;
+  live_audio_item: string | null;
+  audio_playback: Playback;
+  /** Câmeras de celular conectadas agora. */
+  cameras: Camera[];
+  /** Câmera no ar (nível 1, no lugar da foto/vídeo). */
+  live_camera: string | null;
+  /** Cena das saídas de transmissão. */
+  scene: Scene;
+  mode: OutputMode;
+  /** Nível 0. */
+  wallpaper: Background;
+  transition: Transition;
+  transition_ms: number;
+  alert: { text: string } | null;
+  stage: Stage;
+};
+
+export type Timer = { running: boolean; elapsed_ms: number; at_ms: number; goal_ms: number };
+export type Stage = {
+  message: { text: string; at_ms: number } | null;
+  preach: Timer;
+  service_started_ms: number | null;
+  stats: { slides: number; songs: number; verses: number; videos: number; alerts: number; worship_ms: number; worship_since: number | null };
+};
+export const timerElapsed = (t: Timer, at = now()) => t.elapsed_ms + (t.running ? Math.max(0, at - t.at_ms) : 0);
+
+export type OutputRole = "presentation" | "preacher" | "technical";
+export type OutputConfig = {
+  id: string;
+  name: string;
+  role: OutputRole;
+  monitor: string | null;
+  auto_open: boolean;
+  layers: { media: boolean; text: boolean; alerts: boolean; clock: boolean };
+  safe_margin: number;
+  text_scale: number;
+  /** Tela pela rede (TV, celular, outro computador abre no navegador). */
+  network: boolean;
+  /** Segue as cenas (saída de transmissão). */
+  scenes: boolean;
+  /** Fundo transparente (fonte Navegador do OBS). */
+  transparent: boolean;
+};
+export type PairedDevice = { token: string; name: string; paired_ms: number; last_ms: number };
+export type Pairing = { pin: string; require: boolean; devices: PairedDevice[] };
+export type NetworkInfo = {
+  running: boolean;
+  base_url: string | null;
+  connected: Record<string, number>;
+  qr: Record<string, string>;
+};
+export type SystemStats = {
+  cpu: number;
+  app_ram_mb: number;
+  ram_used_pct: number;
+  disk_free_gb: number;
+  disk_free_pct: number;
+  cpu_temp_c: number | null;
+};
+
+/** Lista de saídas mudou. */
+export async function onOutputs(cb: (l: OutputConfig[]) => void) {
+  if (inTauri) await listen<OutputConfig[]>("outputs", (e) => cb(e.payload));
+  else if (inNet) net.on("outputs", cb);
+  else mock.onOutputs(cb);
+}
+/** Uma janela de saída abriu ou fechou. */
+export async function onScreens(cb: () => void) {
+  if (inTauri) await listen("screens", () => cb());
+  else if (!inNet) mock.onScreens(cb);
+}
+
+export type Song = { id: number; title: string; artist: string; key: string; ccli: string; lyrics: string };
+export type SongSummary = { id: number; title: string; artist: string; key: string };
+export type BibleVersion = { abbrev: string; name: string; copyright: string; builtin: boolean };
+export type ImportedBible = { abbrev: string; name: string; verses: number };
+export type Verse = { book: number; chapter: number; verse: number; text: string };
+export type BibleLookup = {
+  display: string;
+  book: number;
+  book_name: string;
+  chapter: number;
+  chapters: number;
+  verse_start: number | null;
+  verse_end: number | null;
+  verses: Verse[];
+};
+export type MonitorInfo = { index: number; name: string; width: number; height: number; primary: boolean };
+
+export type Command =
+  | { type: "add_song"; song_id: number }
+  | { type: "add_bible"; reference: string; version: string }
+  | { type: "add_text"; title: string; text: string }
+  | { type: "refresh_song"; song_id: number }
+  | { type: "remove_item"; item: string }
+  | { type: "move_item"; item: string; to: number }
+  | { type: "clear_service" }
+  | { type: "set_service_name"; name: string }
+  | { type: "preview"; item: string; slide: number }
+  | { type: "go_live"; item: string; slide: number }
+  | { type: "preview_to_live" }
+  | { type: "next" }
+  | { type: "prev" }
+  | { type: "set_mode"; mode: OutputMode }
+  | { type: "toggle_mode"; mode: OutputMode }
+  | { type: "set_wallpaper"; wallpaper: Background }
+  | { type: "set_media_layer"; media_id: number; sound?: boolean }
+  | { type: "clear_text" }
+  | { type: "clear_media" }
+  | { type: "show_camera"; id: string }
+  | { type: "hide_camera" }
+  | { type: "set_scene"; layout: SceneLayout; camera?: string | null }
+  | { type: "stop_audio" }
+  | { type: "clear_live" }
+  | { type: "set_transition"; transition: Transition; ms: number }
+  | { type: "show_alert"; text: string }
+  | { type: "hide_alert" }
+  | { type: "add_media"; media_id: number }
+  | { type: "media_play"; audio?: boolean }
+  | { type: "media_pause"; audio?: boolean }
+  | { type: "media_seek"; ms: number; audio?: boolean }
+  | { type: "media_volume"; volume: number; audio?: boolean }
+  | { type: "media_mute"; muted: boolean; audio?: boolean }
+  | { type: "set_item_loop"; item: string; looped: boolean }
+  | { type: "stage_message"; text: string }
+  | { type: "clear_stage_message" }
+  | { type: "preach_start" }
+  | { type: "preach_pause" }
+  | { type: "preach_reset" }
+  | { type: "set_preach_goal"; minutes: number }
+  | { type: "reset_service_clock" };
+
+/** Biblioteca de mídia mudou. */
+export async function onMedia(cb: () => void) {
+  if (inTauri) await listen("media", () => cb());
+  else if (!inNet) mock.onMedia(cb);
+}
+
+/** Chegou um arquivo enviado pelo celular (falta a miniatura). */
+export async function onMediaUploaded(cb: (m: MediaItem) => void) {
+  if (inTauri) await listen<MediaItem>("media_uploaded", (e) => cb(e.payload));
+}
+
+/**
+ * Endereço para assistir a câmera de um celular. No computador, o servidor
+ * de rede deste mesmo computador; numa tela pela rede, o computador de onde
+ * ela veio. `null` sem servidor (controle pelo celular desligado ou demonstração).
+ */
+export async function cameraSocketUrl(id: string): Promise<string | null> {
+  const q = `/camera/watch?id=${encodeURIComponent(id)}`;
+  if (inNet) return `${location.protocol === "https:" ? "wss" : "ws"}://${location.host}${q}`;
+  if (!inTauri) return null;
+  const port = await invoke<number | null>("server_port").catch(() => null);
+  return port ? `ws://127.0.0.1:${port}${q}` : null;
+}
+
+export const api = {
+  mediaFolder: () => invoke<string>("media_folder"),
+  mediaExtensions: () => invoke<[string[], string[], string[]]>("media_extensions"),
+  listMedia: (filter: MediaFilter, query: string) => invoke<MediaItem[]>("list_media", { filter, query }),
+  importMedia: (paths: string[], background: boolean) => invoke<MediaImport>("import_media", { paths, background }),
+  setMediaInfo: (id: number, info: MediaInfo) => invoke<void>("set_media_info", { id, info }),
+  saveMediaThumb: (id: number, jpeg: number[]) => invoke<void>("save_media_thumb", { id, jpeg }),
+  renameMedia: (id: number, name: string) => invoke<void>("rename_media", { id, name }),
+  setMediaFlags: (id: number, background: boolean, looped: boolean) =>
+    invoke<void>("set_media_flags", { id, background, looped }),
+  deleteMedia: (id: number) => invoke<void>("delete_media", { id }),
+  getState: () => invoke<LiveState>("get_state"),
+  apply: (cmd: Command) => invoke<void>("apply", { cmd }),
+  searchSongs: (query: string) => invoke<SongSummary[]>("search_songs", { query }),
+  getSong: (id: number) => invoke<Song>("get_song", { id }),
+  saveSong: (song: Song) => invoke<number>("save_song", { song }),
+  deleteSong: (id: number) => invoke<void>("delete_song", { id }),
+  bibleVersions: () => invoke<BibleVersion[]>("bible_versions"),
+  bibleBooks: () => invoke<[number, string][]>("bible_books"),
+  bibleLookup: (reference: string, version: string) => invoke<BibleLookup>("bible_lookup", { reference, version }),
+  /** JSON (uma versão: precisa de sigla e nome) ou SQL (todas as versões do arquivo). */
+  importBible: (path: string, abbrev: string, name: string) =>
+    invoke<ImportedBible[]>("import_bible", { path, abbrev, name }),
+  deleteBible: (abbrev: string) => invoke<void>("delete_bible", { abbrev }),
+  monitors: () => invoke<MonitorInfo[]>("monitors"),
+  openOutput: (monitor: number | null) => invoke<boolean>("open_output", { monitor }),
+  closeOutput: () => invoke<void>("close_output"),
+  getOutputs: () => invoke<OutputConfig[]>("get_outputs"),
+  setOutputs: (list: OutputConfig[]) => invoke<OutputConfig[]>("set_outputs", { list }),
+  openScreens: () => invoke<string[]>("open_screens"),
+  openScreen: (id: string) => invoke<boolean>("open_screen", { id }),
+  closeScreen: (id: string) => invoke<void>("close_screen", { id }),
+  identifyMonitors: () => invoke<void>("identify_monitors"),
+  systemStats: () => invoke<SystemStats>("system_stats"),
+  getPairing: () => invoke<Pairing>("get_pairing"),
+  newPin: () => invoke<Pairing>("new_pin"),
+  setPairingRequired: (required: boolean) => invoke<Pairing>("set_pairing_required", { required }),
+  removeDevice: (token: string) => invoke<Pairing>("remove_device", { token }),
+  networkInfo: () => invoke<NetworkInfo>("network_info"),
+  localCameras: () => invoke<LocalCamera[]>("local_cameras"),
+  setLocalCamera: (device: string, name: string, on: boolean) => invoke<void>("set_local_camera", { device, name, on }),
+  androidApp: () => invoke<AndroidApp | null>("android_app"),
+  serverInfo: () => invoke<{ port: number | null; ip: string | null }>("server_info"),
+  getGeneral: () => invoke<GeneralSettings>("get_general"),
+  setGeneral: (settings: GeneralSettings) => invoke<void>("set_general", { settings }),
+  detectHardware: (webgl: string | null) => invoke<Recommendation>("detect_hardware", { webgl }),
+  getPerf: () => invoke<PerfSettings | null>("get_perf"),
+  setPerf: (settings: PerfSettings) => invoke<void>("set_perf", { settings }),
+};

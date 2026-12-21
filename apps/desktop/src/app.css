@@ -1,0 +1,118 @@
+/* Tokens do Design System (Penpot: "00 · Design System"). */
+:root {
+  --bg: #0b0d12;
+  --s1: #12151c;
+  --s2: #1a1e27;
+  --s3: #232835;
+  --bd: #262b36;
+  --tx: #e8eaf0;
+  --mu: #8a91a1;
+  --dim: #5a6172;
+  --pr: #7c5cff;
+  --pr-l: #a08bff;
+  --live: #ff4d5e;
+  --ok: #2bd98f;
+  --warn: #ffb547;
+  --radius: 10px;
+  color-scheme: dark;
+  font-family: "Inter", system-ui, -apple-system, "Segoe UI", Roboto, sans-serif;
+  font-size: 14px;
+  color: var(--tx);
+  background: var(--bg);
+  -webkit-font-smoothing: antialiased;
+}
+
+/* Tema claro da tela do operador. Prévias do telão continuam como no projetor. */
+:root[data-theme="light"] {
+  --bg: #eef0f5;
+  --s1: #ffffff;
+  --s2: #f3f4f8;
+  --s3: #e6e8ef;
+  --bd: #dde0e8;
+  --tx: #161a23;
+  --mu: #596071;
+  --dim: #8b92a2;
+  --pr: #6a48f5;
+  --pr-l: #5634e0;
+  --live: #e3354a;
+  --ok: #0f9a63;
+  --warn: #b97700;
+  color-scheme: light;
+}
+
+* { box-sizing: border-box; }
+html, body, #app { margin: 0; height: 100%; overflow: hidden; }
+button, input, select, textarea { font: inherit; color: inherit; }
+
+button {
+  border: 0;
+  background: var(--s2);
+  border-radius: var(--radius);
+  padding: 0 14px;
+  height: 36px;
+  font-weight: 600;
+  cursor: pointer;
+  display: inline-flex;
+  align-items: center;
+  justify-content: center;
+  gap: 8px;
+  white-space: nowrap;
+}
+/* Botões que são cartões (altura livre): o texto desce de linha. */
+button.card, button.card * { white-space: normal; }
+button:hover { background: var(--s3); }
+button.primary { background: var(--pr); color: #fff; }
+button.primary:hover { background: #8b6dff; }
+button.live { background: var(--live); color: #fff; }
+button.warn { background: var(--warn); color: #1a1200; }
+button.ghost { background: transparent; color: var(--mu); }
+button.ghost:hover { background: var(--s2); color: var(--tx); }
+button:disabled { opacity: 0.45; cursor: default; }
+
+input, select, textarea {
+  background: var(--bg);
+  border: 1px solid var(--bd);
+  border-radius: var(--radius);
+  padding: 0 12px;
+  height: 36px;
+  outline: none;
+}
+textarea { padding: 10px 12px; height: auto; resize: vertical; line-height: 1.5; }
+input:focus, select:focus, textarea:focus { border-color: var(--pr); }
+
+.label {
+  font-size: 11px;
+  font-weight: 700;
+  letter-spacing: 0.1em;
+  text-transform: uppercase;
+  color: var(--dim);
+}
+.muted { color: var(--mu); }
+.scroll { overflow-y: auto; scrollbar-width: thin; scrollbar-color: var(--s3) transparent; }
+
+/* ---------- Formulários de configuração ---------- */
+.field { display: flex; flex-direction: column; gap: 6px; font-size: 13px; font-weight: 600; color: var(--mu); }
+.field input, .field select { height: 42px; font-size: 15px; font-weight: 400; color: var(--tx); }
+.field small { font-weight: 400; color: var(--dim); }
+.option-row {
+  display: flex; align-items: center; gap: 14px; padding: 12px 14px;
+  background: var(--s2); border-radius: 12px;
+}
+.option-row .txt { flex: 1; display: flex; flex-direction: column; gap: 2px; }
+.option-row .txt strong { font-weight: 600; }
+.option-row .txt span { color: var(--mu); font-size: 12px; }
+.switch {
+  appearance: none; width: 40px; height: 22px; border-radius: 999px; background: var(--s3);
+  position: relative; cursor: pointer; flex: none; transition: background .15s;
+  border: 0; padding: 0; margin: 0;
+}
+.switch:disabled { opacity: .45; cursor: default; }
+.switch::after {
+  content: ""; position: absolute; top: 3px; left: 3px; width: 16px; height: 16px;
+  border-radius: 50%; background: #fff; transition: transform .15s;
+}
+.switch:checked { background: var(--pr); }
+.switch:checked::after { transform: translateX(18px); }
+
+/* Modo leve: sem animações na interface. */
+.no-anim *, .no-anim *::before, .no-anim *::after { transition: none !important; animation: none !important; }

@@ -1,0 +1,143 @@
+package app.lumen.remote
+
+import kotlinx.serialization.ExperimentalSerializationApi
+import kotlinx.serialization.Serializable
+import kotlinx.serialization.json.Json
+import kotlinx.serialization.json.JsonNamingStrategy
+
+// Espelho do estado ao vivo do Lumen (crates/lumen-core/src/model.rs).
+// Campos que o app não usa ficam de fora (o JSON ignora o que sobra).
+
+@OptIn(ExperimentalSerializationApi::class)
+val LumenJson = Json {
+    ignoreUnknownKeys = true
+    namingStrategy = JsonNamingStrategy.SnakeCase
+    explicitNulls = false
+    coerceInputValues = true
+}
+
+@Serializable
+data class Slide(val label: String = "", val text: String = "", val footer: String? = null)
+
+@Serializable
+data class MediaRef(
+    val id: Long = 0,
+    val kind: String = "image",
+    val file: String = "",
+    val thumb: String? = null,
+    val looped: Boolean = false,
+    val durationMs: Long = 0,
+    val name: String = "",
+)
+
+@Serializable
+data class ServiceItem(
+    val id: String,
+    val kind: String,
+    val title: String,
+    val subtitle: String = "",
+    val source: String? = null,
+    val slides: List<Slide> = emptyList(),
+    val media: MediaRef? = null,
+)
+
+@Serializable
+data class Service(val name: String = "", val items: List<ServiceItem> = emptyList())
+
+@Serializable
+data class Cursor(val item: String, val slide: Int)
+
+@Serializable
+data class Playback(
+    val playing: Boolean = false,
+    val positionMs: Long = 0,
+    val atMs: Long = 0,
+    val volume: Int = 100,
+    val muted: Boolean = false,
+) {
+    fun position(now: Long): Long = if (playing) positionMs + maxOf(0, now - atMs) else positionMs
+}
+
+@Serializable
+data class Alert(val text: String)
+
+@Serializable
+data class Timer(val running: Boolean = false, val elapsedMs: Long = 0, val atMs: Long = 0, val goalMs: Long = 0) {
+    fun elapsed(now: Long): Long = elapsedMs + if (running) maxOf(0, now - atMs) else 0
+}
+
+@Serializable
+data class StageMessage(val text: String, val atMs: Long = 0)
+
+@Serializable
+data class Stage(val message: StageMessage? = null, val preach: Timer = Timer())
+
+@Serializable
+data class LiveState(
+    val revision: Long = 0,
+    val service: Service = Service(),
+    val preview: Cursor? = null,
+    val live: Cursor? = null,
+    val previewSlide: Slide? = null,
+    val liveSlide: Slide? = null,
+    val liveMedia: MediaRef? = null,
+    val liveMediaItem: String? = null,
+    val playback: Playback = Playback(),
+    val liveAudio: MediaRef? = null,
+    val liveAudioItem: String? = null,
+    val audioPlayback: Playback = Playback(),
+    /** Câmeras de celular transmitindo agora. */
+    val cameras: List<Camera> = emptyList(),
+    val liveCamera: String? = null,
+    val mode: String = "normal",
+    val alert: Alert? = null,
+    val stage: Stage = Stage(),
+) {
+    fun item(id: String?): ServiceItem? = service.items.firstOrNull { it.id == id }
+}
+
+@Serializable
+data class Camera(val id: String, val name: String)
+
+@Serializable
+data class OutputConfig(val id: String, val name: String, val role: String = "presentation", val network: Boolean = false)
+
+@Serializable
+data class GeneralSettings(val churchName: String = "", val computerName: String = "")
+
+@Serializable
+data class SongSummary(val id: Long, val title: String, val artist: String = "", val key: String = "")
+
+@Serializable
+data class BibleVersion(val abbrev: String, val name: String)
+
+@Serializable
+data class Verse(val verse: Int, val text: String)
+
+@Serializable
+data class BibleLookup(
+    val display: String,
+    val bookName: String,
+    val chapter: Int,
+    val chapters: Int = 0,
+    val verseStart: Int? = null,
+    val verseEnd: Int? = null,
+    val verses: List<Verse> = emptyList(),
+)
+
+@Serializable
+data class MediaItem(
+    val id: Long,
+    val kind: String,
+    val name: String,
+    val file: String,
+    val thumb: String? = null,
+    val durationMs: Long = 0,
+    val sizeBytes: Long = 0,
+    val background: Boolean = false,
+)
+
+/** Um computador com o Lumen na rede. */
+data class Host(val name: String, val address: String, val port: Int) {
+    val base get() = "http://$address:$port"
+}

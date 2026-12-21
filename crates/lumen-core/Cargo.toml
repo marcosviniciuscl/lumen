@@ -1,0 +1,16 @@
+[package]
+name = "lumen-core"
+description = "Núcleo do Lumen: modelo de dados, banco, Bíblia, músicas e estado ao vivo."
+version.workspace = true
+edition.workspace = true
+license.workspace = true
+
+[dependencies]
+serde.workspace = true
+serde_json.workspace = true
+thiserror.workspace = true
+tokio = { workspace = true, features = ["sync"] }
+uuid.workspace = true
+rusqlite.workspace = true
+tracing.workspace = true
+flate2 = "1"

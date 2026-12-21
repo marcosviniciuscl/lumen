@@ -1,0 +1,542 @@
+// Sem janela de terminal no Windows em produção.
+#![cfg_attr(not(debug_assertions), windows_subsystem = "windows")]
+
+mod capture;
+mod hardware;
+mod media;
+mod screens;
+
+use lumen_core::perf::{self, PerfSettings, Recommendation};
+use lumen_core::{
+    bible, reference, BibleVersion, Command, Db, Engine, GeneralSettings, LiveState, Song, SongSummary,
+};
+use serde::Serialize;
+use std::sync::{Arc, Mutex};
+use tauri::{AppHandle, Emitter, Manager, State};
+
+pub(crate) struct AppState {
+    pub(crate) engine: Arc<Engine>,
+    pub(crate) server: Mutex<Option<lumen_server::ServerHandle>>,
+}
+
+pub(crate) type CmdResult<T> = Result<T, String>;
+
+pub(crate) fn err<E: std::fmt::Display>(e: E) -> String {
+    e.to_string()
+}
+
+// ---------- Estado ao vivo ----------
+
+#[tauri::command]
+fn get_state(st: State<AppState>) -> LiveState {
+    st.engine.snapshot()
+}
+
+#[tauri::command]
+fn apply(st: State<AppState>, cmd: Command) -> CmdResult<()> {
+    st.engine.apply(cmd).map_err(err)
+}
+
+// ---------- Músicas ----------
+
+#[tauri::command]
+fn search_songs(st: State<AppState>, query: String) -> CmdResult<Vec<SongSummary>> {
+    st.engine.db().search_songs(&query, 200).map_err(err)
+}
+
+#[tauri::command]
+fn get_song(st: State<AppState>, id: i64) -> CmdResult<Song> {
+    st.engine.db().get_song(id).map_err(err)
+}
+
+#[tauri::command]
+fn save_song(st: State<AppState>, song: Song) -> CmdResult<i64> {
+    let existed = song.id != 0;
+    let id = st.engine.db().save_song(&song).map_err(err)?;
+    if existed {
+        // Atualiza a música em qualquer lugar da ordem do culto.
+        st.engine.apply(Command::RefreshSong { song_id: id }).map_err(err)?;
+    }
+    Ok(id)
+}
+
+#[tauri::command]
+fn delete_song(st: State<AppState>, id: i64) -> CmdResult<()> {
+    st.engine.db().delete_song(id).map_err(err)
+}
+
+// ---------- Bíblia ----------
+
+#[tauri::command]
+fn bible_versions(st: State<AppState>) -> CmdResult<Vec<BibleVersion>> {
+    st.engine.db().bible_versions().map_err(err)
+}
+
+#[tauri::command]
+fn bible_books() -> Vec<(u8, &'static str)> {
+    bible::BOOKS.iter().map(|b| (b.number, b.name)).collect()
+}
+
+/// Mostra o capítulo inteiro da referência (para o operador escolher), e diz
+/// quais versículos foram pedidos.
+#[tauri::command]
+fn bible_lookup(st: State<AppState>, reference: String, version: String) -> CmdResult<reference::Lookup> {
+    reference::lookup(&st.engine.db(), &reference, &version).map_err(err)
+}
+
+#[derive(Serialize)]
+struct ImportedBible {
+    abbrev: String,
+    name: String,
+    verses: usize,
+}
+
+/// Importa Bíblia de um arquivo: JSON (uma versão, precisa de sigla e nome)
+/// ou dump SQL no modelo `versoes`/`livros`/`versiculos` (todas as versões do
+/// arquivo de uma vez; sigla e nome vêm do próprio arquivo). O SQL não é
+/// executado: o Lumen só lê os dados dos INSERTs.
+#[tauri::command]
+async fn import_bible(app: AppHandle, path: String, abbrev: String, name: String) -> CmdResult<Vec<ImportedBible>> {
+    let engine = app.state::<AppState>().engine.clone();
+    let done = tauri::async_runtime::spawn_blocking(move || -> CmdResult<Vec<ImportedBible>> {
+        let data = std::fs::read_to_string(&path).map_err(err)?;
+        let mut out = Vec::new();
+        if lumen_core::mysql_bible::looks_like_mysql_bible(&data) {
+            let versions = lumen_core::mysql_bible::parse(&data).map_err(err)?;
+            drop(data);
+            for v in versions {
+                // Uma versão por vez, para não segurar o banco o tempo todo.
+                let n = engine.db().import_verses(&v.abbrev, &v.name, "", false, &v.verses).map_err(err)?;
+                out.push(ImportedBible { abbrev: v.abbrev, name: v.name, verses: n });
+            }
+        } else {
+            if abbrev.trim().is_empty() {
+                return Err("informe a sigla da versão (ex.: ARA) para arquivos JSON".into());
+            }
+            let books = bible::parse_json_bible(&data).map_err(err)?;
+            let n = engine.db().import_bible(&abbrev, &name, &books).map_err(err)?;
+            out.push(ImportedBible { abbrev: abbrev.trim().to_uppercase(), name, verses: n });
+        }
+        Ok(out)
+    })
+    .await
+    .map_err(err)??;
+    let _ = app.emit("bibles", ());
+    Ok(done)
+}
+
+#[tauri::command]
+fn delete_bible(app: AppHandle, abbrev: String) -> CmdResult<()> {
+    app.state::<AppState>().engine.db().delete_bible(&abbrev).map_err(err)?;
+    let _ = app.emit("bibles", ());
+    Ok(())
+}
+
+// ---------- Telas ----------
+
+#[derive(Serialize)]
+struct MonitorInfo {
+    index: usize,
+    name: String,
+    width: u32,
+    height: u32,
+    primary: bool,
+}
+
+#[tauri::command]
+fn monitors(app: AppHandle) -> CmdResult<Vec<MonitorInfo>> {
+    let primary = app.primary_monitor().map_err(err)?.map(|m| (m.position().x, m.position().y));
+    Ok(app
+        .available_monitors()
+        .map_err(err)?
+        .iter()
+        .enumerate()
+        .map(|(index, m)| MonitorInfo {
+            index,
+            name: m.name().cloned().unwrap_or_else(|| format!("Tela {}", index + 1)),
+            width: m.size().width,
+            height: m.size().height,
+            primary: Some((m.position().x, m.position().y)) == primary,
+        })
+        .collect())
+}
+
+/// Abre (ou move) o telão principal no monitor escolhido (pelo índice).
+/// `monitor = None` abre numa janela comum, útil para testar com uma tela só.
+/// Devolve `true` quando ficou em tela cheia.
+#[tauri::command]
+fn open_output(app: AppHandle, monitor: Option<usize>) -> CmdResult<bool> {
+    let target = match monitor {
+        Some(i) => Some(app.available_monitors().map_err(err)?.into_iter().nth(i).ok_or("monitor não encontrado")?),
+        None => None,
+    };
+    screens::open_window(&app, "output", "/output", "Lumen — Telão", target)
+}
+
+#[tauri::command]
+fn close_output(app: AppHandle) -> CmdResult<()> {
+    if let Some(w) = app.get_webview_window("output") {
+        w.close().map_err(err)?;
+    }
+    Ok(())
+}
+
+#[derive(Serialize)]
+struct ServerInfo {
+    port: Option<u16>,
+    /// Endereço deste computador na rede local, para digitar no celular se a
+    /// descoberta automática não funcionar.
+    ip: Option<String>,
+}
+
+#[tauri::command]
+fn server_info(st: State<AppState>) -> ServerInfo {
+    let port = st.server.lock().ok().and_then(|s| s.as_ref().filter(|h| !h.addr.ip().is_loopback()).map(|h| h.addr.port()));
+    ServerInfo { port, ip: local_ip() }
+}
+
+/// IP da placa de rede usada para sair da rede local. Nenhum pacote é enviado:
+/// "conectar" um socket UDP só escolhe a rota.
+pub(crate) fn local_ip() -> Option<String> {
+    let socket = std::net::UdpSocket::bind("0.0.0.0:0").ok()?;
+    socket.connect("192.168.0.1:9").ok()?;
+    Some(socket.local_addr().ok()?.ip().to_string())
+}
+
+// ---------- Pareamento de celulares ----------
+
+#[tauri::command]
+fn get_pairing(st: State<AppState>) -> CmdResult<lumen_core::Pairing> {
+    lumen_core::Pairing::load(&st.engine.db()).map_err(err)
+}
+
+/// Gera outro código (os aparelhos já pareados continuam).
+#[tauri::command]
+fn new_pin(st: State<AppState>) -> CmdResult<lumen_core::Pairing> {
+    let db = st.engine.db();
+    let mut p = lumen_core::Pairing::load(&db).map_err(err)?;
+    p.pin = lumen_core::pairing::new_pin();
+    p.save(&db).map_err(err)?;
+    Ok(p)
+}
+
+#[tauri::command]
+fn set_pairing_required(st: State<AppState>, required: bool) -> CmdResult<lumen_core::Pairing> {
+    let db = st.engine.db();
+    let mut p = lumen_core::Pairing::load(&db).map_err(err)?;
+    p.require = required;
+    p.save(&db).map_err(err)?;
+    Ok(p)
+}
+
+/// Tira a autorização de um aparelho (perde o controle na hora).
+#[tauri::command]
+fn remove_device(st: State<AppState>, token: String) -> CmdResult<lumen_core::Pairing> {
+    let db = st.engine.db();
+    let mut p = lumen_core::Pairing::load(&db).map_err(err)?;
+    p.remove(&token);
+    p.save(&db).map_err(err)?;
+    Ok(p)
+}
+
+// ---------- Configurações gerais ----------
+
+fn load_general(db: &Db) -> GeneralSettings {
+    let mut g = GeneralSettings::load(db).unwrap_or_default();
+    if !g.setup_done && g.computer_name == "Lumen" {
+        if let Some(host) = sysinfo::System::host_name().filter(|h| !h.is_empty()) {
+            g.computer_name = host;
+        }
+    }
+    g
+}
+
+#[tauri::command]
+fn get_general(st: State<AppState>) -> GeneralSettings {
+    load_general(&st.engine.db())
+}
+
+#[tauri::command]
+async fn set_general(app: AppHandle, settings: GeneralSettings) -> CmdResult<()> {
+    let st = app.state::<AppState>();
+    let before = load_general(&st.engine.db());
+    settings.save(&st.engine.db()).map_err(err)?;
+    app.emit("general", &settings).map_err(err)?;
+    settings_changed(&app);
+    let server_changed = before.remote_enabled != settings.remote_enabled
+        || before.computer_name != settings.computer_name;
+    let running = st.server.lock().map(|s| s.is_some()).unwrap_or(false);
+    if server_changed || (settings.remote_enabled && !running) {
+        restart_server(app.clone()).await;
+    }
+    Ok(())
+}
+
+/// Avisa as telas pela rede que alguma configuração mudou.
+pub(crate) fn settings_changed(app: &AppHandle) {
+    if let Ok(s) = app.state::<AppState>().server.lock() {
+        if let Some(h) = s.as_ref() {
+            h.settings_changed();
+        }
+    }
+}
+
+/// A interface para as telas pela rede: a mesma embutida no programa. No
+/// modo de desenvolvimento ela não está embutida, então vem de `dist/`
+/// (rode `npm run build` uma vez).
+fn web_assets(app: &AppHandle) -> lumen_server::AssetFn {
+    let app = app.clone();
+    let dist = std::path::PathBuf::from(env!("CARGO_MANIFEST_DIR")).join("../dist");
+    std::sync::Arc::new(move |path: &str| {
+        if path.contains("..") {
+            return None;
+        }
+        if let Some(a) = app.asset_resolver().get(path.to_string()) {
+            return Some(lumen_server::Asset { mime: a.mime_type().to_string(), bytes: a.bytes().to_vec() });
+        }
+        let bytes = std::fs::read(dist.join(path)).ok()?;
+        Some(lumen_server::Asset { mime: mime_for(path).into(), bytes })
+    })
+}
+
+fn mime_for(path: &str) -> &'static str {
+    match path.rsplit('.').next().unwrap_or("") {
+        "html" => "text/html; charset=utf-8",
+        "js" | "mjs" => "text/javascript",
+        "css" => "text/css",
+        "svg" => "image/svg+xml",
+        "png" => "image/png",
+        "ico" => "image/x-icon",
+        "woff2" => "font/woff2",
+        "json" => "application/json",
+        _ => "application/octet-stream",
+    }
+}
+
+/// Liga, desliga ou reinicia o servidor de rede conforme as configurações.
+async fn restart_server(app: AppHandle) {
+    let st = app.state::<AppState>();
+    let old = st.server.lock().ok().and_then(|mut s| s.take());
+    if old.is_some() {
+        drop(old);
+        // Dá tempo de a porta ser liberada.
+        tokio::time::sleep(std::time::Duration::from_millis(300)).await;
+    }
+    let general = load_general(&st.engine.db());
+    // Controle pelo celular desligado: o servidor só atende este computador
+    // (as janelas daqui usam para mostrar câmeras).
+    let remote = general.remote_enabled;
+    if !remote {
+        tracing::info!("controle pelo celular desligado: servidor só local");
+    }
+    let cfg = lumen_server::Config {
+        announce: remote,
+        bind: if remote { std::net::Ipv4Addr::UNSPECIFIED.into() } else { std::net::Ipv4Addr::LOCALHOST.into() },
+        media_dir: media::media_dir(&app).ok(),
+        assets: Some(web_assets(&app)),
+        android: screens::android_dir(&app),
+        on_upload: Some({
+            let app = app.clone();
+            std::sync::Arc::new(move |m: &lumen_core::MediaItem| {
+                // A janela do operador gera a miniatura e descobre a duração.
+                let _ = app.emit("media_uploaded", m.clone());
+                let _ = app.emit("media", ());
+            })
+        }),
+        ..lumen_server::Config::new(&general.computer_name, lumen_server::DEFAULT_PORT)
+    };
+    match lumen_server::start(st.engine.clone(), cfg).await {
+        Ok(server) => {
+            if let Ok(mut slot) = st.server.lock() {
+                *slot = Some(server);
+            }
+            capture::register_all(&app);
+        }
+        Err(e) => tracing::error!("servidor de rede não iniciou: {e}"),
+    }
+}
+
+// ---------- Desempenho ----------
+
+/// Examina a máquina e recomenda um perfil. `webgl` é o nome da placa de
+/// vídeo visto pela interface.
+#[tauri::command]
+async fn detect_hardware(webgl: Option<String>) -> Recommendation {
+    // Ler o sistema leva alguns milissegundos: fora da thread da interface.
+    tauri::async_runtime::spawn_blocking(move || perf::recommend(hardware::detect(webgl)))
+        .await
+        .expect("detecção de hardware falhou")
+}
+
+/// `None` quando o assistente inicial ainda não foi concluído.
+#[tauri::command]
+fn get_perf(st: State<AppState>) -> CmdResult<Option<PerfSettings>> {
+    PerfSettings::load(&st.engine.db()).map_err(err)
+}
+
+#[tauri::command]
+fn set_perf(app: AppHandle, st: State<AppState>, settings: PerfSettings) -> CmdResult<()> {
+    settings.save(&st.engine.db()).map_err(err)?;
+    // O telão e as outras janelas aplicam na hora.
+    app.emit("perf", &settings).map_err(err)?;
+    settings_changed(&app);
+    Ok(())
+}
+
+// ---------- Início ----------
+
+const DEMO_SONGS: &[(&str, &str)] = &[
+    (
+        "Música de exemplo",
+        "[Verso 1]\nEsta é uma letra de exemplo\npara você testar o Lumen\n\nCada linha em branco\ncria um novo slide\n\n\
+         [Coro]\nAperte a seta para a direita\npara avançar o slide\n\nF1 esconde o texto\nF4 deixa a tela preta\n\n\
+         [Final]\nEdite ou apague esta música\nquando quiser",
+    ),
+    (
+        "Como escrever letras",
+        "[Seções]\nEscreva o nome da seção entre colchetes\ncomo [Verso 1], [Coro] ou [Ponte]\n\n\
+         [Slides]\nUma linha em branco\ncomeça um novo slide\n\nBlocos com mais de quatro linhas\nsão divididos sozinhos",
+    ),
+];
+
+fn seed(db: &Db) {
+    if db.song_count().unwrap_or(1) > 0 {
+        return;
+    }
+    for (title, lyrics) in DEMO_SONGS {
+        let song = Song { title: (*title).into(), artist: "Lumen".into(), lyrics: (*lyrics).into(), ..Default::default() };
+        if let Err(e) = db.save_song(&song) {
+            tracing::warn!("exemplo não criado: {e}");
+        }
+    }
+}
+
+fn main() {
+    // Linux sem placa de vídeo: a WebView fica com tela branca se tentar usar
+    // aceleração. Desliga antes de abrir qualquer janela.
+    #[cfg(target_os = "linux")]
+    if !hardware::has_render_node() {
+        std::env::set_var("WEBKIT_DISABLE_DMABUF_RENDERER", "1");
+        std::env::set_var("WEBKIT_DISABLE_COMPOSITING_MODE", "1");
+    }
+
+    tracing_subscriber::fmt()
+        .with_env_filter(tracing_subscriber::EnvFilter::try_from_default_env().unwrap_or_else(|_| "info".into()))
+        .init();
+
+    tauri::Builder::default()
+        // Só um Lumen aberto por vez: abrir de novo só traz a janela para frente.
+        .plugin(tauri_plugin_single_instance::init(|app, _args, _cwd| {
+            if let Some(w) = app.get_webview_window("main") {
+                let _ = w.unminimize();
+                let _ = w.set_focus();
+            }
+        }))
+        .plugin(tauri_plugin_dialog::init())
+        .setup(|app| {
+            let dir = app.path().app_data_dir()?;
+            let db = Db::open(&dir.join("lumen.db"))?;
+            seed(&db);
+            let engine = Engine::new(db);
+            app.manage(AppState { engine: engine.clone(), server: Mutex::new(None) });
+            app.manage(screens::SysState::default());
+            app.manage(capture::Captures::default());
+
+            // Repassa cada mudança de estado para todas as janelas.
+            let handle = app.handle().clone();
+            let mut rx = engine.subscribe();
+            tauri::async_runtime::spawn(async move {
+                while rx.changed().await.is_ok() {
+                    let state = rx.borrow_and_update().clone();
+                    if let Err(e) = handle.emit("state", &state) {
+                        tracing::warn!("evento de estado falhou: {e}");
+                    }
+                }
+            });
+
+            // Servidor de rede para app Android, navegador e telas Wi-Fi.
+            tauri::async_runtime::spawn(restart_server(app.handle().clone()));
+
+            // Bíblias livres que vêm com o Lumen: instala na primeira vez, sem
+            // atrasar a abertura da janela.
+            let handle = app.handle().clone();
+            tauri::async_runtime::spawn_blocking(move || {
+                let engine = handle.state::<AppState>().engine.clone();
+                let mut db = engine.db();
+                match lumen_core::builtin::install_missing(&mut db) {
+                    Ok(v) if !v.is_empty() => {
+                        drop(db);
+                        tracing::info!("Bíblias instaladas: {}", v.join(", "));
+                        let _ = handle.emit("bibles", ());
+                    }
+                    Ok(_) => {}
+                    Err(e) => tracing::warn!("Bíblias embutidas: {e}"),
+                }
+            });
+            Ok(())
+        })
+        .on_window_event(|window, event| {
+            // Fechar a janela do operador fecha o programa inteiro.
+            if window.label() == "main" {
+                if let tauri::WindowEvent::CloseRequested { .. } = event {
+                    capture::stop_all(window.app_handle());
+                    window.app_handle().exit(0);
+                }
+            }
+            // Avisa o operador quando uma tela fecha (para atualizar a lista).
+            if window.label().starts_with("output") {
+                if let tauri::WindowEvent::Destroyed = event {
+                    let _ = window.app_handle().emit("screens", ());
+                }
+            }
+        })
+        .invoke_handler(tauri::generate_handler![
+            get_state,
+            apply,
+            search_songs,
+            get_song,
+            save_song,
+            delete_song,
+            bible_versions,
+            bible_books,
+            bible_lookup,
+            import_bible,
+            delete_bible,
+            media::media_folder,
+            media::media_extensions,
+            media::list_media,
+            media::import_media,
+            media::set_media_info,
+            media::save_media_thumb,
+            media::rename_media,
+            media::set_media_flags,
+            media::delete_media,
+            monitors,
+            open_output,
+            close_output,
+            screens::get_outputs,
+            screens::set_outputs,
+            screens::open_screens,
+            screens::open_screen,
+            screens::close_screen,
+            screens::identify_monitors,
+            screens::system_stats,
+            server_info,
+            get_pairing,
+            new_pin,
+            set_pairing_required,
+            remove_device,
+            screens::network_info,
+            screens::server_port,
+            screens::android_app,
+            capture::local_cameras,
+            capture::set_local_camera,
+            detect_hardware,
+            get_perf,
+            set_perf,
+            get_general,
+            set_general,
+        ])
+        .run(tauri::generate_context!())
+        .expect("erro ao iniciar o Lumen");
+}

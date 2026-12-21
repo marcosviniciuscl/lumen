@@ -1,0 +1,7 @@
+{
+  "$schema": "../gen/schemas/desktop-schema.json",
+  "identifier": "default",
+  "description": "Permissões da janela do operador e das janelas de saída",
+  "windows": ["main", "output", "output-*", "identify-*"],
+  "permissions": ["core:default", "dialog:default"]
+}

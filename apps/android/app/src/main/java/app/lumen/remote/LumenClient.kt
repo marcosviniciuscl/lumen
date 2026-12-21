@@ -1,0 +1,351 @@
+package app.lumen.remote
+
+import android.os.SystemClock
+import kotlinx.coroutines.CompletableDeferred
+import kotlinx.coroutines.CoroutineScope
+import kotlinx.coroutines.Dispatchers
+import kotlinx.coroutines.Job
+import kotlinx.coroutines.SupervisorJob
+import kotlinx.coroutines.delay
+import kotlinx.coroutines.flow.MutableStateFlow
+import kotlinx.coroutines.flow.StateFlow
+import kotlinx.coroutines.flow.asStateFlow
+import kotlinx.coroutines.flow.first
+import kotlinx.coroutines.launch
+import kotlinx.coroutines.withTimeout
+import kotlinx.serialization.json.JsonElement
+import kotlinx.serialization.json.JsonObject
+import kotlinx.serialization.json.JsonPrimitive
+import kotlinx.serialization.json.buildJsonObject
+import kotlinx.serialization.decodeFromString
+import kotlinx.serialization.json.decodeFromJsonElement
+import kotlinx.serialization.json.jsonObject
+import kotlinx.serialization.json.jsonPrimitive
+import kotlinx.serialization.json.long
+import kotlinx.serialization.json.put
+import okhttp3.MediaType.Companion.toMediaType
+import okhttp3.OkHttpClient
+import okhttp3.Request
+import okhttp3.Response
+import okhttp3.WebSocket
+import okhttp3.WebSocketListener
+import java.util.concurrent.ConcurrentHashMap
+import java.util.concurrent.TimeUnit
+import java.util.concurrent.atomic.AtomicLong
+
+/**
+ * Conexão com o Lumen do computador (WebSocket em /ws, porta 7070).
+ * Recebe o estado ao vivo a cada mudança, manda comandos, faz consultas
+ * (músicas, Bíblia, mídia) e acerta o relógio para a barra do vídeo andar
+ * certo. Se a rede cair, tenta de novo sozinho.
+ */
+class LumenClient(
+    val host: Host,
+    /** Autorização guardada de um pareamento anterior. */
+    token: String? = null,
+    /** Pareou: guardar o token para as próximas vezes. */
+    private val onToken: (String) -> Unit = {},
+) {
+    enum class Status { Connecting, Online, Offline }
+
+    /** Autorização deste aparelho (pareamento). */
+    @Volatile var token: String? = token
+        private set
+
+    private val scope = CoroutineScope(SupervisorJob() + Dispatchers.IO)
+    private val http = OkHttpClient.Builder()
+        .pingInterval(15, TimeUnit.SECONDS)
+        .connectTimeout(5, TimeUnit.SECONDS)
+        .build()
+
+    private val _state = MutableStateFlow<LiveState?>(null)
+    val state: StateFlow<LiveState?> = _state.asStateFlow()
+    private val _status = MutableStateFlow(Status.Connecting)
+    val status: StateFlow<Status> = _status.asStateFlow()
+    private val _outputs = MutableStateFlow<List<OutputConfig>>(emptyList())
+    val outputs: StateFlow<List<OutputConfig>> = _outputs.asStateFlow()
+    private val _general = MutableStateFlow(GeneralSettings())
+    val general: StateFlow<GeneralSettings> = _general.asStateFlow()
+    /** O computador exige código e este aparelho ainda não está pareado. */
+    private val _needsPin = MutableStateFlow(false)
+    val needsPin: StateFlow<Boolean> = _needsPin.asStateFlow()
+    private val _pairError = MutableStateFlow<String?>(null)
+    val pairError: StateFlow<String?> = _pairError.asStateFlow()
+    private val _errors = MutableStateFlow<String?>(null)
+    val errors: StateFlow<String?> = _errors.asStateFlow()
+
+    /** Diferença do relógio do computador para o do celular (ms). */
+    @Volatile var clockOffset = 0L
+        private set
+    private var bestRtt = Long.MAX_VALUE
+
+    private var ws: WebSocket? = null
+    private var closed = false
+    private var retry = 500L
+    private var pingJob: Job? = null
+    private var fresh = true
+    private val nextId = AtomicLong(1)
+    private val pending = ConcurrentHashMap<Long, CompletableDeferred<JsonElement>>()
+
+    /** Agora, no relógio do computador. */
+    fun now(): Long = System.currentTimeMillis() + clockOffset
+
+    fun connect() {
+        closed = false
+        open()
+    }
+
+    fun close() {
+        closed = true
+        uploads.close()
+        pingJob?.cancel()
+        ws?.close(1000, null)
+        scope.launch { http.dispatcher.executorService.shutdown() }
+    }
+
+    private fun open() {
+        _status.value = Status.Connecting
+        val q = token?.let { "?token=" + enc(it) } ?: ""
+        val req = Request.Builder().url("ws://${host.address}:${host.port}/ws$q").build()
+        ws = http.newWebSocket(req, object : WebSocketListener() {
+            override fun onOpen(webSocket: WebSocket, response: Response) {
+                retry = 500
+                fresh = true
+                bestRtt = Long.MAX_VALUE
+                _status.value = Status.Online
+                pingJob?.cancel()
+                pingJob = scope.launch {
+                    repeat(5) { ping(); delay(300) }
+                    while (true) { delay(10_000); ping() }
+                }
+            }
+
+            override fun onMessage(webSocket: WebSocket, text: String) = handle(text)
+
+            override fun onFailure(webSocket: WebSocket, t: Throwable, response: Response?) = dropped()
+
+            override fun onClosed(webSocket: WebSocket, code: Int, reason: String) = dropped()
+        })
+    }
+
+    private fun dropped() {
+        pingJob?.cancel()
+        pending.values.forEach { it.completeExceptionally(IllegalStateException("Sem conexão com o Lumen")) }
+        pending.clear()
+        if (closed) return
+        _status.value = Status.Offline
+        scope.launch {
+            delay(retry)
+            retry = minOf(retry * 2, 5000)
+            if (!closed) open()
+        }
+    }
+
+    private fun ping() {
+        ws?.send(buildJsonObject {
+            put("type", "ping")
+            put("t", SystemClock.elapsedRealtimeNanos() / 1e6)
+        }.toString())
+    }
+
+    private fun handle(text: String) {
+        val msg = runCatching { LumenJson.parseToJsonElement(text).jsonObject }.getOrNull() ?: return
+        when (msg["type"]?.jsonPrimitive?.content) {
+            "state" -> {
+                val s = runCatching { LumenJson.decodeFromJsonElement<LiveState>(msg["state"]!!) }.getOrNull() ?: return
+                val cur = _state.value
+                // Reconectou: o Lumen pode ter reiniciado (revisão recomeça).
+                if (fresh || cur == null || s.revision >= cur.revision) _state.value = s
+                fresh = false
+            }
+            "settings" -> {
+                msg["outputs"]?.let { o ->
+                    runCatching { LumenJson.decodeFromJsonElement<List<OutputConfig>>(o) }.onSuccess { _outputs.value = it }
+                }
+                msg["general"]?.let { g ->
+                    runCatching { LumenJson.decodeFromJsonElement<GeneralSettings>(g) }.onSuccess { _general.value = it }
+                }
+            }
+            "pong" -> {
+                val t = msg["t"]!!.jsonPrimitive.content.toDouble()
+                val rtt = (SystemClock.elapsedRealtimeNanos() / 1e6 - t).toLong()
+                val serverNow = msg["now_ms"]!!.jsonPrimitive.long
+                if (rtt <= bestRtt) {
+                    bestRtt = rtt
+                    clockOffset = serverNow + rtt / 2 - System.currentTimeMillis()
+                }
+            }
+            "reply" -> {
+                val id = msg["id"]!!.jsonPrimitive.long
+                val d = pending.remove(id) ?: return
+                val err = msg["error"]?.jsonPrimitive?.content
+                if (err != null) d.completeExceptionally(LumenException(err)) else d.complete(msg["result"] ?: JsonPrimitive(""))
+            }
+            "auth" -> {
+                val required = msg["required"]?.jsonPrimitive?.content == "true"
+                val paired = msg["paired"]?.jsonPrimitive?.content == "true"
+                _needsPin.value = required && !paired
+            }
+            "paired" -> {
+                val t = msg["token"]!!.jsonPrimitive.content
+                token = t
+                onToken(t)
+                _pairError.value = null
+            }
+            "pair_failed" -> _pairError.value = msg["message"]?.jsonPrimitive?.content
+            "error" -> if (!_needsPin.value) _errors.value = msg["message"]?.jsonPrimitive?.content
+        }
+    }
+
+    /** Manda o código mostrado no computador. */
+    fun pair(pin: String, deviceName: String) {
+        _pairError.value = null
+        val ok = ws?.send(buildJsonObject {
+            put("type", "pair")
+            put("pin", pin)
+            put("name", deviceName)
+        }.toString()) == true
+        if (!ok) _pairError.value = "Sem conexão com o Lumen"
+    }
+
+    fun reportError(message: String) {
+        _errors.value = message
+    }
+
+    fun clearError() {
+        _errors.value = null
+    }
+
+    /** Manda um comando (ex.: `cmd("next")`). */
+    fun send(command: JsonObject) {
+        if (ws?.send(command.toString()) != true) _errors.value = "Sem conexão com o Lumen"
+    }
+
+    /** Consulta com resposta. */
+    suspend fun request(method: String, params: JsonObject = JsonObject(emptyMap())): JsonElement {
+        val id = nextId.getAndIncrement()
+        val d = CompletableDeferred<JsonElement>()
+        pending[id] = d
+        val sent = ws?.send(buildJsonObject {
+            put("type", "request")
+            put("id", id)
+            put("method", method)
+            put("params", params)
+        }.toString()) == true
+        if (!sent) {
+            pending.remove(id)
+            throw LumenException("Sem conexão com o Lumen")
+        }
+        return withTimeout(8000) { d.await() }
+    }
+
+    suspend inline fun <reified T> query(method: String, params: JsonObject = JsonObject(emptyMap())): T =
+        LumenJson.decodeFromJsonElement(request(method, params))
+
+    /**
+     * Adiciona um item ao culto e já projeta: espera o item novo aparecer no
+     * estado e manda ao vivo.
+     */
+    suspend fun addAndProject(add: JsonObject, project: Boolean = true) {
+        val before = _state.value?.service?.items?.map { it.id }?.toSet() ?: emptySet()
+        send(add)
+        if (!project) return
+        val item = withTimeout(4000) {
+            state.first { s -> s != null && s.service.items.any { it.id !in before } }!!
+                .service.items.last { it.id !in before }
+        }
+        send(cmd("go_live", "item" to item.id, "slide" to 0))
+    }
+
+    /** Fila de envio de fotos, vídeos e músicas deste celular. */
+    val uploads = Uploads(this)
+
+    /** Para a câmera e o envio de arquivos (mesmas regras de rede). */
+    val httpClient: OkHttpClient get() = http
+
+    /** Endereço para transmitir a câmera deste celular. */
+    fun cameraUrl(id: String, name: String): String =
+        "ws://${host.address}:${host.port}/camera/publish?token=${enc(token ?: "")}&id=${enc(id)}&name=${enc(name)}"
+
+    /**
+     * Manda um arquivo do celular para a biblioteca do Lumen. Vai aos pedaços
+     * (vídeo grande não carrega todo na memória); `progress` recebe 0..1.
+     */
+    suspend fun upload(
+        resolver: android.content.ContentResolver,
+        uri: android.net.Uri,
+        background: Boolean,
+        /** Arquivo da galeria: já traz nome, tamanho e duração. */
+        file: PhoneMedia? = null,
+        progress: (Float) -> Unit,
+    ): MediaItem = kotlinx.coroutines.withContext(Dispatchers.IO) {
+        var name = file?.name ?: "arquivo"
+        var size = file?.size ?: -1L
+        if (file == null) resolver.query(uri, null, null, null, null)?.use { c ->
+            if (c.moveToFirst()) {
+                val n = c.getColumnIndex(android.provider.OpenableColumns.DISPLAY_NAME)
+                val sz = c.getColumnIndex(android.provider.OpenableColumns.SIZE)
+                if (n >= 0) c.getString(n)?.let { name = it }
+                if (sz >= 0 && !c.isNull(sz)) size = c.getLong(sz)
+            }
+        }
+        // Sem extensão no nome (alguns apps de galeria): usa o tipo do arquivo.
+        if (!name.contains('.')) {
+            val ext = resolver.getType(uri)?.let { android.webkit.MimeTypeMap.getSingleton().getExtensionFromMimeType(it) }
+            if (ext != null) name = "$name.$ext"
+        }
+        val body = object : okhttp3.RequestBody() {
+            override fun contentType() = "application/octet-stream".toMediaType()
+            override fun contentLength() = size
+            override fun writeTo(sink: okio.BufferedSink) {
+                val input = resolver.openInputStream(uri) ?: throw LumenException("Não consegui abrir o arquivo")
+                input.use {
+                    val buf = ByteArray(256 * 1024)
+                    var sent = 0L
+                    while (true) {
+                        val n = it.read(buf)
+                        if (n < 0) break
+                        sink.write(buf, 0, n)
+                        sent += n
+                        if (size > 0) progress((sent.toFloat() / size).coerceIn(0f, 1f))
+                    }
+                }
+            }
+        }
+        val url = "${host.base}/upload?token=${enc(token ?: "")}&name=${enc(name)}&background=$background" +
+            (file?.let { "&duration_ms=${it.durationMs}&width=${it.width}&height=${it.height}" } ?: "")
+        val client = http.newBuilder().writeTimeout(0, TimeUnit.SECONDS).readTimeout(60, TimeUnit.SECONDS).build()
+        val res = try {
+            client.newCall(Request.Builder().url(url).post(body).build()).execute()
+        } catch (e: java.io.IOException) {
+            throw LumenException("Envio interrompido: verifique o Wi-Fi")
+        }
+        res.use { r ->
+            val text = r.body?.string().orEmpty()
+            if (!r.isSuccessful) {
+                val msg = runCatching { LumenJson.parseToJsonElement(text).jsonObject["error"]?.jsonPrimitive?.content }.getOrNull()
+                throw LumenException(msg ?: "O Lumen recusou o arquivo (${r.code})")
+            }
+            LumenJson.decodeFromString<MediaItem>(text)
+        }
+    }
+}
+
+private fun enc(s: String): String = java.net.URLEncoder.encode(s, "UTF-8")
+
+class LumenException(message: String) : Exception(message)
+
+/** Comando do Lumen em JSON: `cmd("go_live", "item" to id, "slide" to 0)`. */
+fun cmd(type: String, vararg args: Pair<String, Any?>): JsonObject = buildJsonObject {
+    put("type", type)
+    for ((k, v) in args) when (v) {
+        null -> {}
+        is String -> put(k, v)
+        is Int -> put(k, v)
+        is Long -> put(k, v)
+        is Boolean -> put(k, v)
+        is Double -> put(k, v)
+        is JsonElement -> put(k, v)
+        else -> put(k, v.toString())
+    }
+}

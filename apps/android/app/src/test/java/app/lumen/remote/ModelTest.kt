@@ -1,0 +1,64 @@
+package app.lumen.remote
+
+import kotlinx.serialization.json.jsonPrimitive
+import kotlinx.serialization.decodeFromString
+import org.junit.Assert.assertEquals
+import org.junit.Assert.assertNotNull
+import org.junit.Assert.assertNull
+import org.junit.Test
+
+/** O estado que o servidor manda de verdade (capturado do servidor de teste). */
+class ModelTest {
+    private fun fixture() = javaClass.classLoader!!.getResource("state.json")!!.readText()
+
+    @Test
+    fun decodesRealServerState() {
+        val s = LumenJson.decodeFromString(LiveState.serializer(), fixture())
+        assertEquals(1, s.service.items.size)
+        val item = s.service.items[0]
+        assertEquals("song", item.kind)
+        assertEquals(3, item.slides.size)
+        assertNotNull(s.live)
+        assertEquals(item.id, s.live!!.item)
+        assertEquals("Primeiro slide\npela rede", s.liveSlide!!.text)
+        assertEquals("Aviso", s.alert!!.text)
+        assertEquals("normal", s.mode)
+        assertNull(s.liveMedia)
+        assertEquals(40 * 60_000L, s.stage.preach.goalMs)
+    }
+
+    @Test
+    fun buildsCommandsAsTheCoreExpects() {
+        val c = cmd("go_live", "item" to "abc", "slide" to 2, "skip" to null)
+        assertEquals("""{"type":"go_live","item":"abc","slide":2}""", c.toString())
+        assertEquals("true", cmd("media_play", "audio" to true)["audio"]!!.jsonPrimitive.content)
+    }
+
+    @Test
+    fun parsesTypedAddresses() {
+        assertEquals(Host("192.168.0.10", "192.168.0.10", 7070), Saved.parse(" 192.168.0.10 "))
+        assertEquals(7071, Saved.parse("http://10.0.0.2:7071/#/output/main")!!.port)
+        assertNull(Saved.parse(""))
+    }
+
+    @Test
+    fun playbackAndTimerAdvanceOnlyWhenRunning() {
+        val p = Playback(playing = true, positionMs = 1000, atMs = 10_000)
+        assertEquals(3000, p.position(12_000))
+        assertEquals(1000, p.copy(playing = false).position(99_999))
+        assertEquals(5000, Timer(running = true, elapsedMs = 2000, atMs = 0).elapsed(3000))
+    }
+
+    @Test
+    fun parsesPhoneCamerasAndUploadReply() {
+        val s = LumenJson.decodeFromString<LiveState>(
+            """{"revision":3,"cameras":[{"id":"c1","name":"Galaxy"}],"live_camera":"c1","novo_campo":1}""",
+        )
+        assertEquals("Galaxy", s.cameras.single().name)
+        assertEquals("c1", s.liveCamera)
+        val m = LumenJson.decodeFromString<MediaItem>(
+            """{"id":1,"kind":"image","name":"Foto","file":"a.jpg","thumb":null,"width":0,"height":0,"duration_ms":0,"size_bytes":4,"background":false,"looped":false}""",
+        )
+        assertEquals("Foto", m.name)
+    }
+}

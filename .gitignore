@@ -1,0 +1,13 @@
+/target
+node_modules/
+dist/
+apps/desktop/src-tauri/gen/
+*.db
+*.db-wal
+*.db-shm
+.DS_Store
+biblia_13V.sql
+
+# APK copiado por scripts/android-app.sh
+apps/desktop/src-tauri/android/*.apk
+apps/desktop/src-tauri/android/output-metadata.json
