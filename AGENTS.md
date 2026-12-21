@@ -5,6 +5,9 @@ transmissão), parecido com o Holyrics. Tem o programa do computador e um app An
 controle remoto e de tela extra. O repositório é público, com licença MIT:
 https://github.com/marcosviniciuscl/lumen
 
+> **Tem trabalho pedido e ainda não feito em [`docs/PROXIMAS-TAREFAS.md`](docs/PROXIMAS-TAREFAS.md).**
+> Comece por lá.
+
 ## Regras do projeto (leia antes de tudo)
 
 - **Idioma:** tudo em **português do Brasil**. Isso vale para a interface, os comentários no código,
@@ -23,6 +26,23 @@ https://github.com/marcosviniciuscl/lumen
 - Commit e push só quando o usuário pedir. As mensagens de commit são em pt-BR.
 - Programa para leigos: escreva textos curtos e diretos, sem jargão. Os padrões devem funcionar
   sem configurar nada.
+- Converse com o usuário em português do Brasil, inclusive nos resumos.
+- Downloads de arquivos e programas: pergunte antes.
+- Nunca coloque no repositório letras de música com direitos autorais (as do exemplo são de domínio
+  público ou escritas para o projeto).
+
+## Como o usuário usa o programa
+
+- Igreja pequena (Igreja Universal). As reuniões quase nunca são planejadas com antecedência: o
+  operador projeta na hora.
+- O mais importante é **Bíblia e Próximo**: projetar um versículo rápido e o botão Próximo (→, o
+  celular, o volume) ir sempre para o versículo seguinte, passando de capítulo. O mesmo vale para as
+  músicas (Próximo passa a estrofe).
+- A **ordem do culto** existe e pode ser usada por outras igrejas, mas **não** deve ser o centro do
+  programa. Não exija montar o culto para projetar nada.
+- Funções secundárias não ganham item próprio no menu. Exemplo: Importar PowerPoint/PDF ficou dentro
+  da Mídia, como a aba Apresentações.
+- O usuário roda o programa no Linux (Debian) em casa e também em outro PC; o celular é Android.
 
 ## Estrutura
 
