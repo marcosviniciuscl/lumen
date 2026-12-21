@@ -13,6 +13,7 @@
     image: "var(--ok)",
     video: "var(--live)",
     audio: "#4fc3f7",
+    presentation: "#ff8a65",
   };
   const kindLabel: Record<ItemKind, string> = {
     song: "Música",
@@ -21,6 +22,7 @@
     image: "Imagem",
     video: "Vídeo",
     audio: "Áudio",
+    presentation: "Apresentação",
   };
 
   const items = $derived(live.state?.service.items ?? []);

@@ -1,0 +1,161 @@
+<script lang="ts">
+  // Desenha uma cena (camadas) num quadro de 1920×1080 que se ajusta à largura.
+  // Usado nos telões que seguem as cenas, na tela Cenas e no editor.
+  import type { OutputConfig, Slide } from "../api";
+  import { live } from "../live.svelte";
+  import { slotLabel, type Layer, type SceneDef } from "../scenes";
+  import SlideView from "./SlideView.svelte";
+  import CameraFeed from "./CameraFeed.svelte";
+  import Icon from "./Icon.svelte";
+
+  let {
+    scene,
+    cfg = null,
+    motion = false,
+    audible = false,
+    animate = false,
+    sample = null,
+    placeholders = false,
+  }: {
+    scene: SceneDef | null;
+    cfg?: OutputConfig | null;
+    motion?: boolean;
+    audible?: boolean;
+    /** Anima a entrada das camadas (no telão, ao trocar de cena). */
+    animate?: boolean;
+    /** Conteúdo de exemplo no lugar do que está no ar (editor). */
+    sample?: Slide | null;
+    /** Mostra caixas vazias para camadas sem conteúdo (editor). */
+    placeholders?: boolean;
+  } = $props();
+
+  const s = $derived(live.state!);
+  const black = $derived(s.mode === "black" && !sample);
+  const slide = $derived(sample ?? (s.mode === "normal" ? s.live_slide : null));
+  const speaker = $derived(s.scene_set.speaker || (placeholders ? "Nome do pregador" : ""));
+
+  let width = $state(0);
+  const scale = $derived(width / 1920);
+
+  const camId = (slot: number) => {
+    const id = s.scene_set.slots[slot];
+    return id && s.cameras.some((c) => c.id === id) ? id : null;
+  };
+  // Tamanho da projeção dentro da caixa, conforme o enquadramento.
+  function projWidth(l: Layer) {
+    const bw = l.w * 19.2, bh = l.h * 10.8;
+    if (l.fit === "crop") return 1920;
+    return l.fit === "fit" ? Math.min(bw, (bh * 16) / 9) : Math.max(bw, (bh * 16) / 9);
+  }
+  const shadows = { none: "", soft: "0 12px 40px rgba(0,0,0,.45)", strong: "0 18px 60px rgba(0,0,0,.75)" };
+  const borders = { none: "", soft: "0 0 0 2px rgba(255,255,255,.35)", strong: "0 0 0 5px rgba(255,255,255,.9)" };
+  const box = (l: Layer) =>
+    `left:${l.x}%;top:${l.y}%;width:${l.w}%;height:${l.h}%;border-radius:${l.radius}px;` +
+    `box-shadow:${[borders[l.border], shadows[l.shadow]].filter(Boolean).join(",") || "none"};` +
+    `animation-duration:${l.enter_ms}ms`;
+</script>
+
+<div class={["frame", { transparent: !!cfg?.transparent }]} bind:clientWidth={width}>
+  <div class="stage" style:transform={`scale(${scale})`}>
+    {#if scene && !black}
+      {#key scene.id}
+        {#each scene.layers.filter((l) => l.visible) as l (l.id)}
+          <div class={["layer", l.type, animate && l.enter !== "none" && `in-${l.enter}`]} style={box(l)}>
+            {#if l.type === "background"}
+              <div class="bg"></div>
+            {:else if l.type === "projection"}
+              <div class="proj" style:width={`${projWidth(l)}px`}>
+                <SlideView
+                  slide={slide}
+                  wallpaper={s.wallpaper}
+                  mode={sample ? "normal" : s.mode}
+                  alert={null}
+                  interactive={sample ? null : s.interactive}
+                  animate={animate && !sample}
+                  durationMs={s.transition_ms}
+                  effects={live.perf.text_effects}
+                  logoText={live.general?.church_name}
+                  media={sample ? null : s.live_media}
+                  camera={sample ? null : s.live_camera}
+                  playback={s.playback}
+                  {motion}
+                  {audible}
+                  layers={cfg?.layers}
+                  textScale={cfg?.text_scale}
+                  videoBackground={live.perf.video_backgrounds} />
+              </div>
+            {:else if l.type === "camera"}
+              {#if camId(l.slot)}
+                <div class={["cam", { mirror: l.mirror, fit: l.fit === "fit" }]}>
+                  <CameraFeed id={camId(l.slot)!} live={motion} cover={l.fit !== "fit"} />
+                </div>
+              {:else}
+                <div class="nocam"><Icon name="camera" size={64} /><span>{slotLabel(l.slot)}</span><small>sem câmera</small></div>
+              {/if}
+            {:else if l.type === "caption"}
+              {#if slide?.text.trim()}
+                <div class="cap">
+                  {#if slide.footer}<div class="ref">{slide.footer}</div>{/if}
+                  <div class="txt">{slide.text}</div>
+                </div>
+              {:else if placeholders}
+                <div class="cap ghost"><div class="txt">Legenda (letra ou versículo)</div></div>
+              {/if}
+            {:else if l.type === "name"}
+              {#if speaker}<div class="nametag"><span>{speaker}</span></div>{/if}
+            {:else if l.type === "logo"}
+              {#if l.w < 50}
+                <div class="logobox corner"><i></i></div>
+              {:else}
+                <div class="logobox"><i></i><span>{live.general?.church_name || "Igreja"}</span></div>
+              {/if}
+            {/if}
+          </div>
+        {/each}
+      {/key}
+      {#if s.alert && !sample && (cfg?.layers.alerts ?? true)}
+        <div class="alert"><b>AVISO</b> {s.alert.text}</div>
+      {/if}
+    {/if}
+  </div>
+</div>
+
+<style>
+  .frame { position: relative; width: 100%; aspect-ratio: 16 / 9; overflow: hidden; background: #000; border-radius: inherit; }
+  .frame.transparent { background: transparent; }
+  .stage { position: absolute; left: 0; top: 0; width: 1920px; height: 1080px; transform-origin: 0 0; color: #fff;
+    font-family: "Inter", system-ui, sans-serif; }
+  .layer { position: absolute; overflow: hidden; animation-fill-mode: both; animation-timing-function: cubic-bezier(.2, .7, .2, 1); }
+  .layer.name, .layer.caption { overflow: visible; }
+  .bg { position: absolute; inset: 0; background: radial-gradient(120% 90% at 30% 20%, #22223a, #0b0c12 70%); }
+  .proj { position: absolute; left: 50%; top: 50%; transform: translate(-50%, -50%); }
+  .cam { position: absolute; inset: 0; background: #000; }
+  .cam.mirror { transform: scaleX(-1); }
+  .nocam { position: absolute; inset: 0; display: flex; flex-direction: column; align-items: center; justify-content: center; gap: 10px;
+    background: linear-gradient(160deg, #2a2418, #14161d); color: rgba(255, 255, 255, 0.55); font-size: 40px; font-weight: 700; }
+  .nocam small { font-size: 26px; font-weight: 500; }
+  /* Faixa de legenda (lower third). */
+  .cap { position: absolute; inset: 0; padding: 22px 36px 26px; box-sizing: border-box; background: rgba(10, 12, 20, 0.82);
+    border-left: 10px solid #7c5cff; border-radius: 14px; display: flex; flex-direction: column; justify-content: center; gap: 6px; font-size: 46px; }
+  .cap.ghost { opacity: 0.5; }
+  .cap .ref { font-size: 0.6em; font-weight: 800; letter-spacing: 0.08em; text-transform: uppercase; color: #b6a6ff; }
+  .cap .txt { line-height: 1.25; font-weight: 600; white-space: pre-line; display: -webkit-box; -webkit-line-clamp: 3; line-clamp: 3;
+    -webkit-box-orient: vertical; overflow: hidden; }
+  /* Nome de quem fala. */
+  .nametag { position: absolute; inset: 0; display: flex; align-items: center; padding: 0 36px; box-sizing: border-box;
+    background: rgba(8, 9, 14, 0.78); border-left: 14px solid #7c5cff; font-size: 52px; font-weight: 800; white-space: nowrap; }
+  .logobox { position: absolute; inset: 0; background: #000; display: flex; flex-direction: column; align-items: center; justify-content: center;
+    gap: 22px; font-size: 40px; font-weight: 700; }
+  .logobox.corner { background: none; }
+  .logobox.corner i { width: 70%; height: auto; aspect-ratio: 1; border-radius: 22%; }
+  .logobox i { width: 170px; height: 170px; border-radius: 40px; background: linear-gradient(135deg, #9b7bff, #6a45f0); }
+  .alert { position: absolute; left: 0; right: 0; top: 0; padding: 18px 48px; background: rgba(255, 92, 92, 0.92); font-size: 40px; font-weight: 600; }
+  .alert b { margin-right: 16px; font-weight: 900; }
+  /* Animações de entrada. */
+  .in-fade { animation-name: in-fade; }
+  .in-slide_left { animation-name: in-left; }
+  .in-slide_up { animation-name: in-up; }
+  @keyframes in-fade { from { opacity: 0; } }
+  @keyframes in-left { from { opacity: 0; transform: translateX(-60px); } }
+  @keyframes in-up { from { opacity: 0; transform: translateY(60px); } }
+</style>

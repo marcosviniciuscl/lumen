@@ -17,6 +17,9 @@ pub struct Slide {
     /// Linha de rodapé opcional: "SALMOS 23:1 · NVI".
     #[serde(default, skip_serializing_if = "Option::is_none")]
     pub footer: Option<String>,
+    /// Slide em imagem (apresentação importada): arquivo na pasta de mídia.
+    #[serde(default, skip_serializing_if = "Option::is_none")]
+    pub image: Option<String>,
 }
 
 #[derive(Debug, Clone, Copy, PartialEq, Eq, Serialize, Deserialize)]
@@ -28,6 +31,8 @@ pub enum ItemKind {
     Image,
     Video,
     Audio,
+    /// PowerPoint/PDF importado.
+    Presentation,
 }
 
 /// Um item da ordem do culto.
@@ -163,35 +168,6 @@ pub struct Camera {
     pub name: String,
 }
 
-/// Como uma saída que segue as cenas (transmissão) monta a imagem.
-#[derive(Debug, Clone, Copy, PartialEq, Eq, Default, Serialize, Deserialize)]
-#[serde(rename_all = "snake_case")]
-pub enum SceneLayout {
-    /// Igual ao telão.
-    #[default]
-    Projection,
-    /// Só a câmera, tela cheia.
-    Camera,
-    /// Câmera com a letra/versículo numa faixa embaixo.
-    CameraCaption,
-    /// Só a faixa com o texto, fundo transparente (por cima da câmera do OBS).
-    Caption,
-    /// Câmera e projeção lado a lado.
-    SideBySide,
-    /// Projeção com a câmera pequena no canto.
-    Pip,
-}
-
-/// Cena ao vivo das saídas de transmissão.
-#[derive(Debug, Clone, Default, PartialEq, Eq, Serialize, Deserialize)]
-#[serde(default)]
-pub struct Scene {
-    pub layout: SceneLayout,
-    /// Câmera usada (celular ou do computador). Se ela não estiver
-    /// conectada, a saída mostra a projeção.
-    pub camera: Option<String>,
-}
-
 /// Estado completo ao vivo. É a única coisa que telões e controles precisam.
 #[derive(Debug, Clone, PartialEq, Serialize, Deserialize)]
 pub struct LiveState {
@@ -228,9 +204,15 @@ pub struct LiveState {
     /// Câmera no ar: ocupa o nível 1, no lugar da foto ou do vídeo.
     #[serde(default)]
     pub live_camera: Option<String>,
-    /// Cena das saídas de transmissão (o telão não muda).
+    /// Cenas (modelos, vagas de câmera, nome do pregador).
     #[serde(default)]
-    pub scene: Scene,
+    pub scene_set: crate::scenes::SceneSet,
+    /// Prévia e ar de cada saída que segue as cenas.
+    #[serde(default)]
+    pub buses: Vec<crate::scenes::Bus>,
+    /// Contagem, quiz e sorteio.
+    #[serde(default)]
+    pub interactive: crate::interactive::Interactive,
     pub mode: OutputMode,
     /// Nível 0, papel de parede: embaixo de tudo. Aparece quando nada está no
     /// ar (ou quando um vídeo/imagem sai). É configuração: muda raramente.
@@ -262,7 +244,9 @@ impl Default for LiveState {
             audio_playback: Playback::default(),
             cameras: vec![],
             live_camera: None,
-            scene: Scene::default(),
+            scene_set: Default::default(),
+            buses: vec![],
+            interactive: Default::default(),
             mode: OutputMode::Normal,
             wallpaper: Background::default(),
             transition: Transition::Fade,

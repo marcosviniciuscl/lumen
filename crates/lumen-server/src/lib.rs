@@ -367,6 +367,10 @@ fn router(st: AppState) -> Router {
         .route("/upload", post(upload).layer(DefaultBodyLimit::disable()))
         .route("/camera/publish", get(camera_publish))
         .route("/camera/watch", get(camera_watch))
+        .route("/quiz", get(|| async { ([(header::CONTENT_TYPE, "text/html; charset=utf-8")], include_str!("quiz.html")) }))
+        .route("/quiz/state", get(quiz_state))
+        .route("/quiz/qr.svg", get(quiz_qr))
+        .route("/quiz/vote", post(quiz_vote))
         .route("/app", get(app_page))
         .route("/app/android.json", get(app_info))
         .route("/app/lumen.apk", get(app_apk));
@@ -485,6 +489,59 @@ async fn app_apk(State(st): State<AppState>) -> Response {
         body,
     )
         .into_response()
+}
+
+/// Pergunta atual do quiz para a página de votação (sem a resposta certa
+/// até o operador mostrar).
+async fn quiz_state(State(st): State<AppState>) -> Response {
+    let s = st.engine.snapshot();
+    let now = lumen_core::engine::now_ms();
+    let body = match s.interactive.quiz.as_ref().filter(|q| !q.ranking) {
+        Some(q) => match q.question() {
+            Some(x) if s.interactive.showing == Some(lumen_core::interactive::Showing::Quiz) => serde_json::json!({
+                "title": q.def.title, "index": q.index, "total": q.def.questions.len(),
+                "question": x.text, "options": x.options,
+                "ends_ms": q.started_ms + u64::from(q.def.seconds) * 1000,
+                "reveal": q.reveal, "correct": if q.reveal { Some(x.correct) } else { None },
+                "now_ms": now,
+            }),
+            _ => serde_json::json!({ "now_ms": now }),
+        },
+        None => serde_json::json!({ "now_ms": now }),
+    };
+    (
+        [(header::CACHE_CONTROL, "no-store")],
+        axum::Json(body),
+    )
+        .into_response()
+}
+
+/// QR da página de votação, com o endereço que a tela usou para chegar aqui.
+async fn quiz_qr(headers: axum::http::HeaderMap) -> Response {
+    let host = headers.get(header::HOST).and_then(|h| h.to_str().ok()).unwrap_or("lumen.local");
+    match qrcode::QrCode::new(format!("http://{host}/quiz")) {
+        Ok(code) => (
+            [(header::CONTENT_TYPE, "image/svg+xml")],
+            code.render::<qrcode::render::svg::Color>().min_dimensions(200, 200).quiet_zone(true).build(),
+        )
+            .into_response(),
+        Err(_) => StatusCode::INTERNAL_SERVER_ERROR.into_response(),
+    }
+}
+
+#[derive(Deserialize)]
+struct QuizVoteBody {
+    voter: String,
+    name: String,
+    option: u8,
+}
+
+async fn quiz_vote(State(st): State<AppState>, axum::Json(b): axum::Json<QuizVoteBody>) -> Response {
+    let voter: String = b.voter.chars().take(64).collect();
+    match st.engine.apply(Command::QuizVote { voter, name: b.name, option: b.option }) {
+        Ok(()) => StatusCode::NO_CONTENT.into_response(),
+        Err(e) => (StatusCode::CONFLICT, e.to_string()).into_response(),
+    }
 }
 
 /// Página simples para instalar o app pela primeira vez (aberta pelo QR).
@@ -1016,6 +1073,32 @@ mod tests {
         let mut out = String::new();
         s.read_to_string(&mut out).await.unwrap();
         out
+    }
+
+    #[tokio::test]
+    async fn quiz_page_and_votes_from_the_browser() {
+        use lumen_core::interactive::{Question, QuizDef};
+        let engine = Engine::new(Db::open_in_memory().unwrap());
+        let server = start(engine.clone(), Config::new("T", 0)).await.unwrap();
+        let page = http(server.addr, "GET /quiz HTTP/1.1", b"").await;
+        assert!(page.starts_with("HTTP/1.1 200") && page.contains("Quiz da igreja"));
+        let quiz = QuizDef {
+            title: "Heróis".into(),
+            seconds: 30,
+            questions: vec![Question { text: "Cova dos leões?".into(), options: vec!["José".into(), "Daniel".into()], correct: 1 }],
+        };
+        engine.apply(Command::QuizLoad { quiz }).unwrap();
+        engine.apply(Command::QuizGoto { index: 0 }).unwrap();
+        let st = http(server.addr, "GET /quiz/state HTTP/1.1", b"").await;
+        assert!(st.contains("Cova dos le") && st.contains("\"correct\":null"), "{st}");
+        let body = br#"{"voter":"v1","name":"Ana","option":1}"#;
+        let ok = http(server.addr, "POST /quiz/vote HTTP/1.1\r\nContent-Type: application/json", body).await;
+        assert!(ok.starts_with("HTTP/1.1 204"), "{ok}");
+        engine.apply(Command::QuizReveal).unwrap();
+        let late = http(server.addr, "POST /quiz/vote HTTP/1.1\r\nContent-Type: application/json", body).await;
+        assert!(late.starts_with("HTTP/1.1 409"), "{late}");
+        let q = engine.snapshot().interactive.quiz.unwrap();
+        assert_eq!(q.ranking()[0].0, "Ana");
     }
 
     #[tokio::test]

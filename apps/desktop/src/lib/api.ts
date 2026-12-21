@@ -6,6 +6,8 @@ import { mock } from "./mock";
 import { net } from "./net";
 import { now } from "./clock";
 import type { PerfSettings, Recommendation } from "./perf";
+import type { Bus, SceneCommand, SceneSet } from "./scenes";
+import type { Interactive, InteractiveCommand } from "./interactive";
 
 /** Rodando dentro do app (Tauri) ou num navegador comum (modo demonstração). */
 export const inTauri = typeof window !== "undefined" && "__TAURI_INTERNALS__" in window;
@@ -63,8 +65,9 @@ export async function onState(cb: (s: LiveState) => void) {
   else mock.onState(cb);
 }
 
-export type Slide = { label: string; text: string; footer?: string };
-export type ItemKind = "song" | "bible" | "text" | "image" | "video" | "audio";
+export type Slide = { label: string; text: string; footer?: string; image?: string };
+export type Presentation = { title: string; slides: Slide[]; ms: number; size: number; tools: string };
+export type ItemKind = "song" | "bible" | "text" | "image" | "video" | "audio" | "presentation";
 export type ServiceItem = {
   id: string;
   kind: ItemKind;
@@ -102,8 +105,6 @@ export type Background =
   | { type: "video"; file: string; thumb: string | null };
 export type Transition = "cut" | "fade";
 export type Camera = { id: string; name: string };
-export type SceneLayout = "projection" | "camera" | "camera_caption" | "caption" | "side_by_side" | "pip";
-export type Scene = { layout: SceneLayout; camera: string | null };
 /** Câmera ligada neste computador (webcam, placa de captura). */
 export type LocalCamera = { device: string; name: string; id: string; on: boolean };
 /** App Android que este computador distribui (QR para instalar). */
@@ -130,7 +131,9 @@ export type LiveState = {
   /** Câmera no ar (nível 1, no lugar da foto/vídeo). */
   live_camera: string | null;
   /** Cena das saídas de transmissão. */
-  scene: Scene;
+  scene_set: SceneSet;
+  buses: Bus[];
+  interactive: Interactive;
   mode: OutputMode;
   /** Nível 0. */
   wallpaper: Background;
@@ -234,7 +237,6 @@ export type Command =
   | { type: "clear_media" }
   | { type: "show_camera"; id: string }
   | { type: "hide_camera" }
-  | { type: "set_scene"; layout: SceneLayout; camera?: string | null }
   | { type: "stop_audio" }
   | { type: "clear_live" }
   | { type: "set_transition"; transition: Transition; ms: number }
@@ -253,7 +255,10 @@ export type Command =
   | { type: "preach_pause" }
   | { type: "preach_reset" }
   | { type: "set_preach_goal"; minutes: number }
-  | { type: "reset_service_clock" };
+  | { type: "reset_service_clock" }
+  | SceneCommand
+  | InteractiveCommand
+  | { type: "add_presentation"; title: string; slides: Slide[] };
 
 /** Biblioteca de mídia mudou. */
 export async function onMedia(cb: () => void) {
@@ -291,6 +296,14 @@ export const api = {
     invoke<void>("set_media_flags", { id, background, looped }),
   deleteMedia: (id: number) => invoke<void>("delete_media", { id }),
   getState: () => invoke<LiveState>("get_state"),
+  importPresentation: (path: string, mode: "image" | "text") => invoke<Presentation>("import_presentation", { path, mode }),
+  audioInputs: () => invoke<{ id: string; name: string; default: boolean }[]>("audio_inputs"),
+  streamStart: (cfg: { url: string; key: string; monitor: number; audio: string | null; bitrate: number }) =>
+    invoke<void>("stream_start", { cfg }),
+  streamStop: () => invoke<void>("stream_stop"),
+  streamStatus: () => invoke<{ running: boolean; since_ms: number | null; error: string | null }>("stream_status"),
+  ndiRuntime: () => invoke<boolean>("ndi_runtime"),
+  quizLink: () => invoke<{ url: string | null; qr: string | null }>("quiz_link"),
   apply: (cmd: Command) => invoke<void>("apply", { cmd }),
   searchSongs: (query: string) => invoke<SongSummary[]>("search_songs", { query }),
   getSong: (id: number) => invoke<Song>("get_song", { id }),

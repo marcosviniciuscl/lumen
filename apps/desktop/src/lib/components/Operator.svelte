@@ -12,13 +12,20 @@
   import OutputsPanel from "./OutputsPanel.svelte";
   import ScreensView from "./ScreensView.svelte";
   import ScenesView from "./ScenesView.svelte";
+  import InteractiveView from "./InteractiveView.svelte";
+  import ImportView from "./ImportView.svelte";
+  import TransmissionView from "./TransmissionView.svelte";
+  import PluginsView from "./PluginsView.svelte";
+  import { modules, type ModuleId } from "../modules.svelte";
+  import { obs } from "../obs.svelte";
+  import type { LiveState } from "../api";
   import SetupWizard from "./setup/SetupWizard.svelte";
   import SettingsDialog from "./setup/SettingsDialog.svelte";
   import { api, inTauri, onMediaUploaded } from "../api";
   import { processMedia } from "../media";
   import { onMount } from "svelte";
 
-  type View = "songs" | "bible" | "media" | "backgrounds" | "scenes" | "screens";
+  type View = "songs" | "bible" | "media" | "backgrounds" | "scenes" | "screens" | "interactive" | "import" | "stream" | "plugins";
   type MediaTab = "videos" | "images" | "audios";
   let view = $state<View>("songs");
   // Aba aberta dentro de "Mídia" (lembrada entre aberturas).
@@ -64,12 +71,17 @@
     });
   });
 
+  // Itens do menu que pertencem a um módulo (Plugins pode desligar).
+  const MODULE_OF: Partial<Record<string, ModuleId>> = { scenes: "scenes", import: "import", interactive: "interactive", stream: "stream" };
   const nav: { id: View | null; icon: string; label: string }[] = [
     { id: "songs", icon: "music", label: "Músicas" },
     { id: "bible", icon: "book", label: "Bíblia" },
     { id: "media", icon: "video", label: "Mídia" },
     { id: "backgrounds", icon: "layers", label: "Fundos" },
     { id: "scenes", icon: "camera", label: "Cenas" },
+    { id: "import", icon: "file", label: "Importar" },
+    { id: "interactive", icon: "clock", label: "Interativos" },
+    { id: "stream", icon: "radio", label: "Transmissão" },
     { id: null, icon: "bell", label: "Avisos" },
   ];
 
@@ -84,6 +96,16 @@
     const t = e.target as HTMLElement | null;
     return !!t && (t.tagName === "INPUT" || t.tagName === "TEXTAREA" || t.tagName === "SELECT" || t.isContentEditable);
   }
+
+  // Controle do OBS: reconecta ao abrir e troca a cena do OBS conforme o que vai ao ar.
+  onMount(() => obs.start());
+  let lastState: LiveState | null = null;
+  $effect(() => {
+    const st = live.state;
+    if (!st) return;
+    obs.onState(lastState, st);
+    lastState = st;
+  });
 
   function onKey(e: KeyboardEvent) {
     const fkeys: Record<string, OutputMode> = { F1: "clear", F2: "background", F3: "logo", F4: "black" };
@@ -169,7 +191,7 @@
   </header>
 
   <nav class="rail">
-    {#each nav as n}
+    {#each nav.filter((n) => !n.id || !(MODULE_OF[n.id] && !modules.on(MODULE_OF[n.id]!))) as n}
       <button
         class={["nav", { active: n.id !== null && view === n.id }]}
         disabled={n.id === null}
@@ -180,6 +202,10 @@
       </button>
     {/each}
     <span class="grow"></span>
+    <button class={["nav", { active: view === "plugins" }]} title="Plugins" onclick={() => (view = "plugins")}>
+      <Icon name="puzzle" size={22} />
+      <span>Plugins</span>
+    </button>
     <button class={["nav", { active: view === "screens" }]} title="Telas e saídas" onclick={() => (view = "screens")}>
       <Icon name="monitor" size={22} />
       <span>Telas</span>
@@ -192,6 +218,16 @@
 
   {#if view === "screens"}
     <section class="wide"><ScreensView /></section>
+  {:else if view === "scenes"}
+    <section class="wide"><ScenesView /></section>
+  {:else if view === "interactive"}
+    <section class="wide"><InteractiveView /></section>
+  {:else if view === "import"}
+    <section class="wide"><ImportView /></section>
+  {:else if view === "plugins"}
+    <section class="wide"><PluginsView /></section>
+  {:else if view === "stream"}
+    <section class="wide"><TransmissionView /></section>
   {:else}
   {#if showService}<ServicePanel bind:selectedId />{/if}
 
@@ -204,8 +240,6 @@
       {#key mediaTab}<MediaView mode={mediaTab} bind:selectedId onmode={(m) => { if (m !== "backgrounds") mediaTab = m; }} />{/key}
     {:else if view === "backgrounds"}
       <MediaView mode="backgrounds" bind:selectedId />
-    {:else if view === "scenes"}
-      <ScenesView />
     {/if}
   </section>
 

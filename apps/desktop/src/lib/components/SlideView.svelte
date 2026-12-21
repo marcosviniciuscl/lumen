@@ -15,6 +15,9 @@
   import { mediaUrl, playbackKey, playbackPosition, syncVideo } from "../media";
   import BgLayer from "./BgLayer.svelte";
   import CameraFeed from "./CameraFeed.svelte";
+  import InteractiveScreen from "./InteractiveScreen.svelte";
+  import type { Interactive } from "../interactive";
+  import { quizLink } from "../quizlink.svelte";
 
   let {
     slide,
@@ -35,6 +38,7 @@
     safeMargin = 0,
     textScale = 100,
     transparent = false,
+    interactive = null,
   }: {
     slide: Slide | null;
     /** Nível 0. */
@@ -65,6 +69,8 @@
     textScale?: number;
     /** Sem papel de parede nem fundo preto (fonte Navegador do OBS). */
     transparent?: boolean;
+    /** Contagem, quiz ou sorteio por cima de tudo. */
+    interactive?: Interactive | null;
   } = $props();
 
   const L = $derived(layers ?? { media: true, text: true, alerts: true, clock: false });
@@ -98,6 +104,9 @@
   const showCamera = $derived(L.media && (mode === "normal" || mode === "clear") && !!camera);
   const visual = $derived(media && media.kind !== "audio" && !camera ? media : null);
   const showMedia = $derived(L.media && (mode === "normal" || mode === "clear") && !!visual && !ended);
+  $effect(() => {
+    if (interactive?.quiz) quizLink.load();
+  });
   const showText = $derived(L.text && mode === "normal" && !!slide && slide.text.trim() !== "");
   // Fundo em loop sem som, no modo leve, fica parado (só a miniatura).
   const isLoopBg = $derived(!!visual && visual.kind === "video" && visual.looped && !!playback?.muted);
@@ -195,6 +204,13 @@
       </div>
     {/if}
 
+    <!-- slide em imagem (apresentação importada) -->
+    {#key slide?.image}
+      {#if mode === "normal" && L.text && slide?.image}
+        <div class="layer slideimg" transition:fade={{ duration: dur }}><img src={mediaUrl(slide.image)} alt="" decoding="async" /></div>
+      {/if}
+    {/key}
+
     <!-- nível 2 -->
     {#key key}
       {#if showText && slide}
@@ -210,6 +226,10 @@
 
     {#if L.clock && mode !== "black"}
       <div class="clock" style:top={`${32 + safeMargin * 10.8}px`} style:right={`${48 + safeMargin * 19.2}px`}>{clock}</div>
+    {/if}
+
+    {#if interactive?.showing && mode !== "black"}
+      <div class="layer" transition:fade={{ duration: dur }}><InteractiveScreen it={interactive} qr={quizLink.qr} /></div>
     {/if}
 
     {#if alert && L.alerts && mode !== "black"}
@@ -243,6 +263,8 @@
   }
   .frame.transparent, .frame.transparent .stage { background: transparent; }
   .layer { position: absolute; inset: 0; width: 100%; height: 100%; }
+  .slideimg { background: #000; }
+  .slideimg img { width: 100%; height: 100%; object-fit: contain; display: block; }
   .clock { position: absolute; font-size: 52px; font-weight: 800; font-variant-numeric: tabular-nums;
     text-shadow: 0 2px 12px rgba(0, 0, 0, 0.6); }
   .scrim { position: absolute; inset: 0; background: rgba(0, 0, 0, 0.38); }

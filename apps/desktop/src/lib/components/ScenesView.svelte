@@ -1,48 +1,46 @@
 <script lang="ts">
-  // Cenas da transmissão: o que vai para as saídas que seguem as cenas (OBS,
-  // TV do hall...). O telão da igreja não muda.
+  // Cenas (prancha 14): cada telão que segue as cenas tem a sua Prévia e o seu
+  // Ar, como numa mesa de corte. Monta na prévia e manda ao ar.
   import { onMount } from "svelte";
   import { live } from "../live.svelte";
-  import { api, inNet, type LocalCamera, type SceneLayout } from "../api";
+  import { api, inNet, type LocalCamera, type OutputConfig } from "../api";
   import { screens } from "../screens.svelte";
+  import { busOf, layer, slotLabel, type SceneDef } from "../scenes";
   import Icon from "./Icon.svelte";
-  import LiveOutput from "./LiveOutput.svelte";
+  import SceneRender from "./SceneRender.svelte";
   import CameraFeed from "./CameraFeed.svelte";
+  import SceneEditor from "./SceneEditor.svelte";
 
   const s = $derived(live.state);
-  const layouts: { id: SceneLayout; label: string; hint: string; key: string }[] = [
-    { id: "projection", label: "Projeção", hint: "Igual ao telão", key: "1" },
-    { id: "camera", label: "Câmera", hint: "Só a câmera", key: "2" },
-    { id: "camera_caption", label: "Câmera + legenda", hint: "Letra ou versículo numa faixa embaixo", key: "3" },
-    { id: "side_by_side", label: "Lado a lado", hint: "Câmera e projeção", key: "4" },
-    { id: "pip", label: "Projeção + câmera", hint: "Câmera pequena no canto", key: "5" },
-    { id: "caption", label: "Só legenda", hint: "Fundo transparente, por cima da câmera do OBS", key: "6" },
-  ];
-
-  const streamOutputs = $derived(screens.list.filter((o) => o.scenes));
   $effect(() => screens.init());
 
-  let locals = $state<LocalCamera[]>([]);
-  let busy = $state<string | null>(null);
-  const loadLocals = () => api.localCameras().then((l) => (locals = l)).catch(() => {});
-  onMount(() => {
-    if (!inNet) loadLocals();
-  });
+  // Telões: os de apresentação (os que seguem as cenas primeiro).
+  const outputs = $derived(screens.list.filter((o) => o.role === "presentation"));
+  let picked = $state(localStorage.getItem("lumen-scenes-output") ?? "");
+  const out = $derived(
+    outputs.find((o) => o.id === picked) ?? outputs.find((o) => o.scenes) ?? outputs[0] ?? null,
+  );
+  const pick = (id: string) => {
+    picked = id;
+    localStorage.setItem("lumen-scenes-output", id);
+  };
+  const bus = $derived(s && out ? busOf(s, out.id) : null);
+  const scene = (id: string | undefined) => s?.scene_set.scenes.find((x) => x.id === id) ?? null;
+  const preview = $derived(scene(bus?.preview));
+  const program = $derived(scene(bus?.program));
 
-  async function toggleLocal(c: LocalCamera) {
-    busy = c.device;
+  const send = (cmd: Parameters<typeof live.send>[0]) => live.send(cmd);
+  const toPreview = (id: string) => out && send({ type: "scene_preview", output: out.id, scene: id });
+  const toAir = (id: string) => out && send({ type: "scene_program", output: out.id, scene: id });
+  const take = (cut: boolean) => out && send({ type: "scene_take", output: out.id, cut });
+  const setMs = (ms: number) => out && send({ type: "set_scene_transition", output: out.id, ms });
+
+  async function follow(o: OutputConfig) {
     try {
-      await api.setLocalCamera(c.device, c.name, !c.on);
+      await screens.save(screens.list.map((x) => (x.id === o.id ? { ...x, scenes: true } : x)));
     } catch (e) {
       live.showError(String(e));
-    } finally {
-      busy = null;
-      await loadLocals();
     }
-  }
-
-  function setScene(layout: SceneLayout, camera?: string) {
-    live.send({ type: "set_scene", layout, camera: camera ?? s?.scene.camera ?? null });
   }
 
   async function addStream() {
@@ -56,140 +54,308 @@
           safe_margin: 0, text_scale: 100,
         },
       ]);
+      pick(id);
       live.showInfo("Saída criada: veja o endereço para o OBS em Telas e saídas.");
     } catch (e) {
       live.showError(String(e));
     }
   }
 
-  function onKey(e: KeyboardEvent) {
-    // Alt+1…6 troca a cena (sem atrapalhar os atalhos do telão).
-    if (!e.altKey || e.ctrlKey || e.metaKey) return;
-    const l = layouts.find((x) => x.key === e.key);
-    if (l) {
-      e.preventDefault();
-      setScene(l.id);
+  // ---- Editor ----
+  let editing = $state<{ scene: SceneDef; isNew: boolean } | null>(null);
+  function newScene() {
+    const id = `cena-${Math.random().toString(36).slice(2, 7)}`;
+    editing = {
+      isNew: true,
+      scene: { id, name: "Nova cena", template: null, auto: [], layers: [layer("projecao", { type: "projection" }, 0, 0, 100, 100)] },
+    };
+  }
+
+  // ---- Arrastar para reordenar ----
+  let dragging = $state<string | null>(null);
+  let over = $state<number | null>(null);
+  function drop(i: number) {
+    if (dragging) send({ type: "move_scene", id: dragging, to: i });
+    dragging = null;
+    over = null;
+  }
+
+  // ---- Fontes ----
+  let locals = $state<LocalCamera[]>([]);
+  let busy = $state<string | null>(null);
+  let addOpen = $state(false);
+  const loadLocals = () => api.localCameras().then((l) => (locals = l)).catch(() => {});
+  onMount(() => {
+    if (!inNet) loadLocals();
+  });
+  async function toggleLocal(c: LocalCamera) {
+    busy = c.device;
+    try {
+      await api.setLocalCamera(c.device, c.name, !c.on);
+    } catch (e) {
+      live.showError(String(e));
+    } finally {
+      busy = null;
+      await loadLocals();
     }
+  }
+  // Em quais telões uma vaga (ou a projeção) está no ar agora.
+  function usedIn(test: (sc: SceneDef) => boolean) {
+    if (!s) return "";
+    const names = screens.list
+      .filter((o) => o.scenes)
+      .filter((o) => {
+        const sc = scene(busOf(s, o.id).program);
+        return sc && test(sc);
+      })
+      .map((o) => o.name);
+    return names.length ? `Em: ${names.join(", ")}` : "Fora do ar";
+  }
+  const usesSlot = (slot: number) => (sc: SceneDef) => sc.layers.some((l) => l.visible && l.type === "camera" && l.slot === slot);
+  const usesProjection = (sc: SceneDef) => sc.layers.some((l) => l.visible && l.type === "projection");
+
+  function onKey(e: KeyboardEvent) {
+    if (editing || e.ctrlKey || e.metaKey) return;
+    const t = e.target as HTMLElement;
+    if (t.closest("input, textarea, select, [contenteditable]") || document.querySelector("dialog[open]")) return;
+    const n = Number(e.key);
+    const sc = Number.isInteger(n) && n >= 1 ? s?.scene_set.scenes[n - 1] : null;
+    if (!sc) return;
+    e.preventDefault();
+    e.stopPropagation();
+    // 1–9 põe na prévia; Alt + número manda direto ao ar.
+    if (e.altKey) toAir(sc.id);
+    else toPreview(sc.id);
   }
 </script>
 
 <svelte:window onkeydown={onKey} />
 
+{#if editing}
+  <SceneEditor scene={editing.scene} isNew={editing.isNew} output={out} onclose={() => (editing = null)} />
+{:else}
 <div class="view scroll">
   <div class="head">
     <h1>Cenas</h1>
-    <p class="muted">Monte o que vai para a transmissão: câmera, projeção ou os dois. Só mudam as saídas marcadas “Segue as cenas”;
-      o telão da igreja continua igual. Atalho: Alt + 1 a 6.</p>
+    <div class="tabs">
+      {#each outputs as o (o.id)}
+        <button class={["tab", { on: out?.id === o.id }]} onclick={() => pick(o.id)}>
+          <span class={["dot", { ok: screens.open.includes(o.id) || o.network, off: !o.scenes }]}></span>{o.name}
+        </button>
+      {/each}
+      <button class="tab add" title="Nova saída para transmissão (OBS)" onclick={addStream}><Icon name="plus" size={14} /></button>
+    </div>
+    <span class="hint">Cada telão tem sua própria cena. Monte na Prévia e mande para o Ar.</span>
   </div>
 
-  {#if s}
-    <div class="program">
-      <div class="pv">
-        <span class="tag"><span class="dot"></span> TRANSMISSÃO</span>
-        <LiveOutput forceScene={s.scene} cfg={streamOutputs[0] ?? null} motion={live.perf.live_thumbnails} />
+  {#if s && out && bus}
+    {#if !out.scenes}
+      <div class="banner">
+        <Icon name="monitor" size={16} />
+        <span class="grow"><b>{out.name}</b> mostra a projeção de sempre. Ligue as cenas para montar câmera, projeção e nome.</span>
+        <button class="primary sm" onclick={() => follow(out)}>Usar cenas neste telão</button>
       </div>
-      <div class="side">
-        {#if !streamOutputs.length}
-          <div class="warnbox">
-            Nenhuma saída segue as cenas ainda.
-            <button class="primary sm" onclick={addStream}><Icon name="plus" size={14} /> Criar saída para o OBS</button>
-          </div>
-        {:else}
-          <span class="label">Saídas que seguem as cenas</span>
-          {#each streamOutputs as o}<span class="out"><Icon name={o.network ? "wifi" : "monitor"} size={14} /> {o.name}</span>{/each}
-        {/if}
-      </div>
-    </div>
-
-    <span class="label">Cena</span>
-    <div class="layouts">
-      {#each layouts as l}
-        <button class={["lay", { on: s.scene.layout === l.id }]} onclick={() => setScene(l.id)} title={l.hint}>
-          <span class={["mini", l.id]}><i class="p"></i><i class="c"></i><i class="t"></i></span>
-          <span class="nm">{l.label} <kbd>Alt {l.key}</kbd></span>
-          <span class="muted small">{l.hint}</span>
-        </button>
-      {/each}
-    </div>
-
-    <span class="label">Câmeras</span>
-    {#if !s.cameras.length}
-      <p class="muted small">Nenhuma câmera ligada. Ligue uma câmera deste computador abaixo ou abra o app Lumen no celular e toque no
-        ícone de câmera.</p>
     {/if}
-    <div class="cams">
-      {#each s.cameras as c (c.id)}
-        <button class={["cam", { on: s.scene.camera === c.id }]} onclick={() => setScene(s.scene.layout === "projection" ? "camera" : s.scene.layout, c.id)}>
-          <span class="feed"><CameraFeed id={c.id} live={live.perf.live_thumbnails} cover /></span>
-          <span class="nm"><Icon name="camera" size={14} /> {c.name}</span>
+
+    <div class="bus">
+      <div class="col">
+        <div class="cap"><span class="lbl pv">Prévia</span> {preview?.name ?? "—"}</div>
+        <div class="screen pv"><SceneRender scene={preview} cfg={out} motion={live.perf.live_thumbnails} /></div>
+      </div>
+      <div class="mid">
+        <button class="cut" onclick={() => take(true)} title="Troca na hora">Corte</button>
+        <button class="trans" onclick={() => take(false)} title="Troca com a transição">
+          <Icon name="chevronRight" size={20} /> Transição
         </button>
-      {/each}
+        <span class="ms">{bus.transition_ms ? `Fade · ${bus.transition_ms} ms` : "Sem fade"}</span>
+        <input class="tbar" type="range" min="0" max="2000" step="100" value={bus.transition_ms}
+          aria-label="Duração da transição" onchange={(e) => setMs(Number(e.currentTarget.value))} />
+      </div>
+      <div class="col">
+        <div class="cap"><span class="lbl air">No ar · {out.name}</span> {program?.name ?? "—"}</div>
+        <div class="screen air"><SceneRender scene={program} cfg={out} motion audible={false} /></div>
+      </div>
     </div>
 
-    {#if !inNet}
-      <span class="label">Câmeras deste computador</span>
-      <div class="locals">
-        {#each locals as c (c.device)}
-          <div class="local">
-            <Icon name="camera" size={16} />
-            <span class="grow">{c.name} <span class="muted small">{c.device === "test" ? "" : c.device}</span></span>
-            <button class={["sm", { primary: !c.on }]} disabled={busy === c.device} onclick={() => toggleLocal(c)}>
-              {busy === c.device ? "Abrindo…" : c.on ? "Desligar" : "Ligar"}
+    <div class="row-head">
+      <span class="label">Cenas</span>
+      <span class="muted small">Atalhos 1–{Math.min(9, s.scene_set.scenes.length)} · Alt + número vai direto ao ar · arraste para reordenar · toque duplo manda ao ar</span>
+    </div>
+    <div class="scenes">
+      {#each s.scene_set.scenes as sc, i (sc.id)}
+        <div
+          class={["card", { pv: bus.preview === sc.id, air: bus.program === sc.id, over: over === i && dragging !== sc.id }]}
+          role="button"
+          tabindex="0"
+          draggable="true"
+          ondragstart={() => (dragging = sc.id)}
+          ondragover={(e) => { e.preventDefault(); over = i; }}
+          ondragleave={() => over === i && (over = null)}
+          ondrop={() => drop(i)}
+          ondragend={() => { dragging = null; over = null; }}
+          onclick={() => toPreview(sc.id)}
+          ondblclick={() => toAir(sc.id)}
+          onkeydown={(e) => e.key === "Enter" && toPreview(sc.id)}>
+          <div class="thumb">
+            <SceneRender scene={sc} cfg={out} />
+            {#if bus.program === sc.id}<span class="badge air">No ar</span>
+            {:else if bus.preview === sc.id}<span class="badge pv">Prévia</span>{/if}
+            <button class="edit" title="Editar cena" onclick={(e) => { e.stopPropagation(); editing = { scene: $state.snapshot(sc) as SceneDef, isNew: false }; }}>
+              <Icon name="edit" size={14} />
             </button>
           </div>
-        {:else}
-          <p class="muted small">Nenhuma webcam ou placa de captura encontrada.</p>
-        {/each}
-        <p class="muted small">Webcam ou placa de captura HDMI-USB (para ligar uma filmadora). Usa o ffmpeg; feche outros programas que
-          estejam usando a câmera.</p>
+          <div class="nm"><span>{sc.name}</span>{#if i < 9}<span class="num">{i + 1}</span>{/if}</div>
+        </div>
+      {/each}
+      <button class="card new" onclick={newScene}><Icon name="plus" size={22} /> Nova cena</button>
+    </div>
+
+    <div class="row-head">
+      <span class="label">Fontes</span>
+      <span class="grow"></span>
+      <button class="sm" onclick={() => { addOpen = !addOpen; if (addOpen && !inNet) loadLocals(); }}>
+        <Icon name="plus" size={14} /> Adicionar fonte
+      </button>
+    </div>
+    {#if addOpen}
+      <div class="addbox">
+        <p class="muted small">Celular: abra o app Lumen e toque em <b>Câmera do celular</b> (aba Mais). Ele aparece aqui sozinho.</p>
+        {#if !inNet}
+          {#each locals as c (c.device)}
+            <div class="local">
+              <Icon name="camera" size={16} />
+              <span class="grow">{c.name} <span class="muted small">{c.device === "test" ? "" : c.device}</span></span>
+              <button class={["sm", { primary: !c.on }]} disabled={busy === c.device} onclick={() => toggleLocal(c)}>
+                {busy === c.device ? "Abrindo…" : c.on ? "Desligar" : "Ligar"}
+              </button>
+            </div>
+          {:else}
+            <p class="muted small">Nenhuma webcam ou placa de captura encontrada neste computador.</p>
+          {/each}
+          <p class="muted small">Webcam ou placa de captura HDMI-USB (para ligar uma filmadora). Feche outros programas que estejam usando a câmera.</p>
+        {/if}
       </div>
     {/if}
+    <div class="sources">
+      {#each s.cameras.map((c) => ({ c, slot: s.scene_set.slots.indexOf(c.id) })) as { c, slot } (c.id)}
+        <div class="src">
+          <div class="top">
+            <span class="feed"><CameraFeed id={c.id} live={live.perf.live_thumbnails} cover /></span>
+            <div class="info">
+              <b>{c.name}</b>
+              <span class="muted small">{c.id.startsWith("pc-") ? "Câmera deste computador" : "App Lumen · celular"}</span>
+              <span class="small"><span class="dot ok"></span> conectada</span>
+            </div>
+          </div>
+          <select value={slot >= 0 ? String(slot) : ""} aria-label="Vaga da câmera"
+            onchange={(e) => {
+              const v = e.currentTarget.value;
+              if (slot >= 0) send({ type: "set_camera_slot", slot, camera: null });
+              if (v !== "") send({ type: "set_camera_slot", slot: Number(v), camera: c.id });
+            }}>
+            <option value="">Sem vaga (não aparece nas cenas)</option>
+            {#each s.scene_set.slots as _, i}<option value={String(i)}>{slotLabel(i)}</option>{/each}
+          </select>
+          <span class="muted small">{slot >= 0 ? usedIn(usesSlot(slot)) : "Escolha uma vaga para usar nas cenas"}</span>
+        </div>
+      {/each}
+      <div class="src">
+        <div class="top">
+          <span class="feed proj"><SceneRender scene={s.scene_set.scenes.find((x) => x.template === "projecao") ?? null} /></span>
+          <div class="info">
+            <b>Projeção</b>
+            <span class="muted small">Saída do Lumen (interna)</span>
+            <span class="small"><span class="dot ok"></span> 0 ms</span>
+          </div>
+        </div>
+        <span class="muted small">{usedIn(usesProjection)}</span>
+      </div>
+      {#each s.scene_set.slots as id, i}
+        {#if id && !s.cameras.some((c) => c.id === id)}
+          <div class="src off">
+            <div class="top">
+              <span class="feed empty"><Icon name="camera" size={22} /></span>
+              <div class="info">
+                <b>{slotLabel(i)}</b>
+                <span class="muted small">desconectada</span>
+                <span class="small"><span class="dot"></span> —</span>
+              </div>
+            </div>
+            <span class="muted small">Volta sozinha quando reconectar</span>
+          </div>
+        {/if}
+      {/each}
+    </div>
+  {:else if s}
+    <p class="muted">Nenhum telão de apresentação. Crie um em Telas e saídas.</p>
   {/if}
 </div>
+{/if}
 
 <style>
-  .view { height: 100%; box-sizing: border-box; padding: 20px 24px; display: flex; flex-direction: column; gap: 14px; }
-  h1 { margin: 0 0 4px; font-size: 24px; }
-  .head p { margin: 0; font-size: 13px; max-width: 760px; }
-  .label { font-size: 11px; font-weight: 800; letter-spacing: 0.1em; color: var(--dim); text-transform: uppercase; }
-  .small { font-size: 12px; }
-  .program { display: grid; grid-template-columns: minmax(0, 1fr) 220px; gap: 16px; align-items: start; }
-  .pv { position: relative; border-radius: 12px; overflow: hidden; box-shadow: 0 0 0 2px var(--live);
-    background: repeating-conic-gradient(#1a1d25 0 25%, #12141a 0 50%) 0 0 / 24px 24px; }
-  .tag { position: absolute; z-index: 2; left: 10px; top: 10px; display: flex; align-items: center; gap: 6px; padding: 3px 9px;
-    border-radius: 999px; background: rgba(0, 0, 0, 0.6); font-size: 11px; font-weight: 800; letter-spacing: 0.08em; color: #fff; }
-  .dot { width: 8px; height: 8px; border-radius: 50%; background: var(--live); }
-  .side { display: flex; flex-direction: column; gap: 8px; }
-  .out { display: flex; align-items: center; gap: 6px; font-size: 13px; }
-  .warnbox { display: flex; flex-direction: column; gap: 10px; padding: 12px; border-radius: 12px; font-size: 13px;
-    background: color-mix(in srgb, var(--warn) 12%, transparent); }
-  .layouts { display: grid; grid-template-columns: repeat(auto-fill, minmax(170px, 1fr)); gap: 10px; }
-  .lay { display: flex; flex-direction: column; align-items: flex-start; gap: 4px; height: auto; padding: 10px; text-align: left;
-    background: var(--s1); border: 2px solid transparent; border-radius: 12px; }
-  .lay.on { border-color: var(--live); }
-  .nm { display: flex; align-items: center; gap: 6px; font-weight: 600; }
-  kbd { font-size: 10px; padding: 1px 5px; border-radius: 4px; background: var(--s3); color: var(--mu); font-family: inherit; }
-  /* Desenho de cada cena: p = projeção, c = câmera, t = legenda. */
-  .mini { position: relative; width: 100%; aspect-ratio: 16 / 9; border-radius: 6px; background: #000; overflow: hidden; margin-bottom: 4px; }
-  .mini i { position: absolute; display: none; border-radius: 3px; }
-  .mini .p { background: linear-gradient(135deg, #3b2f7a, #6b4fd8); }
-  .mini .c { background: linear-gradient(135deg, #1f5e4a, #2bd68a); }
-  .mini .t { background: rgba(255, 255, 255, 0.85); height: 14%; left: 8%; right: 8%; bottom: 8%; }
-  .mini.projection .p, .mini.pip .p { display: block; inset: 0; }
-  .mini.camera .c, .mini.camera_caption .c { display: block; inset: 0; }
-  .mini.camera_caption .t, .mini.caption .t { display: block; }
-  .mini.caption { background: repeating-conic-gradient(#2a2d36 0 25%, #1a1c22 0 50%) 0 0 / 10px 10px; }
-  .mini.side_by_side .c { display: block; left: 2%; top: 25%; width: 47%; height: 50%; }
-  .mini.side_by_side .p { display: block; right: 2%; top: 25%; width: 47%; height: 50%; }
-  .mini.pip .c { display: block; right: 5%; bottom: 7%; width: 30%; height: 30%; box-shadow: 0 0 0 1px #fff; }
-  .cams { display: flex; gap: 12px; flex-wrap: wrap; }
-  .cam { width: 220px; height: auto; padding: 0; display: flex; flex-direction: column; overflow: hidden; border-radius: 12px;
-    background: var(--s1); border: 2px solid transparent; }
-  .cam.on { border-color: var(--live); }
-  .feed { display: block; width: 100%; aspect-ratio: 16 / 9; }
-  .cam .nm { padding: 8px 10px; font-size: 13px; }
-  .locals { display: flex; flex-direction: column; gap: 8px; max-width: 640px; }
-  .local { display: flex; align-items: center; gap: 10px; padding: 10px 12px; background: var(--s1); border-radius: 12px; }
+  .view { height: 100%; box-sizing: border-box; padding: 22px 40px 28px; display: flex; flex-direction: column; gap: 14px; }
+  .view > * { flex-shrink: 0; }
+  .head { display: flex; align-items: center; gap: 22px; flex-wrap: wrap; }
+  h1 { margin: 0 18px 0 0; font-size: 28px; font-weight: 800; }
+  .tabs { display: flex; gap: 8px; flex-wrap: wrap; }
+  .tab { height: 40px; padding: 0 16px; display: flex; align-items: center; gap: 8px; border-radius: 10px; background: var(--s1);
+    border: 2px solid transparent; font-size: 13px; color: var(--mu); }
+  .tab.on { border-color: var(--pr); background: var(--s2); color: var(--tx); font-weight: 700; }
+  .tab.add { padding: 0 12px; }
+  .hint { font-size: 12px; color: var(--dim); }
+  .dot { display: inline-block; width: 8px; height: 8px; border-radius: 50%; background: var(--dim); flex: none; }
+  .dot.ok { background: var(--ok); }
+  .dot.off { background: var(--dim); }
+  .banner { display: flex; align-items: center; gap: 12px; padding: 12px 16px; border-radius: 12px; font-size: 13px;
+    background: color-mix(in srgb, var(--pr) 14%, transparent); }
   .grow { flex: 1; }
-  .sm { height: 30px; padding: 0 12px; font-size: 12px; }
+  .bus { display: grid; grid-template-columns: minmax(0, 1fr) 120px minmax(0, 1fr); gap: 16px; align-items: center; margin-top: 4px; }
+  .col { display: flex; flex-direction: column; gap: 10px; min-width: 0; }
+  .cap { font-size: 13px; color: var(--mu); }
+  .lbl { font-size: 12px; font-weight: 800; letter-spacing: 0.12em; text-transform: uppercase; margin-right: 10px; }
+  .lbl.pv { color: var(--pr-l); }
+  .lbl.air { color: var(--live); }
+  .screen { border-radius: 10px; overflow: hidden; background: #000; }
+  .screen.pv { box-shadow: 0 0 0 3px var(--pr); }
+  .screen.air { box-shadow: 0 0 0 3px var(--live); }
+  .mid { display: flex; flex-direction: column; align-items: center; gap: 12px; padding-top: 26px; }
+  .cut, .trans { width: 112px; height: 52px; border-radius: 10px; font-size: 14px; font-weight: 700; }
+  .cut { background: var(--s2); }
+  .trans { height: 76px; display: flex; flex-direction: column; align-items: center; justify-content: center; gap: 2px;
+    background: var(--pr); color: #fff; }
+  .ms { font-size: 11px; color: var(--mu); }
+  .tbar { writing-mode: vertical-lr; direction: rtl; width: 22px; height: 110px; accent-color: var(--pr); }
+  .row-head { display: flex; align-items: center; gap: 16px; margin-top: 10px; }
+  .label { font-size: 12px; font-weight: 800; letter-spacing: 0.14em; color: var(--mu); text-transform: uppercase; }
+  .small { font-size: 12px; }
+  .scenes { display: grid; grid-auto-flow: column; grid-auto-columns: minmax(190px, 238px); gap: 14px; overflow-x: auto; padding: 3px 3px 8px; }
+  .card { display: flex; flex-direction: column; gap: 0; padding: 6px; border-radius: 12px; background: var(--s1); cursor: pointer;
+    border: 2px solid transparent; text-align: left; }
+  .card.pv { border-color: var(--pr); }
+  .card.air { border-color: var(--live); }
+  .card.over { box-shadow: -4px 0 0 var(--pr-l); }
+  .thumb { position: relative; border-radius: 8px; overflow: hidden; }
+  .badge { position: absolute; left: 8px; top: 8px; padding: 3px 9px; border-radius: 999px; font-size: 11px; font-weight: 800;
+    text-transform: uppercase; color: #fff; }
+  .badge.pv { background: var(--pr); }
+  .badge.air { background: var(--live); }
+  .edit { position: absolute; right: 6px; top: 6px; width: 28px; height: 28px; padding: 0; display: grid; place-items: center;
+    border-radius: 8px; background: rgba(0, 0, 0, 0.6); color: #fff; opacity: 0; }
+  .card:hover .edit, .edit:focus-visible { opacity: 1; }
+  .nm { display: flex; justify-content: space-between; align-items: center; padding: 10px 6px 6px; font-size: 13px; font-weight: 600; }
+  .num { color: var(--dim); font-size: 12px; }
+  .card.new { align-items: center; justify-content: center; gap: 8px; min-height: 150px; height: auto; color: var(--mu);
+    border: 2px dashed var(--bd); background: transparent; flex-direction: row; }
+  .addbox { display: flex; flex-direction: column; gap: 8px; padding: 14px; border-radius: 12px; background: var(--s1); max-width: 720px; }
+  .local { display: flex; align-items: center; gap: 10px; padding: 8px 10px; background: var(--s2); border-radius: 10px; }
+  .sources { display: grid; grid-template-columns: repeat(auto-fill, minmax(300px, 1fr)); gap: 14px; }
+  .src { display: flex; flex-direction: column; gap: 10px; padding: 8px 10px 12px 8px; border-radius: 12px; background: var(--s1); }
+  .src.off { opacity: 0.7; }
+  .top { display: flex; gap: 12px; }
+  .feed { display: block; width: 140px; flex: none; aspect-ratio: 16 / 9; border-radius: 6px; overflow: hidden; background: #000; }
+  .feed.empty { display: grid; place-items: center; color: var(--dim); }
+  .info { display: flex; flex-direction: column; gap: 4px; min-width: 0; }
+  .info b { font-size: 14px; }
+  select { height: 32px; font-size: 12px; }
+  .sm { height: 32px; padding: 0 12px; font-size: 12px; display: inline-flex; align-items: center; gap: 6px; }
 </style>

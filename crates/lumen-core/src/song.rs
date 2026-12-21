@@ -30,6 +30,7 @@ pub fn to_slides(lyrics: &str, max_lines: usize) -> Vec<Slide> {
                 label: if label.is_empty() { "Slide".into() } else { label.to_string() },
                 text: chunk.join("\n"),
                 footer: None,
+                image: None,
             });
         }
         block.clear();

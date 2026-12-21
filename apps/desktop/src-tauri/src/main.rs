@@ -4,6 +4,8 @@
 mod capture;
 mod hardware;
 mod media;
+mod present;
+mod stream;
 mod screens;
 
 use lumen_core::perf::{self, PerfSettings, Recommendation};
@@ -441,6 +443,7 @@ fn main() {
             app.manage(AppState { engine: engine.clone(), server: Mutex::new(None) });
             app.manage(screens::SysState::default());
             app.manage(capture::Captures::default());
+            app.manage(stream::Streaming::default());
 
             // Repassa cada mudança de estado para todas as janelas.
             let handle = app.handle().clone();
@@ -480,6 +483,7 @@ fn main() {
             if window.label() == "main" {
                 if let tauri::WindowEvent::CloseRequested { .. } = event {
                     capture::stop_all(window.app_handle());
+                    stream::stop_all(window.app_handle());
                     window.app_handle().exit(0);
                 }
             }
@@ -536,6 +540,13 @@ fn main() {
             set_perf,
             get_general,
             set_general,
+            present::import_presentation,
+            present::quiz_link,
+            stream::audio_inputs,
+            stream::stream_start,
+            stream::stream_stop,
+            stream::stream_status,
+            stream::ndi_runtime,
         ])
         .run(tauri::generate_context!())
         .expect("erro ao iniciar o Lumen");

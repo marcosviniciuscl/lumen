@@ -18,7 +18,27 @@ import androidx.lifecycle.viewmodel.compose.viewModel
 import kotlinx.coroutines.flow.MutableStateFlow
 import kotlinx.coroutines.flow.StateFlow
 
+/**
+ * Botões de volume: na aba Ao vivo passam os slides (▲ próximo, ▼ anterior).
+ * Quem estiver na tela liga o [handler]; sem ele o volume funciona normal.
+ */
+object VolumeKeys {
+    @Volatile var handler: ((up: Boolean) -> Unit)? = null
+}
+
 class MainActivity : ComponentActivity() {
+    private fun volume(code: Int) =
+        VolumeKeys.handler != null && (code == android.view.KeyEvent.KEYCODE_VOLUME_UP || code == android.view.KeyEvent.KEYCODE_VOLUME_DOWN)
+
+    override fun onKeyDown(keyCode: Int, event: android.view.KeyEvent): Boolean {
+        if (!volume(keyCode)) return super.onKeyDown(keyCode, event)
+        if (event.repeatCount == 0) VolumeKeys.handler?.invoke(keyCode == android.view.KeyEvent.KEYCODE_VOLUME_UP)
+        return true
+    }
+
+    override fun onKeyUp(keyCode: Int, event: android.view.KeyEvent): Boolean =
+        volume(keyCode) || super.onKeyUp(keyCode, event)
+
     override fun onCreate(savedInstanceState: Bundle?) {
         super.onCreate(savedInstanceState)
         setContent {

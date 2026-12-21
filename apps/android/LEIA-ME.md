@@ -5,12 +5,26 @@ App nativo (Kotlin + Jetpack Compose) que controla o Lumen do computador pela re
 ## O que faz
 
 - **Acha o computador sozinho** (mDNS `_lumen._tcp`) ou pelo endereço digitado. Lembra o último.
-- **Ao vivo:** miniatura do telão, Anterior/Próximo (botões grandes), Limpar/Fundo/Logo/Preto,
-  controle do vídeo ou da música (barra, −10/+10 s, tocar/pausar, volume, parar), aviso na tela,
-  cronômetro da pregação e recado ao pregador.
-- **Culto:** a ordem do culto; toque num slide para projetar.
-- **Músicas:** busca; adicionar ao culto ou projetar na hora.
-- **Bíblia:** versão + referência (ex.: `Jo 3:16`, `Sl 23`); escolhe os versículos e projeta.
+- **Abas (pranchas 11b–11e):** Ao vivo, Culto, Bíblia, Mídia e Mais. Cada uma com o título grande
+  no topo, sem barra de ferramentas.
+- **Ao vivo:** nome do culto e atraso da conexão ("● 8 ms"), o que está no ar ("AO VIVO · música ·
+  Coro 4/10"), miniatura do telão, o próximo slide, fichas das partes da música (V1, PC, C…; toque
+  vai direto), Anterior/Próximo grandes (**os botões de volume também passam**: ▲ próximo,
+  ▼ anterior), Limpar/Fundo/Logo/Preto, aviso rápido e o controle do vídeo/música tocando.
+- **Culto:** busca única no topo (música, versículo como "jo 3 16" ou mídia: + adiciona, ▶
+  projeta) e a ordem do culto com a cor de cada tipo; o item no ar fica em vermelho ("agora").
+  Toque abre os slides.
+- **Bíblia:** digita a referência e o app já entende ("jo 3 16" → João 3:16); fichas das versões,
+  versículos (toque escolhe, outro toque faz o trecho), Prévia ou Projetar e os recentes.
+- **Cenas (prancha 11l):** aparece no lugar de Bíblia quando alguma saída usa cenas. Prévia e No ar
+  com a câmera de verdade, Transição/Corte e o ajuste rápido (11m): layout, câmera da vaga, legenda.
+  A Bíblia continua em *Mais*.
+- **Interativos (em Mais):** contagem regressiva de 5/10/15/30 min e controle do quiz (Resposta,
+  Ranking, Próxima) e do sorteio montados no computador.
+- **Apresentações:** slides importados de PowerPoint/PDF aparecem como imagem na miniatura do telão.
+- **Mais:** cronômetro da pregação (iniciar/pausar, meta, zerar), Telas (usar este aparelho como
+  tela: função, manter ligada, paisagem, brilho máximo), Mensagem ao pregador, Câmera do celular e
+  Trocar de computador.
 - **Mídia › Do celular:** fotos, vídeos e músicas deste aparelho (pede permissão para ler a
   galeria; no Android 14 dá para liberar só algumas). Tocar envia e projeta na hora; segurar
   seleciona vários ("+ Ao culto" / "Projetar agora"). ✓ verde = o computador já tem (mesmo nome e

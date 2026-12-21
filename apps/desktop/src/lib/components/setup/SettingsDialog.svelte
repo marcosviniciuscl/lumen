@@ -11,9 +11,10 @@
   import StepScreens from "./StepScreens.svelte";
   import StepBible from "./StepBible.svelte";
   import StepPhone from "./StepPhone.svelte";
+  import StepAdvanced from "./StepAdvanced.svelte";
   import WallpaperPicker from "./WallpaperPicker.svelte";
 
-  type Tab = "general" | "perf" | "screens" | "bible" | "phone";
+  type Tab = "general" | "perf" | "screens" | "bible" | "phone" | "advanced";
   let { onclose, onwizard, tab: initial = "general" }: { onclose: () => void; onwizard: () => void; tab?: Tab } = $props();
 
   // svelte-ignore state_referenced_locally
@@ -35,6 +36,7 @@
     { id: "screens", icon: "monitor", label: "Telão" },
     { id: "bible", icon: "book", label: "Bíblia" },
     { id: "phone", icon: "wifi", label: "Celular" },
+    { id: "advanced", icon: "settings", label: "Avançado" },
   ];
 
   onMount(() => dialog?.showModal());
@@ -84,6 +86,7 @@
       {:else if tab === "perf"}<StepPerformance bind:perf />
       {:else if tab === "screens"}<StepScreens bind:general /><div class="gap"></div><WallpaperPicker bind:value={wallpaper} />
       {:else if tab === "bible"}<StepBible />
+      {:else if tab === "advanced"}<StepAdvanced bind:general bind:perf />
       {:else}<StepPhone bind:general />{/if}
     </div>
     <footer>

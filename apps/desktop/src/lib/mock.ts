@@ -2,6 +2,8 @@
 // sem o Tauri. Serve só para desenvolver e revisar telas: o comportamento
 // de verdade está em crates/lumen-core (Rust).
 import type { Command, GeneralSettings, LiveState, MediaFilter, MediaItem, MediaKind, OutputConfig, ServiceItem, Slide, Song, SongSummary } from "./api";
+import { applySceneCommand, defaultSceneSet, fillSlots, runAutos } from "./scenes";
+import { applyInteractive, emptyInteractive } from "./interactive";
 import { timerElapsed } from "./api";
 import { classifyGpu, recommend, type PerfSettings } from "./perf";
 
@@ -46,7 +48,9 @@ let state: LiveState = {
   // Na demonstração há um celular "conectado" (sem imagem de verdade).
   cameras: [{ id: "demo", name: "Celular (demonstração)" }],
   live_camera: null,
-  scene: { layout: "projection", camera: null },
+  scene_set: JSON.parse(localStorage.getItem("lumen-demo-scenes") ?? "null") ?? defaultSceneSet(),
+  buses: [],
+  interactive: emptyInteractive(),
   mode: "normal",
   wallpaper: JSON.parse(localStorage.getItem("lumen-demo-wallpaper") ?? "null") ?? { type: "gradient", from: "#141B3A", to: "#3B1F52" },
   transition: "fade", transition_ms: 300, alert: null,
@@ -57,6 +61,8 @@ let state: LiveState = {
     stats: { slides: 0, songs: 0, verses: 0, videos: 0, alerts: 0, worship_ms: 0, worship_since: null },
   },
 };
+
+fillSlots(state);
 
 // ---------- Saídas (modo demonstração) ----------
 const OUTPUTS_KEY = "lumen-demo-outputs";
@@ -131,6 +137,7 @@ function publish() {
   const ws = state.stage.stats;
   if (singing && ws.worship_since == null) ws.worship_since = Date.now();
   if (!singing && ws.worship_since != null) { ws.worship_ms += Date.now() - ws.worship_since; ws.worship_since = null; }
+  fillSlots(state);
   state.revision++;
   state = structuredClone(state);
   listeners.forEach((l) => l(state));
@@ -221,6 +228,22 @@ function goLive(item: ServiceItem, slide: number) {
 }
 
 function apply(cmd: Command) {
+  const before = structuredClone(state);
+  if (applyInteractive(state.interactive, cmd)) {
+    publish();
+    return;
+  }
+  if (applySceneCommand(state, cmd)) {
+    localStorage.setItem("lumen-demo-scenes", JSON.stringify(state.scene_set));
+    publish();
+    return;
+  }
+  applyOther(cmd);
+  runAutos(before, state);
+  publish();
+}
+
+function applyOther(cmd: Command) {
   const items = state.service.items;
   const get = (id: string) => {
     const it = items.find((i) => i.id === id);
@@ -230,6 +253,7 @@ function apply(cmd: Command) {
   switch (cmd.type) {
     case "add_song": items.push(songItem(cmd.song_id)); break;
     case "add_text": items.push({ id: uid(), kind: "text", title: cmd.title, subtitle: "", slides: toSlides(cmd.text) }); break;
+    case "add_presentation": items.push({ id: uid(), kind: "presentation", title: cmd.title, subtitle: `${cmd.slides.length} slides`, slides: cmd.slides }); break;
     case "add_bible": throw new Error("Bíblia não disponível no modo demonstração");
     case "refresh_song":
       for (const it of items.filter((i) => i.source === String(cmd.song_id))) {
@@ -282,9 +306,6 @@ function apply(cmd: Command) {
       if (state.mode !== "black") state.mode = "normal";
       break;
     case "hide_camera": state.live_camera = null; break;
-    case "set_scene":
-      state.scene = { layout: cmd.layout, camera: cmd.camera ?? state.scene.camera ?? state.cameras[0]?.id ?? null };
-      break;
     case "stop_audio": state.live_audio = null; state.live_audio_item = null; break;
     case "set_wallpaper": state.wallpaper = cmd.wallpaper; localStorage.setItem("lumen-demo-wallpaper", JSON.stringify(cmd.wallpaper)); break;
     case "clear_live": state.live = null; state.live_media = null; state.live_media_item = null; state.live_camera = null; if (state.mode !== "black") state.mode = "normal"; break;
@@ -333,7 +354,6 @@ function apply(cmd: Command) {
       break;
     }
   }
-  publish();
 }
 
 const norm = (s: string) => s.normalize("NFD").replace(/\p{Diacritic}/gu, "").toLowerCase();

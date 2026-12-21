@@ -9,7 +9,7 @@
 //! `s <cena>` (projection, camera, camera_caption, caption, side_by_side, pip).
 //! Já cria a saída "Transmissão" (`#/output/obs`), que segue as cenas.
 //! Imprime um token de aparelho pareado, para testar envio de arquivos e câmera.
-use lumen_core::{stage, Command, Db, Engine, OutputConfig, OutputMode, Pairing, SceneLayout, Song};
+use lumen_core::{stage, Command, Db, Engine, OutputConfig, OutputMode, Pairing, Song};
 use lumen_server::{Asset, AssetFn, Config};
 use std::{path::PathBuf, sync::Arc};
 
@@ -78,9 +78,7 @@ async fn main() -> anyhow::Result<()> {
             ("a", t) => Some(Command::ShowAlert { text: t.into() }),
             ("c", _) => engine.snapshot().cameras.first().map(|c| Command::ShowCamera { id: c.id.clone() }),
             ("h", _) => Some(Command::HideCamera),
-            ("s", l) => serde_json::from_value::<SceneLayout>(serde_json::json!(l))
-                .ok()
-                .map(|layout| Command::SetScene { layout, camera: None }),
+            ("s", id) => Some(Command::SceneProgram { output: "transmissao".into(), scene: id.into() }),
             _ => None,
         };
         if let Some(c) = cmd {

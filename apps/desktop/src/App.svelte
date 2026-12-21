@@ -6,14 +6,17 @@
   import Output from "./lib/components/Output.svelte";
   import Identify from "./lib/components/Identify.svelte";
   import NetPicker from "./lib/components/NetPicker.svelte";
+  import Overlay from "./lib/components/Overlay.svelte";
   import { inNet } from "./lib/api";
 
   // A mesma aplicação web serve a janela do operador e as de saída:
   // #/output (telão principal), #/output/<id> (outras telas), #/identify/<n>.
   const hash = location.hash;
+  // Letra para o OBS (fonte Navegador): /overlay/letra ou #/overlay.
+  const overlay = location.pathname.startsWith("/overlay") || hash.startsWith("#/overlay");
   // Tela pela rede sem escolher qual: página de escolha.
-  const picker = inNet && !hash.startsWith("#/output");
-  const isOutput = hash.startsWith("#/output") || picker;
+  const picker = inNet && !hash.startsWith("#/output") && !overlay;
+  const isOutput = hash.startsWith("#/output") || picker || overlay;
   const outputId = hash.match(/^#\/output\/([^/?]+)/)?.[1] ?? "main";
   const identify = hash.match(/^#\/identify\/(\d+)(?:\?name=(.*))?/);
 
@@ -35,6 +38,8 @@
 
 {#if identify}
   <Identify n={identify[1]} name={decodeURIComponent(identify[2] ?? "")} />
+{:else if overlay}
+  <Overlay />
 {:else if picker}
   <NetPicker />
 {:else if isOutput}

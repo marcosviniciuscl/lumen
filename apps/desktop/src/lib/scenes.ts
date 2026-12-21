@@ -1,0 +1,209 @@
+// Cenas: tipos (iguais aos do núcleo em Rust) e a mesma lógica para o modo
+// demonstração do navegador. Ver crates/lumen-core/src/scenes.rs.
+import type { LiveState } from "./api";
+
+export const SLOTS = 3;
+
+export type LayerKind =
+  | { type: "camera"; slot: number }
+  | { type: "projection" }
+  | { type: "caption" }
+  | { type: "name" }
+  | { type: "logo" }
+  | { type: "background" };
+export type Fit = "fill" | "fit" | "crop";
+export type Strength = "none" | "soft" | "strong";
+export type Enter = "none" | "fade" | "slide_left" | "slide_up";
+export type Layer = LayerKind & {
+  id: string;
+  x: number;
+  y: number;
+  w: number;
+  h: number;
+  visible: boolean;
+  fit: Fit;
+  radius: number;
+  border: Strength;
+  shadow: Strength;
+  mirror: boolean;
+  enter: Enter;
+  enter_ms: number;
+};
+export type Trigger = "bible" | "song" | "video" | "black";
+export type Auto = { on: Trigger; output: string };
+export type SceneDef = { id: string; name: string; layers: Layer[]; auto: Auto[]; template: string | null };
+export type SceneSet = { scenes: SceneDef[]; slots: (string | null)[]; speaker: string };
+export type Bus = { output: string; program: string; preview: string; transition_ms: number; last_ms: number };
+
+export type SceneCommand =
+  | { type: "scene_preview"; output: string; scene: string }
+  | { type: "scene_program"; output: string; scene: string }
+  | { type: "scene_take"; output: string; cut?: boolean }
+  | { type: "set_scene_transition"; output: string; ms: number }
+  | { type: "save_scene"; scene: SceneDef }
+  | { type: "delete_scene"; id: string }
+  | { type: "move_scene"; id: string; to: number }
+  | { type: "restore_scene"; id: string }
+  | { type: "set_camera_slot"; slot: number; camera: string | null }
+  | { type: "set_speaker"; name: string };
+
+export const layerLabel: Record<LayerKind["type"], string> = {
+  camera: "Câmera",
+  projection: "Projeção",
+  caption: "Legenda",
+  name: "Nome do pregador",
+  logo: "Logo",
+  background: "Fundo",
+};
+export const slotLabel = (slot: number) => (slot === 0 ? "Câmera principal" : `Câmera ${slot + 1}`);
+export const layerTitle = (l: LayerKind) => (l.type === "camera" ? slotLabel(l.slot) : layerLabel[l.type]);
+export const triggerLabel: Record<Trigger, string> = { bible: "projetar Bíblia", song: "projetar música", video: "tocar vídeo", black: "tela preta" };
+
+export function layer(id: string, kind: LayerKind, x: number, y: number, w: number, h: number, extra: Partial<Layer> = {}): Layer {
+  return {
+    ...kind, id, x, y, w, h, visible: true, fit: "fill", radius: 0, border: "none", shadow: "none", mirror: false,
+    enter: "none", enter_ms: 400, ...extra,
+  } as Layer;
+}
+
+const nameTag = (x: number, y: number) => layer("nome", { type: "name" }, x, y, 34, 9, { enter: "slide_left" });
+
+/** Modelos que já vêm no Lumen (iguais aos do núcleo). */
+export function templates(): SceneDef[] {
+  const cam = (slot: number): LayerKind => ({ type: "camera", slot });
+  const def = (id: string, name: string, layers: Layer[]): SceneDef => ({ id, name, layers, auto: [], template: id });
+  return [
+    def("projecao", "Só projeção", [layer("projecao", { type: "projection" }, 0, 0, 100, 100)]),
+    def("pastor-projecao", "Pastor + projeção", [
+      layer("fundo", { type: "background" }, 0, 0, 100, 100),
+      layer("camera", cam(0), 2, 26.5, 47, 47, { radius: 16, shadow: "soft" }),
+      layer("projecao", { type: "projection" }, 51, 26.5, 47, 47, { radius: 16, shadow: "soft" }),
+      nameTag(3.5, 62),
+    ]),
+    def("pastor", "Pastor", [layer("camera", cam(0), 0, 0, 100, 100), nameTag(4, 80)]),
+    def("camera-2", "Câmera lá fora", [layer("camera", cam(1), 0, 0, 100, 100)]),
+    def("projecao-canto", "Projeção + pastor no canto", [
+      layer("projecao", { type: "projection" }, 0, 0, 100, 100),
+      layer("camera", cam(0), 71, 69, 26, 26, { radius: 14, shadow: "strong" }),
+    ]),
+    def("louvor", "Louvor (celular)", [
+      layer("camera", cam(2), 0, 0, 100, 100),
+      layer("legenda", { type: "caption" }, 6, 76, 88, 17),
+    ]),
+    def("logo", "Logo / intervalo", [layer("logo", { type: "logo" }, 0, 0, 100, 100)]),
+  ];
+}
+
+export const defaultSceneSet = (): SceneSet => ({ scenes: templates(), slots: Array(SLOTS).fill(null), speaker: "" });
+
+/** Prévia/ar da saída (ar = primeira cena quando nunca mexeram). */
+export function busOf(s: Pick<LiveState, "buses" | "scene_set">, output: string): Bus {
+  const found = s.buses.find((b) => b.output === output);
+  if (found) return found;
+  const first = s.scene_set.scenes[0]?.id ?? "";
+  return { output, program: first, preview: s.scene_set.scenes[1]?.id ?? first, transition_ms: 500, last_ms: 0 };
+}
+
+// ---------- Lógica para a demonstração (o computador usa o núcleo) ----------
+
+function bus(s: LiveState, output: string): Bus {
+  let b = s.buses.find((x) => x.output === output);
+  if (!b) {
+    b = busOf(s, output);
+    s.buses.push(b);
+  }
+  return b;
+}
+
+function onAir(b: Bus, scene: string) {
+  if (b.program === scene) return;
+  b.preview = b.program;
+  b.program = scene;
+  b.last_ms = b.transition_ms;
+}
+
+const clamp = (v: number, a: number, b: number) => Math.min(b, Math.max(a, v));
+
+/** Aplica um comando de cena. `false` se não for de cena. */
+export function applySceneCommand(s: LiveState, cmd: { type: string } & Record<string, any>): boolean {
+  const set = s.scene_set;
+  const need = (id: string) => {
+    if (!set.scenes.some((x) => x.id === id)) throw new Error(`cena ${id} não encontrada`);
+  };
+  const c = cmd as SceneCommand;
+  switch (c.type) {
+    case "scene_preview": need(c.scene); bus(s, c.output).preview = c.scene; return true;
+    case "scene_program": need(c.scene); onAir(bus(s, c.output), c.scene); return true;
+    case "scene_take": {
+      const b = bus(s, c.output);
+      [b.program, b.preview] = [b.preview, b.program];
+      b.last_ms = c.cut ? 0 : b.transition_ms;
+      return true;
+    }
+    case "set_scene_transition": bus(s, c.output).transition_ms = clamp(c.ms, 0, 5000); return true;
+    case "save_scene": {
+      const sc = structuredClone(c.scene);
+      sc.name = sc.name.trim().slice(0, 60);
+      if (!sc.name) throw new Error("dê um nome à cena");
+      for (const l of sc.layers) {
+        l.w = clamp(l.w, 1, 200); l.h = clamp(l.h, 1, 200);
+        if (l.type === "camera") l.slot = clamp(l.slot, 0, SLOTS - 1);
+      }
+      const i = set.scenes.findIndex((x) => x.id === sc.id);
+      if (i >= 0) set.scenes[i] = sc;
+      else set.scenes.push(sc);
+      return true;
+    }
+    case "delete_scene": {
+      if (set.scenes.length <= 1) throw new Error("precisa ficar pelo menos uma cena");
+      set.scenes = set.scenes.filter((x) => x.id !== c.id);
+      for (const b of s.buses) {
+        if (b.program === c.id) b.program = set.scenes[0].id;
+        if (b.preview === c.id) b.preview = set.scenes[0].id;
+      }
+      return true;
+    }
+    case "move_scene": {
+      const i = set.scenes.findIndex((x) => x.id === c.id);
+      if (i < 0) throw new Error("cena não encontrada");
+      const [sc] = set.scenes.splice(i, 1);
+      set.scenes.splice(Math.min(c.to, set.scenes.length), 0, sc);
+      return true;
+    }
+    case "restore_scene": {
+      const cur = set.scenes.find((x) => x.id === c.id);
+      const t = cur?.template && templates().find((x) => x.id === cur.template);
+      if (!cur || !t) throw new Error("esta cena não veio de um modelo");
+      Object.assign(cur, { ...t, id: cur.id, auto: cur.auto });
+      return true;
+    }
+    case "set_camera_slot": set.slots[c.slot] = c.camera; return true;
+    case "set_speaker": set.speaker = c.name.trim().slice(0, 60); return true;
+  }
+  return false;
+}
+
+/** Cenas automáticas ao projetar Bíblia/música/vídeo ou ir ao preto. */
+export function runAutos(before: LiveState, s: LiveState) {
+  let t: Trigger | null = null;
+  if (s.mode === "black" && before.mode !== "black") t = "black";
+  else {
+    const now = s.live?.item ?? s.live_media_item;
+    const was = before.live?.item ?? before.live_media_item;
+    if (now && now !== was) {
+      const k = s.service.items.find((i) => i.id === now)?.kind;
+      t = k === "bible" ? "bible" : k === "song" ? "song" : k === "video" ? "video" : null;
+    }
+  }
+  if (!t) return;
+  for (const sc of s.scene_set.scenes) for (const a of sc.auto) if (a.on === t) onAir(bus(s, a.output), sc.id);
+}
+
+/** Câmera nova ocupa a primeira vaga livre. */
+export function fillSlots(s: LiveState) {
+  for (const c of s.cameras) {
+    if (s.scene_set.slots.includes(c.id)) continue;
+    const free = s.scene_set.slots.indexOf(null);
+    if (free >= 0) s.scene_set.slots[free] = c.id;
+  }
+}

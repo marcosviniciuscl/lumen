@@ -169,20 +169,55 @@ navegador, sem instalar nada:
   instalar. Para pôr uma versão nova no computador: `scripts/android-app.sh` (detalhes no
   `apps/android/LEIA-ME.md`).
 
-### Cenas e transmissão (Fase 4a)
+### Cenas (pranchas 14 e 15)
 
-- **Tela Cenas** (menu da esquerda): escolhe o que vai para a transmissão: *Projeção*, *Câmera*,
-  *Câmera + legenda* (letra/versículo numa faixa embaixo), *Lado a lado*, *Projeção + câmera*
-  (câmera pequena no canto) ou *Só legenda* (para pôr por cima de outra câmera no OBS). Alt + 1 a 6.
-- Só as saídas marcadas **Segue as cenas** mudam; o telão da igreja continua só com a projeção.
-  "Telas e saídas › Transmissão" cria uma saída pela rede já marcada; no OBS, use o endereço dela
-  numa fonte *Navegador* (1920×1080). Com **Fundo transparente**, o que não tem imagem fica
-  transparente no OBS.
+- **Tela Cenas** (menu da esquerda): cada saída marcada **Usar cenas neste telão** tem *Prévia* e
+  *No ar*. Clique numa cena = prévia; duplo clique = direto ao ar; **Corte** ou **Transição** (com
+  duração) troca. Teclas 1–9 = prévia, Alt + número = ao ar. Arraste para reordenar.
+- **Modelos prontos:** Projeção, Pregador + projeção, Pregador, Câmera 2, Projeção + câmera no canto,
+  Louvor e Logo. *Editar* abre o editor: camadas (câmera, projeção, legenda, nome do pregador, logo,
+  fundo) arrastando no quadro 1920×1080, com guias, cantos arredondados, borda, sombra, espelhar,
+  animação de entrada, Ctrl+Z, "Salvar como novo modelo" e "Restaurar modelo".
+- **Fontes:** as câmeras ocupam vagas (Câmera 1, 2, 3); câmera nova entra na primeira vaga livre.
+  Trocar a câmera da vaga muda todas as cenas que a usam.
+- **Automação:** cada cena pode entrar sozinha ao projetar Bíblia, música, vídeo ou tela preta.
 - **Câmeras:** as dos celulares (app) e as **deste computador**: webcam ou placa de captura
-  HDMI-USB (para uma filmadora), lidas pelo **ffmpeg** (`sudo apt install ffmpeg` no Linux). Se a
-  câmera da cena desconectar, a transmissão mostra a projeção até ela voltar.
-- O servidor da porta 7070 agora fica sempre ligado; com o controle pelo celular desligado, ele só
-  atende este computador (as janelas usam para mostrar as câmeras).
+  HDMI-USB, lidas pelo **ffmpeg** (`sudo apt install ffmpeg` no Linux).
+- No celular, a aba **Cenas** aparece quando alguma saída usa cenas: prévia/ar, Transição/Corte e
+  ajuste rápido (layout, câmera da vaga).
+
+### Transmissão (prancha 08)
+
+- **Letra por cima da câmera no OBS:** fonte *Navegador* com `http://<ip>:7070/overlay/letra`
+  (1920×1080, fundo transparente). Estilos: `?estilo=faixa|legenda|centro|canto`; `&nome=1` mostra o
+  nome do pregador quando não há letra.
+- **Controle do OBS** (obs-websocket 5, já vem no OBS 28+): endereço e senha; troca cena do OBS
+  sozinho ao projetar vídeo, Bíblia, música ou tela preta; botões Transmitir e Gravar.
+- **Transmitir direto (sem OBS):** o ffmpeg grava a tela escolhida (o telão ou uma saída de cenas) e o
+  **som da mesa** (entrada de áudio) e manda por RTMP para YouTube/Facebook. Informe servidor e chave.
+- **NDI:** ainda não. Para vMix/Resolume, use o endereço do overlay (navegador).
+
+### Interativos (prancha 10)
+
+- **Contagem regressiva** antes do culto (minutos ou horário, título e subtítulo).
+- **Quiz bíblico:** perguntas com 4 alternativas; a igreja vota pelo celular, **sem instalar nada**:
+  QR no telão abre `http://<ip>:7070/quiz`. Pontos por acerto e rapidez; ranking no telão.
+- **Sorteio** de nomes ou números (sem repetir, se quiser).
+- No app Android, *Mais › Interativos*: contagem rápida e controle do quiz/sorteio.
+
+### Importar apresentações (prancha 09)
+
+- PowerPoint (.pptx/.ppt), Keynote, Impress (.odp) e PDF. Cada slide vira **imagem** (fiel ao
+  original) ou **texto** (usa as cores e fontes do Lumen). Precisa do **LibreOffice** e do
+  **poppler-utils** (`sudo apt install libreoffice-impress poppler-utils`). Clique num slide para
+  deixá-lo de fora; *Adicionar ao culto*.
+
+### Plugins e ajustes avançados (pranchas 04 e 13)
+
+- **Plugins:** liga/desliga os módulos incluídos (Cenas, Transmissão, Importar, Interativos,
+  Controle pelo celular); desligado só sai do menu. Plugins de terceiros (WASM) ainda são proposta.
+- **Ajustes › Avançado:** diagnóstico (rede, aparelhos, monitores), configuração inteira em texto
+  (JSON) para editar, exportar e restaurar padrões.
 
 Referências de desenho: `docs/design/` (PNG de todas as telas do Penpot).
 - **Linux:** precisa dos plugins do GStreamer (`gstreamer1.0-plugins-good`, `-bad`, `-libav`).
@@ -229,7 +264,7 @@ o aviso de licença fica embaixo da tela da Bíblia.
 - [x] **Fase 2a:** vídeos, imagens e fundos (biblioteca, controles, sincronia, modo leve)
 - [x] **Fase 2b:** várias saídas (telão, retorno do pregador, retorno técnico)
 - [x] **Fase 2c:** telas pela rede (TV / navegador / celular / OBS)
-- [ ] NDI (Fase 4b) e Chromecast (em estudo)
+- [ ] NDI e Chromecast (em estudo)
 - [x] **Fase 3a:** app Android (`apps/android`): controle remoto completo e usar o celular como tela
 - [x] Pareamento de celulares por código (Ajustes › Celular)
 - [x] **Fase 3b:** app Android: enviar fotos, vídeos e músicas do celular; câmera do celular ao vivo no telão
@@ -237,10 +272,11 @@ o aviso de licença fica embaixo da tela da Bíblia.
 - [x] **Fase 4a:** cenas (câmera, câmera + legenda, lado a lado, picture-in-picture, só legenda), câmeras do
   computador (webcam/placa de captura via ffmpeg) e de celular, saída de transmissão para o OBS
 - [x] App Android se atualiza pelo Lumen do computador (QR para instalar em Ajustes › Celular)
-- [ ] **Fase 4b:** NDI, transmitir direto (RTMP para YouTube/Facebook), som da mesa na transmissão,
-  trocar cena pelo celular
-- [ ] **Fase 5:** importar PowerPoint/PDF, quiz bíblico, sorteio, contagem regressiva
-- [ ] **Fase 6:** configurações completas (básico/avançado), plugins (WebAssembly)
+- [x] **Fase 4b:** cenas no padrão dos programas de transmissão (prévia/ar, editor, vagas de câmera,
+  automação), controle do OBS, overlay de letra, transmitir direto por RTMP com som da mesa
+- [x] **Fase 5:** importar PowerPoint/PDF, quiz bíblico com votação pelo navegador, sorteio, contagem regressiva
+- [x] **Fase 6:** ajustes avançados, tela de plugins (módulos incluídos)
+- [ ] Plugins de terceiros (WebAssembly), NDI, chroma key e desfoque de fundo nas cenas, funções por aparelho
 
 O design de todas as telas está no Penpot.
 

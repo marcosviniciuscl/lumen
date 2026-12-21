@@ -1,0 +1,272 @@
+# AGENTS.md: guia para agentes (e pessoas) que trabalham no Lumen
+
+O Lumen é um programa de apresentação para igrejas (letras, Bíblia, vídeos, telões, cenas de
+transmissão), parecido com o Holyrics. Tem o programa do computador e um app Android que serve de
+controle remoto e de tela extra. O repositório é público, com licença MIT:
+https://github.com/marcosviniciuscl/lumen
+
+## Regras do projeto (leia antes de tudo)
+
+- **Idioma:** tudo em **português do Brasil**. Isso vale para a interface, os comentários no código,
+  as mensagens de erro, a documentação e as mensagens de commit. Os nomes de código (funções, tipos,
+  campos) ficam em inglês.
+- **Siga o design:** cada tela tem uma prancha do Penpot exportada em `docs/design/*.png`. Antes de
+  criar ou mudar uma tela, abra a prancha e copie o layout, os textos e as cores. O número de cada
+  prancha está na seção [Pranchas de design](#pranchas-de-design-docsdesign). O que ficar diferente
+  do design deve ser dito ao usuário.
+- **Bíblias com direitos autorais nunca entram no repositório.** O arquivo `biblia_13V.sql` existe só
+  na máquina do desenvolvedor e está no `.gitignore`. Só as versões de domínio público vão embutidas
+  (`crates/lumen-core/src/builtin.rs`).
+- **Segredos nunca entram no repositório:** `apps/android/keystore.properties`, `*.jks`,
+  `*.keystore` e `local.properties` (já estão no `.gitignore` do Android).
+- **Sem `sudo`.** Se faltar um pacote do sistema, diga ao usuário qual comando ele deve rodar.
+- Commit e push só quando o usuário pedir. As mensagens de commit são em pt-BR.
+- Programa para leigos: escreva textos curtos e diretos, sem jargão. Os padrões devem funcionar
+  sem configurar nada.
+
+## Estrutura
+
+```
+crates/lumen-core/      Núcleo em Rust: estado ao vivo, comandos, banco SQLite, Bíblia, músicas,
+                        cenas, interativos, pareamento, perfis de desempenho
+crates/lumen-server/    Servidor HTTP/WebSocket (axum), porta 7070: app Android, telas pela rede,
+                        overlay do OBS, página de votação do quiz
+  examples/demo.rs      Servidor de demonstração sem interface (para testar o Android)
+apps/desktop/           Programa do computador: Tauri 2 + Svelte 5 + TypeScript (Vite)
+  src-tauri/src/        Lado Rust do app (comandos Tauri)
+  src/lib/              Interface: api.ts, live.svelte.ts, mock.ts, components/
+apps/android/           App Android em Kotlin + Jetpack Compose (pacote app.lumen.remote)
+docs/design/            PNGs das pranchas do Penpot (a referência visual)
+scripts/android-app.sh  Compila o APK e o copia para apps/desktop/src-tauri/android/
+```
+
+### Núcleo (`crates/lumen-core`)
+
+- `engine.rs`: o `Engine` guarda o `LiveState` e aplica os `Command`.
+  - `apply()` clona o estado, aplica o comando, roda as automações de cena e persiste.
+  - Se o comando falhar, o estado volta ao que era antes.
+  - Cada novo estado é transmitido a todas as janelas e aparelhos.
+- `model.rs`: os tipos que trafegam entre as partes (`LiveState`, `ServiceItem`, `Slide`,
+  `OutputConfig`…). O serde usa `snake_case`.
+- `scenes.rs`: cenas por camadas, com posição em % de um quadro 1920×1080.
+  - Camadas: câmera, projeção, legenda, nome, logo e fundo.
+  - Câmeras ocupam vagas (`SLOTS = 3`).
+  - Cada saída tem um `Bus` com prévia, no ar e transição.
+  - Existem modelos prontos (`templates()`) e automações (Bíblia, música, vídeo, tela preta).
+  - As cenas ficam salvas na chave `"scenes"` das configurações.
+- `interactive.rs`: contagem regressiva, quiz (pontos de 500 a 1000 por rapidez, aplicados ao
+  revelar) e sorteio (aleatoriedade vinda dos bytes de um uuid v4).
+- `db.rs` e `settings.rs`: SQLite (rusqlite com `bundled`) e configurações.
+- `bible.rs`, `reference.rs` e `mysql_bible.rs`:
+  - leitura de referências como "jo 3 16" e "1co 13";
+  - importação de .sql (formato `versoes`/`livros`/`versiculos`) e de .json.
+- `song.rs`: letras com `[Verso 1]`, `[Coro]`…; uma linha em branco começa um novo slide.
+- `perf.rs`: perfis de desempenho (leve, equilibrado, completo). O espelho em TypeScript é
+  `apps/desktop/src/lib/perf.ts`.
+- `pairing.rs`: PIN e aparelhos autorizados.
+
+### Servidor (`crates/lumen-server`, porta 7070)
+
+- WebSocket de estado e comandos para o app Android e as telas pela rede.
+- Câmeras:
+  - `/camera/...`: o celular envia JPEG;
+  - `/camera/watch`: as janelas assistem.
+- Mídia: envio de arquivos do celular e miniaturas.
+- Quiz:
+  - `/quiz`: página de votação (`quiz.html`);
+  - `/quiz/state`: estado sem a resposta certa até a revelação;
+  - `/quiz/qr.svg` e `/quiz/vote`.
+- O app Android para instalar e atualizar (QR em Ajustes › Celular).
+- Qualquer outro caminho serve a interface web (fallback `index.html`). Por isso `/overlay/letra`
+  e `#/output/<id>` funcionam pelo navegador.
+- O servidor fica sempre ligado. Com o controle pelo celular desligado, só atende este computador.
+
+### Programa do computador (`apps/desktop`)
+
+- `src/lib/api.ts`: único ponto de contato com o "backend". Tem três modos:
+  - **`inTauri`**: dentro do app, chama os comandos Tauri;
+  - **`inNet`**: interface servida pela porta 7070 e aberta num navegador (TV, outro PC, OBS);
+  - **demonstração**: `npm run dev` num navegador comum. Usa `mock.ts`, que **reproduz a lógica do
+    núcleo** em TypeScript (`applySceneCommand`, `runAutos`, `fillSlots` em `scenes.ts`;
+    `applyInteractive` em `interactive.ts`). Ao mudar um comando no Rust, atualize o mock.
+- Roteamento em `App.svelte`:
+  - `#/output` e `#/output/<id>`: telas de saída;
+  - `#/identify/<n>`: identificar monitor;
+  - `/overlay/letra`: letra para o OBS;
+  - qualquer outro: o operador (`Operator.svelte`).
+- Telas principais (`src/lib/components`):
+
+  | Componente | O que é | Prancha |
+  |---|---|---|
+  | `SongsView`, `BibleView`, `MediaView` | bibliotecas | — |
+  | `ScenesView`, `SceneEditor` | cenas | 14, 15 |
+  | `InteractiveView` | interativos | 10 |
+  | `ImportView` | importar | 09 |
+  | `TransmissionView` | transmissão | 08 |
+  | `PluginsView` | plugins | 04 |
+  | `ScreensView` | telas e saídas | — |
+  | `setup/SettingsDialog` | ajustes; aba Avançado em `StepAdvanced`, prancha 13b | 13b |
+  | `setup/SetupWizard` | assistente inicial | — |
+
+- Desenho das saídas:
+  - `LiveOutput` desenha cada saída;
+  - com `cfg.scenes`, usa `SceneRender` sobre o programa do bus;
+  - sem cenas, usa `SlideView` + `InteractiveScreen`.
+- `src-tauri/src`:
+  - `main.rs`: comandos e janelas;
+  - `screens.rs`: monitores e telas, mais `qr_svg`;
+  - `capture.rs`: webcams e placas de captura via ffmpeg;
+  - `media.rs`: biblioteca;
+  - `hardware.rs`: detecção de placa de vídeo;
+  - `present.rs`: PowerPoint/PDF, via LibreOffice headless e `pdftoppm`/`pdftotext`;
+  - `stream.rs`: transmissão RTMP direta via ffmpeg, entradas de áudio e detecção do NDI.
+- O controle do OBS (obs-websocket 5) roda no front: `src/lib/obs.svelte.ts`.
+- `modules.svelte.ts`: módulos ligáveis na tela Plugins (desligado = some do menu).
+
+### App Android (`apps/android`)
+
+- Kotlin + Compose, um único módulo `app`, pacote `app.lumen.remote`.
+- Arquivos principais:
+  - `LumenClient.kt`: WebSocket e envio de comandos com `cmd("tipo", "campo" to valor)`;
+  - `Model.kt`: espelho dos tipos do Rust;
+  - `ControlScreen.kt`: abas;
+  - `LiveTab`, `CultoTab`, `BibliaTab`, `ScenesTab` e `MoreTab`: telas;
+  - `ScreenMode.kt`: o celular como tela;
+  - `Ui.kt` e `Widgets.kt`: componentes;
+  - `MainActivity.kt`: as teclas de volume passam slides.
+- **JSON (`LumenJson`):** `snake_case`, `ignoreUnknownKeys`, `explicitNulls = false` e
+  **`encodeDefaults = false`**. Por isso os valores padrão no Kotlin precisam ser **iguais** aos
+  `#[serde(default)]` do Rust. Se forem diferentes, o campo não vai e o Rust assume outro valor.
+- O computador é encontrado por mDNS (`_lumen._tcp`) ou pelo endereço digitado.
+- `versionName` fica em `app/build.gradle.kts`. O `versionCode` é automático: cresce sozinho, ou é
+  fixado com `-PversionCode=N`. Aumente o `versionName` a cada entrega.
+
+## Comandos
+
+Rust (o `cargo` pode não estar no PATH; use `~/.cargo/bin/cargo`):
+
+```bash
+~/.cargo/bin/cargo test --workspace
+```
+
+```bash
+~/.cargo/bin/cargo run -p lumen-server --example demo
+```
+
+Teste real de importação (precisa do LibreOffice instalado):
+
+```bash
+~/.cargo/bin/cargo test -p lumen-desktop -- --include-ignored
+```
+
+Interface do computador:
+
+```bash
+cd apps/desktop && npm install && npx svelte-check
+```
+
+Demonstração no navegador, em http://localhost:1420. No Claude Code, a configuração "lumen-ui" do
+`.claude/launch.json` faz o mesmo.
+
+```bash
+cd apps/desktop && npm run dev
+```
+
+O app completo:
+
+```bash
+cd apps/desktop && npx tauri dev
+```
+
+Build de produção da interface:
+
+```bash
+cd apps/desktop && npx vite build
+```
+
+Android (JDK 21 e SDK em `~/Android/Sdk`):
+
+```bash
+cd apps/android && JAVA_HOME=$(ls -d /usr/lib/jvm/*21* | head -1) ANDROID_HOME=~/Android/Sdk ./gradlew :app:compileDebugKotlin testDebugUnitTest lintDebug
+```
+
+Gerar o APK e colocá-lo junto do programa do computador (assinado se houver `keystore.properties`):
+
+```bash
+JAVA_HOME=$(ls -d /usr/lib/jvm/*21* | head -1) ANDROID_HOME=~/Android/Sdk bash scripts/android-app.sh
+```
+
+**Antes de entregar:** `cargo test --workspace` e `npx svelte-check` sem erros nem avisos. Se mexeu
+no Android, rode também compile, test e lint. O lint tem 9 avisos antigos aceitos (versões de
+dependências, HTTP na rede local, um recurso sem uso). Não crie avisos novos.
+
+## Dependências externas (em tempo de execução)
+
+- **ffmpeg:** câmeras do computador e transmissão RTMP. Pode ser trocado pela variável `LUMEN_FFMPEG`.
+- **LibreOffice** (`libreoffice-impress`) e **poppler-utils:** importar PowerPoint/PDF.
+- **GStreamer** (`gstreamer1.0-plugins-good`, `-bad`, `-libav`): vídeo na WebView no Linux.
+- **NDI Runtime:** só é detectado. O envio NDI ainda não existe.
+
+## Como adicionar um comando novo
+
+1. Rust: adicione a variante em `Command` (`crates/lumen-core/src/engine.rs`, com serde `tag = "type"`
+   e `snake_case`). Trate em `apply()` e escreva um teste no mesmo arquivo.
+2. TypeScript: adicione o tipo em `Command` (`apps/desktop/src/lib/api.ts`) e trate em `mock.ts`.
+3. Android: envie com `client.send(cmd("nome_do_comando", "campo" to valor))`. Se o estado ganhou
+   campos, espelhe em `Model.kt` com os mesmos padrões do Rust.
+4. Campos novos no `LiveState` precisam de `#[serde(default)]`, para que estados antigos e clientes
+   desatualizados continuem funcionando.
+
+## Armadilhas conhecidas
+
+- **Svelte 5:**
+  - use `class={[...]}` em vez de `class:`;
+  - não use `{@const}`, que é marcado como obsoleto (use funções ou `$derived`);
+  - para copiar estado `$state`, use `$state.snapshot()` ou clone por JSON. O `structuredClone`
+    falha em proxies.
+- **TypeScript:** o alvo não tem `.at()` (es2022). Use índice.
+- **CSS:** classes genéricas (`name`, `quiz`, `right`…) colidem entre componentes aninhados. Use
+  prefixos (`k-quiz`, `nametag`, `side`).
+- **Barras horizontais em flex:** filhos encolhem e cortam. Use `flex-shrink: 0`.
+- **Demonstração no navegador:**
+  - o assistente inicial cobre a tela enquanto `lumen-demo-general.setup_done` e `lumen-demo-perf`
+    não existem no `localStorage`;
+  - um papel de parede salvo como blob fica inválido depois de recarregar a página.
+- **Android lint:** use `onKeyDown`/`onKeyUp` e não `dispatchKeyEvent` (RestrictedApi). Coloque
+  `modifier` como primeiro parâmetro opcional dos composables.
+
+## Pranchas de design (`docs/design`)
+
+- 00: design system (cores, tipografia, componentes).
+- 01 e 02: operador (Músicas e Bíblia).
+- 03: saída do projetor.
+- 04: Plugins.
+- 05: Telas e saídas.
+- 06: retorno técnico (tela Wi-Fi/HDMI).
+- 07: retorno do pregador.
+- 08: Transmissão (OBS e NDI).
+- 09: Importar PowerPoint/PDF.
+- 10: Interativos (quiz, sorteio, contagem).
+- 11a a 11m: app Android:
+  - 11a: conectar;
+  - 11b a 11e: abas Ao vivo, Culto, Bíblia e Mais;
+  - 11f e 11g: usar como tela;
+  - 11h a 11j: mídia;
+  - 11k: câmera;
+  - 11l: Cenas;
+  - 11m: ajuste rápido de cena.
+- 12: arquitetura de conexão.
+- 13a a 13c: Configurações (básico, avançado e controle remoto).
+- 14: Cenas e câmeras.
+- 15: Editor de cena.
+
+Abra o PNG correspondente antes de mexer numa tela.
+
+## O que ainda não existe (não finja que existe)
+
+- Plugins de terceiros (WASM/JS). A aba Desenvolver mostra só a proposta da API.
+- NDI e Chromecast.
+- Chroma key e desfoque de fundo nas cenas; medidores de áudio das fontes.
+- Funções por aparelho definidas no computador (prancha 13c). Hoje a função é escolhida no celular.
+- Extras do Interativos (fundo da contagem, avisos rotativos, sorteio "presentes no culto") e do
+  Importar (notas do orador, vídeo embutido).

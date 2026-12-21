@@ -72,11 +72,13 @@ fun StagePreview(host: Host, s: LiveState, modifier: Modifier = Modifier) {
         modifier
             .fillMaxWidth()
             .aspectRatio(16f / 9f)
-            .clip(RoundedCornerShape(12.dp))
+            .clip(RoundedCornerShape(20.dp))
             .background(Color.Black)
-            .border(2.dp, C.live, RoundedCornerShape(12.dp)),
+            .border(2.dp, C.live, RoundedCornerShape(20.dp)),
         contentAlignment = Alignment.Center,
     ) {
+        val slideImage = s.liveSlide?.image?.takeIf { s.mode == "normal" }
+        if (slideImage != null) NetImage(mediaUrl(host, slideImage), Modifier.fillMaxSize(), ContentScale.Fit)
         if (showMedia && visual != null) {
             val thumb = if (visual.kind == "image") visual.file else visual.thumb
             NetImage(thumb?.let { mediaUrl(host, it) }, Modifier.fillMaxSize(), ContentScale.Fit)

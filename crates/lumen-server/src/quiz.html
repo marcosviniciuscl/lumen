@@ -1,0 +1,82 @@
+<!doctype html>
+<html lang="pt-BR">
+<meta charset="utf-8">
+<meta name="viewport" content="width=device-width,initial-scale=1">
+<title>Quiz · Lumen</title>
+<style>
+  body { font-family: system-ui, sans-serif; background: #0b0d12; color: #e8eaf0; max-width: 520px; margin: 0 auto; padding: 22px; line-height: 1.4; }
+  h1 { font-size: 22px; margin: 0 0 4px; }
+  .m { color: #8a91a8; font-size: 14px; }
+  .q { font-size: 24px; font-weight: 800; margin: 22px 0 18px; }
+  .k { font-size: 12px; font-weight: 800; letter-spacing: .12em; color: #ffb547; text-transform: uppercase; }
+  button { display: flex; align-items: center; gap: 14px; width: 100%; border: 0; border-radius: 16px; padding: 18px; margin: 0 0 12px;
+    font-size: 20px; font-weight: 700; color: #fff; text-align: left; }
+  button b { width: 34px; height: 34px; border-radius: 10px; background: rgba(0,0,0,.25); display: grid; place-items: center; flex: none; }
+  .o0 { background: #e5484d; } .o1 { background: #3e63dd; } .o2 { background: #f5a524; } .o3 { background: #30a46c; }
+  button:disabled { opacity: .35; }
+  button.mine { opacity: 1; outline: 4px solid #fff; }
+  button.right { opacity: 1; outline: 4px solid #2bd98f; }
+  input { width: 100%; box-sizing: border-box; padding: 16px; border-radius: 14px; border: 1px solid #262b36; background: #12151c; color: #fff; font-size: 18px; }
+  .go { background: #7c5cff; justify-content: center; margin-top: 14px; }
+  .msg { text-align: center; font-size: 18px; margin-top: 18px; }
+  .timer { float: right; font-weight: 800; color: #a08bff; }
+</style>
+<body>
+<div id="app"><p class="m">Conectando…</p></div>
+<script>
+  const app = document.getElementById("app");
+  const voter = localStorage.getItem("lumen-voter") || (crypto.randomUUID ? crypto.randomUUID() : String(Math.random()).slice(2));
+  localStorage.setItem("lumen-voter", voter);
+  let name = localStorage.getItem("lumen-name") || "";
+  let st = null, mine = {}, offset = 0;
+  const esc = (s) => String(s).replace(/[&<>"]/g, (c) => ({ "&": "&amp;", "<": "&lt;", ">": "&gt;", '"': "&quot;" })[c]);
+
+  function render() {
+    if (!name) {
+      app.innerHTML = `<h1>Quiz da igreja</h1><p class="m">Como você quer aparecer no ranking?</p>
+        <input id="n" maxlength="30" placeholder="Seu nome ou da equipe" autofocus><button class="go" id="ok">Entrar</button>`;
+      document.getElementById("ok").onclick = () => {
+        const v = document.getElementById("n").value.trim();
+        if (v) { name = v; localStorage.setItem("lumen-name", v); render(); }
+      };
+      return;
+    }
+    if (!st || !st.question) {
+      app.innerHTML = `<h1>Olá, ${esc(name)}!</h1><p class="msg">Aguardando a próxima pergunta…</p>`;
+      return;
+    }
+    const key = st.index + ":" + st.question;
+    const my = mine[key];
+    const left = Math.max(0, Math.ceil((st.ends_ms - (Date.now() + offset)) / 1000));
+    const open = !st.reveal && left > 0 && my === undefined;
+    app.innerHTML = `<h1>${esc(st.title)}</h1><span class="k">Pergunta ${st.index + 1} de ${st.total}</span>
+      <span class="timer">${st.reveal ? "" : left + " s"}</span>
+      <div class="q">${esc(st.question)}</div>
+      ${st.options.map((o, i) => `<button class="o${i} ${my === i ? "mine" : ""} ${st.reveal && st.correct === i ? "right" : ""}"
+        ${open ? "" : "disabled"} data-i="${i}"><b>${"ABCD"[i]}</b>${esc(o)}</button>`).join("")}
+      <p class="msg">${st.reveal ? (my === st.correct ? "🎉 Você acertou!" : my === undefined ? "Resposta certa: " + "ABCD"[st.correct] : "Não foi dessa vez.")
+        : my !== undefined ? "Resposta enviada. Aguarde…" : left === 0 ? "Tempo esgotado." : ""}</p>`;
+    app.querySelectorAll("button[data-i]").forEach((b) => (b.onclick = () => vote(Number(b.dataset.i), key)));
+  }
+
+  async function vote(option, key) {
+    mine[key] = option;
+    render();
+    const r = await fetch("/quiz/vote", { method: "POST", headers: { "content-type": "application/json" }, body: JSON.stringify({ voter, name, option }) });
+    if (!r.ok) { delete mine[key]; alert(await r.text()); render(); }
+  }
+
+  async function poll() {
+    try {
+      const r = await fetch("/quiz/state", { cache: "no-store" });
+      const s = await r.json();
+      offset = s.now_ms - Date.now();
+      st = s;
+    } catch { st = null; }
+    render();
+  }
+  poll();
+  setInterval(poll, 1000);
+</script>
+</body>
+</html>

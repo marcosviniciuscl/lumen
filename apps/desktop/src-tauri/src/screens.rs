@@ -160,7 +160,7 @@ pub fn network_info(st: State<AppState>) -> NetworkInfo {
     NetworkInfo { running: port.is_some(), base_url, connected, qr }
 }
 
-fn qr_svg(text: &str) -> Option<String> {
+pub fn qr_svg(text: &str) -> Option<String> {
     let code = qrcode::QrCode::new(text).ok()?;
     Some(code.render::<qrcode::render::svg::Color>().min_dimensions(160, 160).quiet_zone(true).build())
 }

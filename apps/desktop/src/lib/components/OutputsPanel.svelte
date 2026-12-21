@@ -66,7 +66,7 @@
       {/if}
     </div>
     <div class="monitor live-m">
-      <SlideView slide={s.live_slide} wallpaper={s.wallpaper} mode={s.mode} alert={s.alert}
+      <SlideView interactive={s.interactive} slide={s.live_slide} wallpaper={s.wallpaper} mode={s.mode} alert={s.alert}
         animate={s.transition === "fade" && live.perf.transitions} durationMs={s.transition_ms}
         effects={live.perf.text_effects} logoText={live.general?.church_name}
         media={s.live_media} camera={s.live_camera} playback={s.playback}

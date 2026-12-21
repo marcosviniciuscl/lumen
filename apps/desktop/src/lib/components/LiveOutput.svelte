@@ -1,39 +1,40 @@
 <script lang="ts">
   // O que uma tela de apresentação mostra agora: o telão (SlideView) ou, se a
-  // saída segue as cenas (transmissão), a cena montada com câmera e legenda.
-  // Usado no telão, nas miniaturas de "Telas e saídas" e na tela Cenas.
-  import type { OutputConfig, Scene } from "../api";
+  // saída segue as cenas, a cena no ar dela, com a transição entre cenas.
+  // Usado no telão e nas miniaturas de "Telas e saídas".
+  import type { OutputConfig } from "../api";
   import { live } from "../live.svelte";
+  import { busOf } from "../scenes";
   import SlideView from "./SlideView.svelte";
-  import CameraFeed from "./CameraFeed.svelte";
+  import SceneRender from "./SceneRender.svelte";
 
   let {
     cfg = null,
     motion = false,
     audible = false,
     animate = false,
-    forceScene = null,
   }: {
     cfg?: OutputConfig | null;
     motion?: boolean;
     audible?: boolean;
     animate?: boolean;
-    /** Mostra esta cena mesmo sem a saída seguir as cenas (prévia da tela Cenas). */
-    forceScene?: Scene | null;
   } = $props();
 
   const s = $derived(live.state!);
-  const scene = $derived(forceScene ?? (cfg?.scenes ? s.scene : null));
   const transparent = $derived(!!cfg?.transparent);
-  // Câmera desconectada: a transmissão mostra a projeção até ela voltar.
-  const camOk = $derived(!!scene?.camera && s.cameras.some((c) => c.id === scene.camera));
-  const layout = $derived(
-    !scene ? "projection" : scene.layout !== "caption" && scene.layout !== "projection" && !camOk ? "projection" : scene.layout,
-  );
-  const captionOn = $derived(s.mode === "normal" && !!s.live_slide?.text.trim());
+  const bus = $derived(cfg?.scenes ? busOf(s, cfg.id) : null);
 
-  let width = $state(0);
-  const scale = $derived(width / 1920);
+  // Cenas desenhadas: a do ar e, durante a transição, a anterior por baixo.
+  let shown = $state<{ key: number; id: string; ms: number }[]>([]);
+  let n = 0;
+  $effect(() => {
+    if (!bus) return;
+    const id = bus.program, ms = animate ? bus.last_ms : 0;
+    if (shown[shown.length - 1]?.id === id) return;
+    const entry = { key: ++n, id, ms };
+    shown = ms > 0 ? [...shown.slice(-1), entry] : [entry];
+    if (ms > 0) setTimeout(() => (shown = shown.filter((x) => x.key >= entry.key)), ms + 50);
+  });
 </script>
 
 {#snippet projection()}
@@ -55,57 +56,25 @@
     safeMargin={cfg?.safe_margin}
     textScale={cfg?.text_scale}
     videoBackground={live.perf.video_backgrounds}
-    {transparent} />
+    {transparent}
+    interactive={s.interactive} />
 {/snippet}
 
-{#if layout === "projection"}
+{#if !bus}
   {@render projection()}
 {:else}
-  <div class={["frame", { transparent }]} bind:clientWidth={width}>
-    <div class="stage" style:transform={`scale(${scale})`}>
-      {#if s.mode !== "black"}
-        {#if layout === "camera" || layout === "camera_caption"}
-          <div class="full"><CameraFeed id={scene!.camera!} live={motion} /></div>
-        {:else if layout === "side_by_side"}
-          <div class="half left"><CameraFeed id={scene!.camera!} live={motion} /></div>
-          <div class="half right">{@render projection()}</div>
-        {:else if layout === "pip"}
-          <div class="full">{@render projection()}</div>
-          <div class="pip"><CameraFeed id={scene!.camera!} live={motion} cover /></div>
-        {/if}
-        {#if (layout === "camera_caption" || layout === "caption") && captionOn && s.live_slide}
-          <div class="caption" style:font-size={`${Math.round(46 * (cfg?.text_scale ?? 100) / 100)}px`}>
-            {#if s.live_slide.footer}<div class="ref">{s.live_slide.footer}</div>{/if}
-            <div class="txt">{s.live_slide.text}</div>
-          </div>
-        {/if}
-        {#if s.alert && (cfg?.layers.alerts ?? true) && layout !== "pip" && layout !== "side_by_side"}
-          <div class="alert"><b>AVISO</b> {s.alert.text}</div>
-        {/if}
-      {/if}
-    </div>
+  <div class="frame">
+    {#each shown as sh (sh.key)}
+      <div class={["sc", { fade: sh.ms > 0 }]} style:animation-duration={`${sh.ms}ms`}>
+        <SceneRender scene={s.scene_set.scenes.find((x) => x.id === sh.id) ?? null} {cfg} {motion} {audible} animate={animate} />
+      </div>
+    {/each}
   </div>
 {/if}
 
 <style>
-  .frame { position: relative; width: 100%; aspect-ratio: 16 / 9; overflow: hidden; background: #000; border-radius: inherit; }
-  .stage { position: absolute; left: 0; top: 0; width: 1920px; height: 1080px; transform-origin: 0 0; color: #fff;
-    font-family: "Inter", system-ui, sans-serif; }
-  .frame.transparent { background: transparent; }
-  .full { position: absolute; inset: 0; }
-  .half { position: absolute; top: 270px; width: 940px; height: 529px; border-radius: 18px; overflow: hidden; }
-  .half.left { left: 13px; }
-  .half.right { right: 13px; }
-  .pip { position: absolute; right: 48px; bottom: 48px; width: 512px; height: 288px; border-radius: 16px; overflow: hidden;
-    box-shadow: 0 10px 40px rgba(0, 0, 0, 0.55), 0 0 0 3px rgba(255, 255, 255, 0.85); }
-  /* Faixa de legenda (lower third), como nas transmissões de TV. */
-  .caption { position: absolute; left: 120px; right: 120px; bottom: 72px; padding: 22px 36px 26px;
-    background: rgba(10, 12, 20, 0.82); border-left: 10px solid #7c5cff; border-radius: 14px;
-    display: flex; flex-direction: column; gap: 6px; }
-  .caption .ref { font-size: 0.6em; font-weight: 800; letter-spacing: 0.08em; text-transform: uppercase; color: #b6a6ff; }
-  .caption .txt { line-height: 1.25; font-weight: 600; white-space: pre-line; display: -webkit-box;
-    -webkit-line-clamp: 3; line-clamp: 3; -webkit-box-orient: vertical; overflow: hidden; }
-  .alert { position: absolute; left: 0; right: 0; top: 0; padding: 18px 48px; background: rgba(255, 92, 92, 0.92);
-    font-size: 40px; font-weight: 600; }
-  .alert b { margin-right: 16px; font-weight: 900; }
+  .frame { position: relative; width: 100%; aspect-ratio: 16 / 9; overflow: hidden; border-radius: inherit; }
+  .sc { position: absolute; inset: 0; }
+  .sc.fade { animation: in-fade both ease; }
+  @keyframes in-fade { from { opacity: 0; } }
 </style>

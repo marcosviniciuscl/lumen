@@ -74,6 +74,10 @@ class LumenClient(
     private val _errors = MutableStateFlow<String?>(null)
     val errors: StateFlow<String?> = _errors.asStateFlow()
 
+    private val _rtt = MutableStateFlow<Long?>(null)
+    /** Atraso da conexão (ida e volta, ms), para o selo "● 8 ms". */
+    val rtt: StateFlow<Long?> = _rtt.asStateFlow()
+
     /** Diferença do relógio do computador para o do celular (ms). */
     @Volatile var clockOffset = 0L
         private set
@@ -170,6 +174,7 @@ class LumenClient(
                 val t = msg["t"]!!.jsonPrimitive.content.toDouble()
                 val rtt = (SystemClock.elapsedRealtimeNanos() / 1e6 - t).toLong()
                 val serverNow = msg["now_ms"]!!.jsonPrimitive.long
+                _rtt.value = rtt
                 if (rtt <= bestRtt) {
                     bestRtt = rtt
                     clockOffset = serverNow + rtt / 2 - System.currentTimeMillis()
@@ -246,7 +251,7 @@ class LumenClient(
      * Adiciona um item ao culto e já projeta: espera o item novo aparecer no
      * estado e manda ao vivo.
      */
-    suspend fun addAndProject(add: JsonObject, project: Boolean = true) {
+    suspend fun addAndProject(add: JsonObject, project: Boolean = true, preview: Boolean = false) {
         val before = _state.value?.service?.items?.map { it.id }?.toSet() ?: emptySet()
         send(add)
         if (!project) return
@@ -254,7 +259,7 @@ class LumenClient(
             state.first { s -> s != null && s.service.items.any { it.id !in before } }!!
                 .service.items.last { it.id !in before }
         }
-        send(cmd("go_live", "item" to item.id, "slide" to 0))
+        send(cmd(if (preview) "preview" else "go_live", "item" to item.id, "slide" to 0))
     }
 
     /** Fila de envio de fotos, vídeos e músicas deste celular. */

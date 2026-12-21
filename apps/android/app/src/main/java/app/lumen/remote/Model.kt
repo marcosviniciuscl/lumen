@@ -3,6 +3,7 @@ package app.lumen.remote
 import kotlinx.serialization.ExperimentalSerializationApi
 import kotlinx.serialization.Serializable
 import kotlinx.serialization.json.Json
+import kotlinx.serialization.json.JsonElement
 import kotlinx.serialization.json.JsonNamingStrategy
 
 // Espelho do estado ao vivo do Lumen (crates/lumen-core/src/model.rs).
@@ -17,7 +18,7 @@ val LumenJson = Json {
 }
 
 @Serializable
-data class Slide(val label: String = "", val text: String = "", val footer: String? = null)
+data class Slide(val label: String = "", val text: String = "", val footer: String? = null, val image: String? = null)
 
 @Serializable
 data class MediaRef(
@@ -92,7 +93,15 @@ data class LiveState(
     val mode: String = "normal",
     val alert: Alert? = null,
     val stage: Stage = Stage(),
+    val sceneSet: SceneSet = SceneSet(),
+    val buses: List<Bus> = emptyList(),
+    val interactive: Interactive = Interactive(),
 ) {
+    fun scene(id: String?): SceneDef? = sceneSet.scenes.firstOrNull { it.id == id }
+
+    /** Prévia/ar de uma saída (o computador cria na primeira troca). */
+    fun bus(output: String): Bus = buses.firstOrNull { it.output == output }
+        ?: Bus(output, sceneSet.scenes.firstOrNull()?.id ?: "", sceneSet.scenes.getOrNull(1)?.id ?: sceneSet.scenes.firstOrNull()?.id ?: "")
     fun item(id: String?): ServiceItem? = service.items.firstOrNull { it.id == id }
 }
 
@@ -100,7 +109,66 @@ data class LiveState(
 data class Camera(val id: String, val name: String)
 
 @Serializable
-data class OutputConfig(val id: String, val name: String, val role: String = "presentation", val network: Boolean = false)
+data class OutputConfig(val id: String, val name: String, val role: String = "presentation", val network: Boolean = false, val scenes: Boolean = false)
+
+// ---- Cenas (iguais ao núcleo; campos com os mesmos padrões para ir e voltar sem perder nada) ----
+
+@Serializable
+data class SceneLayer(
+    val id: String,
+    val type: String,
+    val slot: Int = 0,
+    val x: Float,
+    val y: Float,
+    val w: Float,
+    val h: Float,
+    val visible: Boolean = true,
+    val fit: String = "fill",
+    val radius: Int = 0,
+    val border: String = "none",
+    val shadow: String = "none",
+    val mirror: Boolean = false,
+    val enter: String = "none",
+    val enterMs: Int = 400,
+)
+
+@Serializable
+data class SceneDef(
+    val id: String,
+    val name: String,
+    val layers: List<SceneLayer> = emptyList(),
+    val auto: List<JsonElement> = emptyList(),
+    val template: String? = null,
+)
+
+@Serializable
+data class SceneSet(val scenes: List<SceneDef> = emptyList(), val slots: List<String?> = emptyList(), val speaker: String = "")
+
+@Serializable
+data class Interactive(
+    val showing: String? = null,
+    val countdown: Countdown? = null,
+    val quiz: QuizState? = null,
+    val raffle: Raffle? = null,
+)
+
+@Serializable
+data class Countdown(val endsMs: Long, val title: String = "")
+
+@Serializable
+data class QuizQuestion(val text: String, val options: List<String> = emptyList(), val correct: Int = 0)
+
+@Serializable
+data class QuizDef(val title: String, val questions: List<QuizQuestion> = emptyList(), val seconds: Int = 20)
+
+@Serializable
+data class QuizState(val def: QuizDef, val index: Int = 0, val reveal: Boolean = false, val ranking: Boolean = false, val names: Map<String, String> = emptyMap())
+
+@Serializable
+data class Raffle(val pool: List<String> = emptyList(), val picked: List<String> = emptyList())
+
+@Serializable
+data class Bus(val output: String, val program: String, val preview: String, val transitionMs: Int = 500)
 
 @Serializable
 data class GeneralSettings(val churchName: String = "", val computerName: String = "")

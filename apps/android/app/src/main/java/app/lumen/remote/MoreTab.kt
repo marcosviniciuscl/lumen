@@ -1,0 +1,306 @@
+package app.lumen.remote
+
+import android.content.Context
+import androidx.activity.compose.BackHandler
+import androidx.compose.foundation.background
+import androidx.compose.foundation.border
+import androidx.compose.foundation.clickable
+import androidx.compose.foundation.layout.Arrangement
+import androidx.compose.foundation.layout.Box
+import androidx.compose.foundation.layout.Column
+import androidx.compose.foundation.layout.Row
+import androidx.compose.foundation.layout.fillMaxSize
+import androidx.compose.foundation.layout.fillMaxWidth
+import androidx.compose.foundation.layout.height
+import androidx.compose.foundation.layout.padding
+import androidx.compose.foundation.layout.size
+import androidx.compose.foundation.layout.width
+import androidx.compose.foundation.rememberScrollState
+import androidx.compose.foundation.shape.CircleShape
+import androidx.compose.foundation.shape.RoundedCornerShape
+import androidx.compose.foundation.verticalScroll
+import androidx.compose.material.icons.Icons
+import androidx.compose.material.icons.automirrored.outlined.MenuBook
+import androidx.compose.material.icons.filled.LinkOff
+import androidx.compose.material.icons.outlined.Analytics
+import androidx.compose.material.icons.outlined.DesktopWindows
+import androidx.compose.material.icons.outlined.Mic
+import androidx.compose.material.icons.outlined.Sensors
+import androidx.compose.material3.AlertDialog
+import androidx.compose.material3.Icon
+import androidx.compose.material3.OutlinedTextField
+import androidx.compose.material3.Switch
+import androidx.compose.material3.SwitchDefaults
+import androidx.compose.material3.Text
+import androidx.compose.material3.TextButton
+import androidx.compose.runtime.Composable
+import androidx.compose.runtime.LaunchedEffect
+import androidx.compose.runtime.getValue
+import androidx.compose.runtime.mutableLongStateOf
+import androidx.compose.runtime.mutableStateOf
+import androidx.compose.runtime.remember
+import androidx.compose.runtime.saveable.rememberSaveable
+import androidx.compose.runtime.setValue
+import androidx.compose.ui.Alignment
+import androidx.compose.ui.Modifier
+import androidx.compose.ui.draw.clip
+import androidx.compose.ui.graphics.Color
+import androidx.compose.ui.graphics.vector.ImageVector
+import androidx.compose.ui.platform.LocalContext
+import androidx.compose.ui.text.font.FontWeight
+import androidx.compose.ui.text.input.KeyboardType
+import androidx.compose.foundation.text.KeyboardOptions
+import androidx.compose.ui.unit.dp
+import androidx.compose.ui.unit.sp
+import androidx.lifecycle.compose.collectAsStateWithLifecycle
+import kotlinx.coroutines.delay
+
+/** Aba "Mais" (prancha 11e). */
+@Composable
+fun MoreTab(
+    client: LumenClient, s: LiveState, onUseAsScreen: (String) -> Unit, onCamera: () -> Unit, onDisconnect: () -> Unit,
+    onBible: (() -> Unit)? = null,
+) {
+    var page by rememberSaveable { mutableStateOf("") }
+    if (page == "screen") {
+        ScreenSetup(client, onBack = { page = "" }, onStart = onUseAsScreen)
+        return
+    }
+    var message by remember { mutableStateOf(false) }
+    var goal by remember { mutableStateOf(false) }
+
+    Column(Modifier.fillMaxSize().verticalScroll(rememberScrollState())) {
+        ScreenTitle("Mais")
+        Column(Modifier.padding(16.dp, 0.dp, 16.dp, 24.dp), verticalArrangement = Arrangement.spacedBy(12.dp)) {
+            PreachTimer(client, s) { goal = true }
+            if (onBible != null) MenuRow(Icons.AutoMirrored.Outlined.MenuBook, C.warn, "Bíblia", "Buscar e projetar versículos") { onBible() }
+            Interactives(client, s)
+            MenuRow(Icons.Outlined.DesktopWindows, C.ok, "Telas", "Usar este celular como tela") { page = "screen" }
+            MenuRow(
+                Icons.Outlined.Mic, C.live, "Mensagem ao pregador",
+                s.stage.message?.let { "Na tela dele: ${it.text}" } ?: "Enviar alerta discreto",
+            ) { message = true }
+            MenuRow(Icons.Outlined.Sensors, C.live, "Câmera do celular", "Transmitir para o telão e para a transmissão") { onCamera() }
+            MenuRow(Icons.Filled.LinkOff, C.mu, "Trocar de computador", "Conectado a ${client.host.name}") { onDisconnect() }
+            Text(
+                "Lumen Remote ${BuildConfig.VERSION_NAME}", color = C.dim, fontSize = 12.sp,
+                modifier = Modifier.fillMaxWidth().padding(top = 8.dp), textAlign = androidx.compose.ui.text.style.TextAlign.Center,
+            )
+        }
+    }
+
+    if (message) {
+        var text by remember { mutableStateOf("") }
+        AlertDialog(
+            onDismissRequest = { message = false },
+            title = { Text("Mensagem ao pregador") },
+            text = {
+                Column(verticalArrangement = Arrangement.spacedBy(8.dp)) {
+                    Text("Aparece só no retorno do pregador (o telão não mostra).", color = C.mu, fontSize = 14.sp)
+                    s.stage.message?.let { Text("Na tela agora: ${it.text}", color = C.warn, fontSize = 14.sp) }
+                    OutlinedTextField(value = text, onValueChange = { text = it }, placeholder = { Text("Ex.: Faltam 5 minutos") })
+                }
+            },
+            confirmButton = {
+                TextButton(enabled = text.isNotBlank(), onClick = {
+                    client.send(cmd("stage_message", "text" to text.trim())); message = false
+                }) { Text("Enviar") }
+            },
+            dismissButton = {
+                if (s.stage.message != null) TextButton(onClick = { client.send(cmd("clear_stage_message")); message = false }) { Text("Apagar a atual") }
+                else TextButton(onClick = { message = false }) { Text("Cancelar") }
+            },
+        )
+    }
+    if (goal) {
+        var min by remember { mutableStateOf((s.stage.preach.goalMs / 60000).takeIf { it > 0 }?.toString() ?: "") }
+        AlertDialog(
+            onDismissRequest = { goal = false },
+            title = { Text("Meta da pregação") },
+            text = {
+                OutlinedTextField(
+                    value = min, onValueChange = { v -> min = v.filter { it.isDigit() }.take(3) }, singleLine = true,
+                    label = { Text("Minutos (0 = sem meta)") }, keyboardOptions = KeyboardOptions(keyboardType = KeyboardType.Number),
+                )
+            },
+            confirmButton = {
+                TextButton(onClick = { client.send(cmd("set_preach_goal", "minutes" to (min.toIntOrNull() ?: 0))); goal = false }) { Text("Salvar") }
+            },
+            dismissButton = { TextButton(onClick = { goal = false }) { Text("Cancelar") } },
+        )
+    }
+}
+
+/** Cartão do cronômetro da pregação. */
+@Composable
+private fun PreachTimer(client: LumenClient, s: LiveState, onGoal: () -> Unit) {
+    val t = s.stage.preach
+    var now by remember { mutableLongStateOf(client.now()) }
+    LaunchedEffect(t) {
+        while (t.running) { now = client.now(); delay(500) }
+        now = client.now()
+    }
+    val el = t.elapsed(now)
+    val over = t.goalMs > 0 && el > t.goalMs
+    Column(
+        Modifier.fillMaxWidth().clip(RoundedCornerShape(20.dp)).background(C.s1).padding(20.dp, 18.dp),
+        verticalArrangement = Arrangement.spacedBy(6.dp),
+    ) {
+        SectionLabel("Cronômetro da pregação")
+        Row(verticalAlignment = Alignment.CenterVertically) {
+            Text(
+                clockDur(el), fontSize = 54.sp, fontWeight = FontWeight.ExtraBold, modifier = Modifier.weight(1f),
+                color = when { over -> C.live; t.running || el > 0 -> C.warn; else -> C.mu },
+            )
+            FlatButton(if (t.running) "Pausar" else if (el > 0) "Continuar" else "Iniciar", Modifier.width(118.dp)) {
+                client.send(cmd(if (t.running) "preach_pause" else "preach_start"))
+            }
+        }
+        Row(verticalAlignment = Alignment.CenterVertically) {
+            Text(
+                if (t.goalMs > 0) "meta ${clockDur(t.goalMs)}" else "sem meta", color = C.mu, fontSize = 15.sp,
+                modifier = Modifier.clickable(onClick = onGoal).weight(1f),
+            )
+            TextButton(onClick = onGoal) { Text("Meta", color = C.prL) }
+            TextButton(onClick = { client.send(cmd("preach_reset")) }, enabled = el > 0) { Text("Zerar", color = if (el > 0) C.prL else C.dim) }
+        }
+    }
+}
+
+// ---------- Usar como tela (prancha 11f) ----------
+
+/** Opções do modo tela (guardadas no celular). */
+object ScreenPrefs {
+    private fun p(c: Context) = c.getSharedPreferences("lumen", Context.MODE_PRIVATE)
+    fun keepOn(c: Context) = p(c).getBoolean("screen_keep_on", true)
+    fun landscape(c: Context) = p(c).getBoolean("screen_landscape", true)
+    fun bright(c: Context) = p(c).getBoolean("screen_bright", false)
+    fun role(c: Context) = p(c).getString("screen_role", "preacher") ?: "preacher"
+    fun set(c: Context, key: String, v: Boolean) = p(c).edit().putBoolean(key, v).apply()
+    fun setRole(c: Context, v: String) = p(c).edit().putString("screen_role", v).apply()
+}
+
+private data class RoleCard(val role: String, val icon: ImageVector, val color: Color, val title: String, val detail: String)
+
+private val ROLES = listOf(
+    RoleCard("presentation", Icons.Outlined.DesktopWindows, C.prL, "Apresentação", "Igual ao telão — para TV extra, hall, berçário"),
+    RoleCard("preacher", Icons.Outlined.Mic, C.warn, "Retorno do pregador", "Versículo, anotações, cronômetro e mensagens"),
+    RoleCard("technical", Icons.Outlined.Analytics, C.live, "Retorno técnico", "Estatísticas, latência e fila do culto"),
+)
+
+@Composable
+private fun ScreenSetup(client: LumenClient, onBack: () -> Unit, onStart: (String) -> Unit) {
+    BackHandler(onBack = onBack)
+    val ctx = LocalContext.current
+    val outputs by client.outputs.collectAsStateWithLifecycle()
+    var role by remember { mutableStateOf(ScreenPrefs.role(ctx)) }
+    var keepOn by remember { mutableStateOf(ScreenPrefs.keepOn(ctx)) }
+    var landscape by remember { mutableStateOf(ScreenPrefs.landscape(ctx)) }
+    var bright by remember { mutableStateOf(ScreenPrefs.bright(ctx)) }
+    // A tela usada: a de rede com essa função (criada para isso) ou qualquer uma.
+    fun outputFor(r: String) = outputs.filter { it.role == r }.sortedByDescending { it.network }.firstOrNull()
+    // A função guardada pode não existir neste computador: usa a primeira que existe.
+    val chosen = if (outputFor(role) != null) role else ROLES.firstOrNull { outputFor(it.role) != null }?.role ?: role
+    val target = outputFor(chosen)
+
+    Column(Modifier.fillMaxSize().verticalScroll(rememberScrollState())) {
+        ScreenTitle("Usar este aparelho como tela", onBack = onBack)
+        Column(Modifier.padding(20.dp, 0.dp, 16.dp, 24.dp), verticalArrangement = Arrangement.spacedBy(12.dp)) {
+            Text(
+                "O aparelho aparece em “Telas e saídas” no computador e recebe o conteúdo pela rede.",
+                color = C.mu, fontSize = 15.sp,
+            )
+            SectionLabel("Função desta tela", modifier = Modifier.padding(top = 8.dp))
+            ROLES.forEach { rc ->
+                val available = outputFor(rc.role) != null
+                val on = chosen == rc.role
+                Row(
+                    Modifier.fillMaxWidth().clip(RoundedCornerShape(18.dp)).background(C.s1)
+                        .then(if (on) Modifier.border(2.dp, rc.color, RoundedCornerShape(18.dp)) else Modifier)
+                        .clickable(enabled = available) { role = rc.role; ScreenPrefs.setRole(ctx, rc.role) }
+                        .padding(14.dp),
+                    verticalAlignment = Alignment.CenterVertically,
+                    horizontalArrangement = Arrangement.spacedBy(14.dp),
+                ) {
+                    Box(Modifier.size(44.dp).clip(RoundedCornerShape(12.dp)).background(rc.color.copy(alpha = 0.16f)), contentAlignment = Alignment.Center) {
+                        Icon(rc.icon, null, tint = rc.color)
+                    }
+                    Column(Modifier.weight(1f)) {
+                        Text(rc.title, fontWeight = FontWeight.Bold, fontSize = 17.sp, color = if (available) C.tx else C.dim)
+                        Text(
+                            if (available) rc.detail else "Crie esta tela no computador (Telas e saídas)",
+                            color = C.mu, fontSize = 13.sp,
+                        )
+                    }
+                    Box(
+                        Modifier.size(24.dp).clip(CircleShape).background(if (on) rc.color else C.s3),
+                        contentAlignment = Alignment.Center,
+                    ) { if (on) Box(Modifier.size(9.dp).clip(CircleShape).background(Color.White)) }
+                }
+            }
+
+            SectionLabel("Opções", modifier = Modifier.padding(top = 8.dp))
+            Toggle("Manter tela sempre ligada", keepOn) { keepOn = it; ScreenPrefs.set(ctx, "screen_keep_on", it) }
+            Toggle("Tela cheia e girar para paisagem", landscape) { landscape = it; ScreenPrefs.set(ctx, "screen_landscape", it) }
+            Toggle("Brilho máximo durante o culto", bright) { bright = it; ScreenPrefs.set(ctx, "screen_bright", it) }
+
+            FlatButton(
+                "Ativar modo tela", Modifier.fillMaxWidth().padding(top = 12.dp).height(56.dp), primary = true,
+                icon = Icons.Outlined.DesktopWindows, enabled = target != null,
+            ) { target?.let { onStart(it.id) } }
+            Text(
+                "Funciona também em Android TV, TV Box e projetor com Android.", color = C.dim, fontSize = 13.sp,
+                modifier = Modifier.fillMaxWidth(), textAlign = androidx.compose.ui.text.style.TextAlign.Center,
+            )
+        }
+    }
+}
+
+@Composable
+private fun Toggle(label: String, on: Boolean, onChange: (Boolean) -> Unit) {
+    Row(Modifier.fillMaxWidth().clickable { onChange(!on) }.padding(vertical = 6.dp), verticalAlignment = Alignment.CenterVertically) {
+        Text(label, fontSize = 17.sp, modifier = Modifier.weight(1f))
+        Switch(
+            checked = on, onCheckedChange = onChange,
+            colors = SwitchDefaults.colors(checkedTrackColor = C.pr, checkedThumbColor = Color.White, uncheckedTrackColor = C.s2, uncheckedThumbColor = Color.White, uncheckedBorderColor = C.s2),
+        )
+    }
+}
+
+/** Contagem, quiz e sorteio (montados no computador, em Interativos). */
+@Composable
+private fun Interactives(client: LumenClient, s: LiveState) {
+    val it = s.interactive
+    Column(
+        Modifier.fillMaxWidth().clip(RoundedCornerShape(20.dp)).background(C.s1).padding(18.dp),
+        verticalArrangement = Arrangement.spacedBy(10.dp),
+    ) {
+        Row(verticalAlignment = Alignment.CenterVertically) {
+            SectionLabel("Interativos", modifier = Modifier.weight(1f))
+            if (it.showing != null) TextButton(onClick = { client.send(cmd("interactive_show", "what" to null)) }) { Text("Tirar do telão", color = C.live) }
+        }
+        Text("Contagem regressiva", fontWeight = FontWeight.Bold, fontSize = 16.sp)
+        Row(horizontalArrangement = Arrangement.spacedBy(8.dp)) {
+            listOf(5, 10, 15, 30).forEach { m ->
+                Pill("$m min", on = false, modifier = Modifier.weight(1f)) {
+                    client.send(cmd("countdown_start", "seconds" to m * 60, "title" to (it.countdown?.title?.ifBlank { null } ?: "O culto começa em")))
+                }
+            }
+        }
+        it.quiz?.let { q ->
+            Text("Quiz: ${q.def.title} · pergunta ${q.index + 1} de ${q.def.questions.size} · ${q.names.size} celulares", fontWeight = FontWeight.Bold, fontSize = 16.sp)
+            Row(horizontalArrangement = Arrangement.spacedBy(8.dp)) {
+                FlatButton("Resposta", Modifier.weight(1f), enabled = !q.reveal) { client.send(cmd("quiz_reveal")) }
+                FlatButton("Ranking", Modifier.weight(1f)) { client.send(cmd("quiz_ranking", "on" to !q.ranking)) }
+                FlatButton("Próxima", Modifier.weight(1f), primary = true) { client.send(cmd("quiz_next")) }
+            }
+        }
+        it.raffle?.let { r ->
+            Text("Sorteio: ${r.picked.lastOrNull() ?: "—"} · faltam ${r.pool.size}", fontWeight = FontWeight.Bold, fontSize = 16.sp)
+            FlatButton("Sortear de novo", Modifier.fillMaxWidth(), enabled = r.pool.isNotEmpty(), color = C.warn, textColor = Color.Black) {
+                client.send(cmd("raffle_pick"))
+            }
+        }
+        if (it.quiz == null && it.raffle == null) Text("Quiz e sorteio: monte no computador, em Interativos.", color = C.mu, fontSize = 13.sp)
+    }
+}

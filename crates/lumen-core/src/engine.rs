@@ -19,6 +19,8 @@ pub enum Command {
     AddSong { song_id: i64 },
     AddBible { reference: String, version: String },
     AddText { title: String, text: String },
+    /// Apresentação importada (PowerPoint/PDF): slides prontos, com imagem ou texto.
+    AddPresentation { title: String, slides: Vec<Slide> },
     /// Imagem ou vídeo da biblioteca.
     AddMedia { media_id: i64 },
     /// Recarrega uma música do banco (depois de editar a letra).
@@ -49,12 +51,54 @@ pub enum Command {
     /// Põe a câmera de um celular no nível 1 (tira a foto/vídeo do culto).
     ShowCamera { id: String },
     HideCamera,
-    /// Troca a cena das saídas de transmissão.
-    SetScene {
-        layout: SceneLayout,
+    // ---- Cenas (saídas que seguem as cenas) ----
+    /// Põe uma cena na prévia de uma saída.
+    ScenePreview { output: String, scene: String },
+    /// Manda uma cena direto ao ar (toque duplo), com a transição da saída.
+    SceneProgram { output: String, scene: String },
+    /// Prévia vai ao ar (e o que estava no ar vai para a prévia).
+    SceneTake {
+        output: String,
+        /// Corte seco (sem transição).
+        #[serde(default)]
+        cut: bool,
+    },
+    SetSceneTransition { output: String, ms: u32 },
+    /// Cria ou altera uma cena.
+    SaveScene { scene: crate::scenes::SceneDef },
+    DeleteScene { id: String },
+    MoveScene { id: String, to: usize },
+    /// Volta uma cena de modelo ao original.
+    RestoreScene { id: String },
+    /// Troca a câmera de uma vaga (todas as cenas que usam a vaga mudam).
+    SetCameraSlot {
+        slot: usize,
         #[serde(default)]
         camera: Option<String>,
     },
+    /// Nome mostrado na camada "nome do pregador".
+    SetSpeaker { name: String },
+
+    // ---- Interativos (contagem, quiz, sorteio) ----
+    CountdownStart {
+        seconds: u32,
+        title: String,
+        #[serde(default)]
+        subtitle: String,
+    },
+    QuizLoad { quiz: crate::interactive::QuizDef },
+    QuizGoto { index: usize },
+    QuizNext,
+    QuizReveal,
+    QuizRanking { on: bool },
+    QuizVote { voter: String, name: String, option: u8 },
+    RafflePick {
+        #[serde(default)]
+        pool: Vec<String>,
+        #[serde(default = "yes")]
+        remove: bool,
+    },
+    InteractiveShow { what: Option<crate::interactive::Showing> },
     /// Tira só o texto (nível 2).
     ClearText,
     /// Tira só a foto/vídeo (nível 1).
@@ -118,6 +162,7 @@ pub fn now_ms() -> u64 {
 
 const SERVICE_KEY: &str = "service.current";
 const WALLPAPER_KEY: &str = "output.wallpaper";
+const SCENES_KEY: &str = "scenes";
 
 pub struct Engine {
     db: Mutex<Db>,
@@ -135,6 +180,9 @@ impl Engine {
         }
         if let Some(w) = db.setting(WALLPAPER_KEY).ok().flatten().and_then(|j| serde_json::from_str(&j).ok()) {
             state.wallpaper = w;
+        }
+        if let Some(set) = db.setting(SCENES_KEY).ok().flatten().and_then(|j| serde_json::from_str::<crate::scenes::SceneSet>(&j).ok()) {
+            state.scene_set = set.sane();
         }
         let (tx, _) = watch::channel(state);
         Arc::new(Self { db: Mutex::new(db), tx })
@@ -157,6 +205,15 @@ impl Engine {
         let new_item = match &cmd {
             Command::AddSong { song_id } | Command::RefreshSong { song_id } => Some(self.song_item(*song_id)?),
             Command::AddBible { reference, version } => Some(self.bible_item(reference, version)?),
+            Command::AddPresentation { title, slides } => Some(ServiceItem {
+                id: Uuid::new_v4(),
+                kind: ItemKind::Presentation,
+                title: title.trim().to_string(),
+                subtitle: format!("{} slides", slides.len()),
+                source: None,
+                slides: slides.clone(),
+                media: None,
+            }),
             Command::AddText { title, text } => Some(ServiceItem {
                 id: Uuid::new_v4(),
                 kind: ItemKind::Text,
@@ -177,18 +234,27 @@ impl Engine {
         };
         let mut result = Ok(());
         let mut service_changed = false;
+        let mut scenes_changed = false;
         self.tx.send_modify(|s| {
-            let before = s.service.clone();
+            let before = s.clone();
             result = apply_to_state(s, cmd, new_item);
             if result.is_ok() {
                 resolve_slides(s);
                 track_worship(s, now_ms());
+                run_autos(&before, s);
                 s.revision += 1;
-                service_changed = s.service != before;
+                service_changed = s.service != before.service;
+                scenes_changed = s.scene_set != before.scene_set;
+            } else {
+                // Comando recusado não deixa nada pela metade.
+                *s = before;
             }
         });
         if service_changed {
             self.persist_service();
+        }
+        if scenes_changed {
+            self.persist_scenes();
         }
         if let (Ok(()), Some(wallpaper)) = (&result, &wallpaper_to_save) {
             if let Ok(json) = serde_json::to_string(wallpaper) {
@@ -207,9 +273,29 @@ impl Engine {
             if s.live_camera.as_ref().is_some_and(|id| !cameras.iter().any(|c| &c.id == id)) {
                 s.live_camera = None;
             }
+            // Câmera nova entra na primeira vaga livre (as cenas já a usam).
+            for c in &cameras {
+                let slots = &mut s.scene_set.slots;
+                if !slots.iter().any(|x| x.as_ref() == Some(&c.id)) {
+                    if let Some(free) = slots.iter_mut().find(|x| x.is_none()) {
+                        *free = Some(c.id.clone());
+                    }
+                }
+            }
             s.cameras = cameras;
             s.revision += 1;
         });
+    }
+
+    fn persist_scenes(&self) {
+        match serde_json::to_string(&self.tx.borrow().scene_set) {
+            Ok(json) => {
+                if let Err(e) = self.db().set_setting(SCENES_KEY, &json) {
+                    tracing::warn!("não consegui salvar as cenas: {e}");
+                }
+            }
+            Err(e) => tracing::warn!("{e}"),
+        }
     }
 
     fn persist_service(&self) {
@@ -263,7 +349,7 @@ impl Engine {
             title: m.name.clone(),
             subtitle,
             source: Some(m.id.to_string()),
-            slides: vec![Slide { label: label.into(), text: String::new(), footer: None }],
+            slides: vec![Slide { label: label.into(), text: String::new(), footer: None, image: None }],
             media: Some(MediaRef {
                 id: m.id,
                 kind: m.kind,
@@ -290,6 +376,7 @@ impl Engine {
                 label: format!("{}:{}", v.chapter, v.verse),
                 text: v.text.clone(),
                 footer: Some(format!("{book} {}:{} · {version}", v.chapter, v.verse)),
+                image: None,
             })
             .collect::<Vec<_>>();
         let shown = Reference { verse_start: Some(verses[0].verse), verse_end: Some(verses.last().unwrap().verse), ..r };
@@ -407,6 +494,56 @@ fn stop_audio(s: &mut LiveState) {
 }
 
 /// Um começou a tocar com som: o outro pausa.
+fn yes() -> bool {
+    true
+}
+
+fn check_scene(s: &LiveState, id: &str) -> Result<()> {
+    s.scene_set.get(id).map(|_| ()).ok_or_else(|| Error::NotFound(format!("cena {id}")))
+}
+
+/// Prévia/ar de uma saída (criado na primeira vez: ar = primeira cena).
+fn bus<'a>(s: &'a mut LiveState, output: &str) -> &'a mut crate::scenes::Bus {
+    if let Some(i) = s.buses.iter().position(|b| b.output == output) {
+        return &mut s.buses[i];
+    }
+    let first = s.scene_set.first_id();
+    let second = s.scene_set.scenes.get(1).map(|x| x.id.clone()).unwrap_or_else(|| first.clone());
+    s.buses.push(crate::scenes::Bus { output: output.to_string(), program: first, preview: second, transition_ms: 500, last_ms: 0 });
+    s.buses.last_mut().unwrap()
+}
+
+/// O que acabou de ir ao ar, para as cenas automáticas.
+fn trigger_of(before: &LiveState, s: &LiveState) -> Option<crate::scenes::Trigger> {
+    use crate::scenes::Trigger;
+    if s.mode == OutputMode::Black && before.mode != OutputMode::Black {
+        return Some(Trigger::Black);
+    }
+    let now = s.live.as_ref().map(|c| c.item).or(s.live_media_item);
+    let was = before.live.as_ref().map(|c| c.item).or(before.live_media_item);
+    if now.is_none() || now == was {
+        return None;
+    }
+    match s.service.items.iter().find(|i| Some(i.id) == now)?.kind {
+        ItemKind::Bible => Some(Trigger::Bible),
+        ItemKind::Song => Some(Trigger::Song),
+        ItemKind::Video => Some(Trigger::Video),
+        _ => None,
+    }
+}
+
+/// Cenas automáticas: ao projetar Bíblia/música/vídeo ou ir para o preto.
+fn run_autos(before: &LiveState, s: &mut LiveState) {
+    let Some(t) = trigger_of(before, s) else { return };
+    for (output, scene) in s.scene_set.auto_for(t) {
+        let b = bus(s, &output);
+        if b.program != scene {
+            b.preview = std::mem::replace(&mut b.program, scene);
+            b.last_ms = b.transition_ms;
+        }
+    }
+}
+
 fn pause_other(s: &mut LiveState, audio: bool) {
     let video_sound = s.live_media.as_ref().is_some_and(|m| m.kind == MediaKind::Video) && !s.playback.muted;
     if audio && video_sound {
@@ -470,7 +607,11 @@ fn pb(s: &mut LiveState, audio: bool) -> &mut Playback {
 
 fn apply_to_state(s: &mut LiveState, cmd: Command, new_item: Option<ServiceItem>) -> Result<()> {
     match cmd {
-        Command::AddSong { .. } | Command::AddBible { .. } | Command::AddText { .. } | Command::AddMedia { .. } => {
+        Command::AddSong { .. }
+        | Command::AddBible { .. }
+        | Command::AddText { .. }
+        | Command::AddMedia { .. }
+        | Command::AddPresentation { .. } => {
             s.service.items.push(new_item.expect("item montado antes"));
         }
         Command::RefreshSong { song_id } => {
@@ -567,9 +708,81 @@ fn apply_to_state(s: &mut LiveState, cmd: Command, new_item: Option<ServiceItem>
             }
         }
         Command::HideCamera => s.live_camera = None,
-        Command::SetScene { layout, camera } => {
-            let camera = camera.or_else(|| s.scene.camera.clone()).or_else(|| s.cameras.first().map(|c| c.id.clone()));
-            s.scene = Scene { layout, camera };
+        Command::ScenePreview { output, scene } => {
+            check_scene(s, &scene)?;
+            bus(s, &output).preview = scene;
+        }
+        Command::SceneProgram { output, scene } => {
+            check_scene(s, &scene)?;
+            let b = bus(s, &output);
+            if b.program != scene {
+                b.preview = std::mem::replace(&mut b.program, scene);
+                b.last_ms = b.transition_ms;
+            }
+        }
+        Command::SceneTake { output, cut } => {
+            let b = bus(s, &output);
+            std::mem::swap(&mut b.program, &mut b.preview);
+            b.last_ms = if cut { 0 } else { b.transition_ms };
+        }
+        Command::SetSceneTransition { output, ms } => bus(s, &output).transition_ms = ms.min(5000),
+        Command::SaveScene { scene } => s.scene_set.save(scene).map_err(Error::Invalid)?,
+        Command::DeleteScene { id } => {
+            if s.scene_set.scenes.len() <= 1 {
+                return Err(Error::Invalid("precisa ficar pelo menos uma cena".into()));
+            }
+            s.scene_set.scenes.retain(|x| x.id != id);
+            let first = s.scene_set.first_id();
+            for b in &mut s.buses {
+                for slot in [&mut b.program, &mut b.preview] {
+                    if *slot == id {
+                        *slot = first.clone();
+                    }
+                }
+            }
+        }
+        Command::MoveScene { id, to } => {
+            let list = &mut s.scene_set.scenes;
+            let from = list.iter().position(|x| x.id == id).ok_or_else(|| Error::NotFound(format!("cena {id}")))?;
+            let sc = list.remove(from);
+            list.insert(to.min(list.len()), sc);
+        }
+        Command::RestoreScene { id } => {
+            if !s.scene_set.restore(&id) {
+                return Err(Error::Invalid("esta cena não veio de um modelo".into()));
+            }
+        }
+        Command::SetCameraSlot { slot, camera } => {
+            let slots = &mut s.scene_set.slots;
+            if slot >= slots.len() {
+                return Err(Error::Invalid("vaga de câmera inválida".into()));
+            }
+            slots[slot] = camera;
+        }
+        Command::SetSpeaker { name } => s.scene_set.speaker = name.trim().chars().take(60).collect(),
+        Command::CountdownStart { .. }
+        | Command::QuizLoad { .. }
+        | Command::QuizGoto { .. }
+        | Command::QuizNext
+        | Command::QuizReveal
+        | Command::QuizRanking { .. }
+        | Command::QuizVote { .. }
+        | Command::RafflePick { .. }
+        | Command::InteractiveShow { .. } => {
+            use crate::interactive::InteractiveCommand as I;
+            let c = match cmd {
+                Command::CountdownStart { seconds, title, subtitle } => I::CountdownStart { seconds, title, subtitle },
+                Command::QuizLoad { quiz } => I::QuizLoad { quiz },
+                Command::QuizGoto { index } => I::QuizGoto { index },
+                Command::QuizNext => I::QuizNext,
+                Command::QuizReveal => I::QuizReveal,
+                Command::QuizRanking { on } => I::QuizRanking { on },
+                Command::QuizVote { voter, name, option } => I::QuizVote { voter, name, option },
+                Command::RafflePick { pool, remove } => I::RafflePick { pool, remove },
+                Command::InteractiveShow { what } => I::InteractiveShow { what },
+                _ => unreachable!(),
+            };
+            s.interactive.apply(c, now_ms()).map_err(Error::Invalid)?;
         }
         Command::StopAudio => stop_audio(s),
         Command::ClearLive => {
@@ -999,19 +1212,44 @@ mod tests {
     }
 
     #[test]
-    fn scene_keeps_or_picks_a_camera() {
-        let (e, _) = engine_with_song();
+    fn scenes_preview_take_and_autos() {
+        use crate::scenes::{Auto, Trigger};
+        let (e, song) = engine_with_song();
+        // Câmeras novas ocupam as vagas livres.
         e.set_cameras(vec![Camera { id: "a".into(), name: "A".into() }, Camera { id: "b".into(), name: "B".into() }]);
-        e.apply(Command::SetScene { layout: SceneLayout::CameraCaption, camera: None }).unwrap();
-        assert_eq!(e.snapshot().scene.camera.as_deref(), Some("a"), "sem escolher, usa a primeira");
-        e.apply(Command::SetScene { layout: SceneLayout::Pip, camera: Some("b".into()) }).unwrap();
-        e.apply(Command::SetScene { layout: SceneLayout::Camera, camera: None }).unwrap();
-        let s = e.snapshot();
-        assert_eq!((s.scene.layout, s.scene.camera.as_deref()), (SceneLayout::Camera, Some("b")));
-        // A câmera sumir não muda a cena (a saída mostra a projeção até ela voltar).
-        e.set_cameras(vec![]);
-        assert_eq!(e.snapshot().scene.camera.as_deref(), Some("b"));
-        let json = serde_json::to_string(&e.snapshot().scene).unwrap();
-        assert_eq!(json, r#"{"layout":"camera","camera":"b"}"#);
+        assert_eq!(e.snapshot().scene_set.slots, vec![Some("a".into()), Some("b".into()), None]);
+
+        e.apply(Command::ScenePreview { output: "fora".into(), scene: "pastor".into() }).unwrap();
+        let b = e.snapshot().buses[0].clone();
+        assert_eq!((b.program.as_str(), b.preview.as_str()), ("projecao", "pastor"));
+        e.apply(Command::SetSceneTransition { output: "fora".into(), ms: 800 }).unwrap();
+        e.apply(Command::SceneTake { output: "fora".into(), cut: false }).unwrap();
+        let b = e.snapshot().buses[0].clone();
+        assert_eq!((b.program.as_str(), b.preview.as_str(), b.last_ms), ("pastor", "projecao", 800));
+        e.apply(Command::SceneTake { output: "fora".into(), cut: true }).unwrap();
+        assert_eq!(e.snapshot().buses[0].last_ms, 0, "corte seco");
+        assert!(e.apply(Command::ScenePreview { output: "fora".into(), scene: "nao-existe".into() }).is_err());
+
+        // Automação: projetar a Bíblia põe "Pastor + projeção" no telão de fora.
+        let mut sc = e.snapshot().scene_set.get("pastor-projecao").unwrap().clone();
+        sc.auto.push(Auto { on: Trigger::Song, output: "fora".into() });
+        e.apply(Command::SaveScene { scene: sc }).unwrap();
+        e.apply(Command::GoLive { item: song, slide: 0 }).unwrap();
+        assert_eq!(e.snapshot().buses[0].program, "pastor-projecao");
+        e.apply(Command::SceneProgram { output: "fora".into(), scene: "logo".into() }).unwrap();
+        e.apply(Command::Next).unwrap();
+        assert_eq!(e.snapshot().buses[0].program, "logo", "passar slide da mesma música não troca a cena");
+
+        // Fica salvo e volta ao abrir de novo.
+        e.apply(Command::SetSpeaker { name: " Pr. João ".into() }).unwrap();
+        let json = e.db().setting(SCENES_KEY).unwrap().unwrap();
+        let set: crate::scenes::SceneSet = serde_json::from_str(&json).unwrap();
+        assert_eq!(set.speaker, "Pr. João");
+
+        // Apagar a cena no ar volta a saída para a primeira.
+        e.apply(Command::DeleteScene { id: "logo".into() }).unwrap();
+        assert_eq!(e.snapshot().buses[0].program, "projecao");
+        e.apply(Command::MoveScene { id: "louvor".into(), to: 0 }).unwrap();
+        assert_eq!(e.snapshot().scene_set.scenes[0].id, "louvor");
     }
 }
