@@ -356,8 +356,9 @@ impl Player {
         if self.loaded.as_deref() == Some(path) {
             return Ok(());
         }
+        tracing::debug!(target: "lumen::video", "abrindo {path} (repetir: {looped})");
         self.set("loop-file", if looped { "inf" } else { "no" });
-        self.command(&["loadfile", path, "replace"])?;
+        self.command(&["loadfile", path, "replace"]).inspect_err(|e| tracing::debug!(target: "lumen::video", "loadfile falhou: {e}"))?;
         self.loaded = Some(path.to_string());
         self.frame_w = 0;
         self.frame_h = 0;
@@ -369,7 +370,8 @@ impl Player {
     }
 
     pub fn stop(&mut self) {
-        if self.loaded.take().is_some() {
+        if let Some(f) = self.loaded.take() {
+            tracing::debug!(target: "lumen::video", "parando {f}");
             let _ = self.command(&["stop"]);
         }
     }
@@ -381,10 +383,12 @@ impl Player {
 
     pub fn seek_ms(&mut self, ms: u64) {
         let s = format!("{:.3}", ms as f64 / 1000.0);
+        tracing::debug!(target: "lumen::video", "pulando para {s} s");
         let _ = self.command(&["seek", &s, "absolute"]);
     }
 
     pub fn set_paused(&mut self, paused: bool) {
+        tracing::debug!(target: "lumen::video", "{}", if paused { "pausa" } else { "toca" });
         self.set("pause", if paused { "yes" } else { "no" });
     }
 
@@ -408,6 +412,14 @@ impl Player {
                 let e = (self.api.wait_event)(self.handle, 0.0);
                 if e.is_null() || (*e).event_id == 0 {
                     break;
+                }
+                // Os que importam para achar problema (ids da client.h da libmpv).
+                match (*e).event_id {
+                    6 => tracing::debug!(target: "lumen::video", "libmpv: começou o arquivo"),
+                    7 => tracing::debug!(target: "lumen::video", "libmpv: terminou o arquivo"),
+                    8 => tracing::debug!(target: "lumen::video", "libmpv: arquivo carregado"),
+                    17 => tracing::debug!(target: "lumen::video", "libmpv: vídeo reconfigurado"),
+                    id => tracing::trace!(target: "lumen::video", "libmpv: evento {id}"),
                 }
             }
         }

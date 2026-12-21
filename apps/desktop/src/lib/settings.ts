@@ -87,6 +87,7 @@ export const DEFAULT_GENERAL: GeneralSettings = {
   backup: DEFAULT_BACKUP,
   controls: DEFAULT_CONTROLS,
   log_level: "normal",
+  debug_mode: false,
 };
 
 /** Completa configurações que vieram sem os campos novos (demonstração, versão antiga). */
@@ -181,6 +182,8 @@ export const SEARCH: { page: PageId; label: string; words?: string }[] = [
   { page: "general", label: "Abrir o telão sozinho ao iniciar", words: "projetor automático" },
   { page: "general", label: "Abrir o Lumen ao ligar o computador", words: "iniciar inicialização automático windows linux boot" },
   { page: "general", label: "Ao fechar a janela", words: "bandeja segundo plano sair minimizar ícone" },
+  { page: "general", label: "Modo de depuração", words: "debug erro bug problema log registro detalhado" },
+  { page: "general", label: "Gerar relatório de erro", words: "bug problema relatar enviar suporte log" },
   { page: "general", label: "Refazer o assistente inicial", words: "configuração inicial" },
   { page: "appearance", label: "Tema", words: "escuro claro cores modo noturno" },
   { page: "appearance", label: "Animações da interface" },

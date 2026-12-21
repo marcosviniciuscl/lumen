@@ -118,6 +118,12 @@ pub fn stream_start(app: AppHandle, st: State<Streaming>, cfg: StreamConfig) -> 
     cmd.args(["-c:a", "aac", "-b:a", "160k", "-ar", "48000", "-f", "flv"]);
     cmd.arg(format!("{url}/{}", cfg.key.trim()));
     cmd.stdin(Stdio::null()).stdout(Stdio::null()).stderr(Stdio::piped());
+    tracing::debug!(target: "lumen::transmissao", "{}", {
+        // A chave da transmissão não vai para o registro.
+        let args: Vec<String> = cmd.get_args().map(|a| a.to_string_lossy().into_owned()).collect();
+        let shown: Vec<String> = args.iter().map(|a| if a.ends_with(cfg.key.trim()) { format!("{url}/(chave escondida)") } else { a.clone() }).collect();
+        format!("transmitindo: {} {}", ffmpeg(), shown.join(" "))
+    });
     #[cfg(windows)]
     {
         use std::os::windows::process::CommandExt;

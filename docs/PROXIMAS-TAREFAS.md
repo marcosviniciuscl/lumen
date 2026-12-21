@@ -19,10 +19,18 @@ Leia antes o `AGENTS.md` (regras, estrutura, comandos).
    sem guias, Ctrl + clique seleciona várias, Ctrl+R/F/S/D.
 6. **Selects novos** (`Select.svelte`) no lugar dos 35 `<select>`.
 
+## Modo de depuração (21/12/2026)
+
+Configurações › Geral › *Relatar um problema*: interruptor *Modo de depuração* e *Gerar relatório*
+(ver o AGENTS.md, seção Modo de depuração). Testado com o programa de verdade numa pasta de teste:
+comandos de um "celular" pelo WebSocket, erro de tom, comando inválido e relatório gerado.
+
 ## Conferir no programa instalado
 
 Testado nos testes automáticos e na demonstração no navegador; falta ver no `npx tauri dev` e nos
 pacotes:
+
+- **Relatório de erro no Windows:** a pasta, o botão *Abrir a pasta* e o *Copiar o texto*.
 
 - **Bandeja:** o ícone e o menu no KDE/XFCE, no GNOME com a extensão AppIndicator e no Windows.
   Neste Debian com GNOME sem a extensão, o ícone não tem onde aparecer (Configurações › Geral avisa

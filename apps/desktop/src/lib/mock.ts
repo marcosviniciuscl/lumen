@@ -567,6 +567,10 @@ export const mock = {
       // A demonstração só traz trechos da BPM (o programa instalado traz as três versões inteiras).
       case "autostart_enabled": return false;
       case "tray_visible": return false;
+      case "ui_log": return null;
+      case "bug_report":
+      case "open_reports_folder":
+        throw new Error("O relatório de erro só existe no programa instalado.");
       case "set_autostart": throw new Error("Só no programa instalado (Linux ou Windows).");
       case "bible_versions": return [
         { abbrev: "BPM", name: "Bíblia Portuguesa Mundial", copyright: "Bíblia Portuguesa Mundial, domínio público.", builtin: true },

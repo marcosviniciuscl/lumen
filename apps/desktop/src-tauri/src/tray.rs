@@ -91,6 +91,7 @@ fn on_menu(app: &AppHandle, e: MenuEvent) {
             tracing::warn!("bandeja: {e}");
         }
     };
+    tracing::debug!(target: "lumen::bandeja", "menu da bandeja: {}", e.id().as_ref());
     match e.id().as_ref() {
         "open" => show_main(app),
         "prev" => send(Command::Prev),

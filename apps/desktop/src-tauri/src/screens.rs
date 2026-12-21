@@ -80,6 +80,14 @@ pub fn show(app: &AppHandle, cfg: &OutputConfig, target: Option<Monitor>) -> Cmd
     let title = format!("Lumen — {}", cfg.name);
     let st = app.state::<AppState>();
     let perf = PerfSettings::load(&st.engine.db()).ok().flatten().unwrap_or_default();
+    tracing::debug!(
+        target: "lumen::telao",
+        "abrindo “{}” ({}) em {} · nativo: {}",
+        cfg.name,
+        cfg.id,
+        target.as_ref().and_then(|m| m.name().cloned()).unwrap_or_else(|| "janela comum".into()),
+        crate::native::wants_native(cfg, &perf)
+    );
     if crate::native::wants_native(cfg, &perf) {
         let target = not_operator(app, target.clone()).map(|m| crate::native::Target {
             name: m.name().cloned(),
@@ -131,6 +139,7 @@ pub fn get_outputs(st: State<AppState>) -> Vec<OutputConfig> {
 pub fn set_outputs(app: AppHandle, list: Vec<OutputConfig>) -> CmdResult<Vec<OutputConfig>> {
     let st = app.state::<AppState>();
     let before = outputs(&st);
+    tracing::debug!(target: "lumen::config", "telões: {}", crate::debug::changes(&before, &list));
     {
         let db = st.engine.db();
         stage::save_outputs(&db, &list).map_err(err)?;

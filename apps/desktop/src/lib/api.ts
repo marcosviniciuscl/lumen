@@ -1,6 +1,7 @@
 // Tipos espelhados do núcleo em Rust (crates/lumen-core/src/model.rs) e
 // funções para chamar os comandos do Tauri.
 import { invoke as tauriInvoke } from "@tauri-apps/api/core";
+import { debugOn, dlog } from "./debug";
 import { listen } from "@tauri-apps/api/event";
 import { mock } from "./mock";
 import { net } from "./net";
@@ -20,9 +21,13 @@ export const inTauri = typeof window !== "undefined" && "__TAURI_INTERNALS__" in
 export const inNet = !inTauri && typeof window !== "undefined" && !import.meta.env.DEV;
 
 function invoke<T>(cmd: string, args?: Record<string, unknown>): Promise<T> {
-  if (inTauri) return tauriInvoke<T>(cmd, args);
-  if (inNet) return net.invoke(cmd, args) as Promise<T>;
-  return mock.invoke(cmd, args) as Promise<T>;
+  const p = inTauri ? tauriInvoke<T>(cmd, args) : inNet ? (net.invoke(cmd, args) as Promise<T>) : (mock.invoke(cmd, args) as Promise<T>);
+  // Modo de depuração: anota o que falhou e com que dados.
+  if (!debugOn() || cmd === "ui_log") return p;
+  return p.catch((e) => {
+    dlog(() => `chamada ${cmd} falhou: ${e} · ${(JSON.stringify(args) ?? "").slice(0, 400)}`);
+    throw e;
+  });
 }
 
 export type Theme = "dark" | "light" | "system";
@@ -50,6 +55,8 @@ export type GeneralSettings = {
   backup: BackupSettings;
   controls: Controls;
   log_level: LogLevel;
+  /** Modo de depuração: anota tudo para o relatório de erro. */
+  debug_mode: boolean;
 };
 
 // Espelho de crates/lumen-core/src/style.rs e settings.rs (padrões em settings.ts).
@@ -403,6 +410,11 @@ export const api = {
   setAutostart: (on: boolean) => invoke<boolean>("set_autostart", { on }),
   /** O ícone da bandeja tem onde aparecer (no GNOME, só com a extensão AppIndicator). */
   trayVisible: () => invoke<boolean>("tray_visible"),
+  /** Anotação da tela no lumen.log (debug.ts). */
+  uiLog: (level: string, message: string) => invoke<void>("ui_log", { level, message }),
+  /** Relatório de erro: grava um .txt na pasta de registro e devolve o texto. */
+  bugReport: (note: string) => invoke<{ path: string; text: string }>("bug_report", { note }),
+  openReportsFolder: () => invoke<void>("open_reports_folder"),
   bibleBooks: () => invoke<[number, string][]>("bible_books"),
   bibleLookup: (reference: string, version: string) => invoke<BibleLookup>("bible_lookup", { reference, version }),
   /** JSON (uma versão: precisa de sigla e nome) ou SQL (todas as versões do arquivo). */

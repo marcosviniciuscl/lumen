@@ -251,7 +251,7 @@ barra laranja marca o que está diferente do padrão e cada cartão tem **Restau
   contraste), fonte, tamanho, peso, sombra, alinhamento, posição (topo, meio, rodapé), máximo de
   linhas por slide (as músicas que já estão no culto são divididas de novo), referência do versículo
   e nome e autor da música. Vale igual no telão HDMI, nas telas pela rede e no app.
-- **Geral** (abrir ao ligar o computador, ao fechar a janela), **Aparência**, **Bíblia** (fundo dos
+- **Geral** (abrir ao ligar o computador, ao fechar a janela, relatar um problema), **Aparência**, **Bíblia** (fundo dos
   versículos: sem fundo ou imagem), **Músicas** (slide vazio no fim), **Vídeos e imagens** (ao terminar o
   vídeo: sumir ou ficar no último quadro) e **Telas e saídas**.
 - **Controle remoto:** a função de cada aparelho (Administrador, Operador, Músico, Pregador, Só
@@ -267,6 +267,20 @@ barra laranja marca o que está diferente do padrão e cada cartão tem **Restau
   quadros por segundo dos telões, porta, descoberta automática (mDNS), placa de rede, aparelhos
   autorizados, nível de log (arquivo `lumen.log`, botão **Abrir pasta de logs**), teste de telas e
   rede, e a mesma configuração em texto (`lumen.toml`) para editar e exportar.
+
+#### Relatar um problema
+
+Em Configurações › Geral › **Relatar um problema**:
+
+1. Ligue o **Modo de depuração** (a barra de cima mostra **Depuração** enquanto ele está ligado).
+2. Repita o que deu errado.
+3. Escreva o que aconteceu e clique em **Gerar relatório**.
+4. Envie o arquivo (ou **Copiar o texto**) e depois desligue o modo: o registro cresce rápido.
+
+O relatório tem a versão, o sistema, a placa de vídeo, os monitores, os telões, o que está no ar, as
+configurações e o fim do `lumen.log`. Senhas, chaves de transmissão e o PIN não vão. Fica em
+`~/.local/share/app.lumen.desktop/logs/relatorios/` no Linux e em
+`%LOCALAPPDATA%\app.lumen.desktop\logs\relatorios\` no Windows.
 
 Referências de desenho: `docs/design/` (PNG de todas as telas do Penpot).
 - **Linux:** precisa dos plugins do GStreamer (`gstreamer1.0-plugins-good`, `-bad`, `-libav`).

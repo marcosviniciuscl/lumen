@@ -337,6 +337,18 @@ struct AppState {
 }
 
 /// O que fazer com um comando vindo de um aparelho.
+/// Registra o fim de uma conexão, saia ela por onde sair.
+struct Bye(Option<String>);
+
+impl Drop for Bye {
+    fn drop(&mut self) {
+        match &self.0 {
+            Some(s) => tracing::debug!(target: "lumen::rede", "desconectou: tela “{s}”"),
+            None => tracing::debug!(target: "lumen::rede", "desconectou: aparelho"),
+        }
+    }
+}
+
 enum Gate {
     Apply(Command),
     /// Vai para a fila de aprovação do computador.
@@ -374,6 +386,35 @@ impl AppState {
         let p = self.pairing();
         let name = p.device(token).map(|d| d.name.clone()).unwrap_or_else(|| "Um celular".into());
         (p.role(token, g.remote.default_role), name)
+    }
+
+    /// Nome e função do aparelho, para o registro de depuração.
+    fn device_label(&self, token: &Option<String>, screen: &Option<String>) -> String {
+        if let Some(s) = screen {
+            return format!("tela “{s}”");
+        }
+        let p = self.pairing();
+        if !p.valid(token.as_deref()) {
+            return "aparelho não pareado".into();
+        }
+        let (role, name) = self.who(token.as_deref(), &self.general());
+        format!("“{name}” ({})", role.label())
+    }
+
+    /// `gate`, registrando a decisão no modo de depuração.
+    fn gate_logged(&self, token: &Option<String>, screen: &Option<String>, cmd: Command) -> Gate {
+        let what = tracing::enabled!(target: "lumen::rede", tracing::Level::DEBUG)
+            .then(|| lumen_core::engine::describe_command(&cmd));
+        let g = self.gate(token, cmd);
+        if let Some(what) = what {
+            let verdict = match &g {
+                Gate::Apply(_) => "liberado".to_string(),
+                Gate::Pending(_) => "vai para a aprovação do computador".into(),
+                Gate::Deny(m) => format!("NEGADO: {m}"),
+            };
+            tracing::debug!(target: "lumen::rede", "comando de {}: {what} → {verdict}", self.device_label(token, screen));
+        }
+        g
     }
 
     /// Confere um comando de aparelho: função, aprovação e mídia de outros.
@@ -734,7 +775,9 @@ struct UploadQuery {
 }
 
 fn fail(code: StatusCode, msg: impl Into<String>) -> Response {
-    (code, Json(serde_json::json!({ "error": msg.into() }))).into_response()
+    let msg = msg.into();
+    tracing::debug!(target: "lumen::rede", "pedido recusado ({code}): {msg}");
+    (code, Json(serde_json::json!({ "error": msg }))).into_response()
 }
 
 /// Quem manda arquivo precisa estar pareado, com envio ligado e função que envia mídia.
@@ -781,6 +824,7 @@ async fn receive(body: Body, path: &std::path::Path, max: u64) -> Result<u64, (S
 
 /// Recebe uma foto, vídeo ou música do celular.
 async fn upload(State(st): State<AppState>, Query(q): Query<UploadQuery>, body: Body) -> Response {
+    tracing::debug!(target: "lumen::rede", "recebendo do celular: “{}”", q.name);
     let dir = match may_upload(&st, q.token.as_deref()) {
         Ok(d) => d,
         Err(r) => return r,
@@ -843,6 +887,7 @@ struct PresentationQuery {
 /// Recebe um PowerPoint ou PDF do celular, converte em imagens (fiel ao original) e guarda na
 /// mídia. Responde com a apresentação pronta; o celular manda `show_presentation` para projetar.
 async fn upload_presentation(State(st): State<AppState>, Query(q): Query<PresentationQuery>, body: Body) -> Response {
+    tracing::debug!(target: "lumen::rede", "recebendo apresentação do celular: “{}”", q.name);
     let dir = match may_upload(&st, q.token.as_deref()) {
         Ok(d) => d,
         Err(r) => return r,
@@ -1038,7 +1083,9 @@ impl Drop for Presence {
 }
 
 async fn client(socket: WebSocket, st: AppState, screen: Option<String>, mut token: Option<String>) {
-    let _presence = Presence::new(st.screens.clone(), screen);
+    tracing::debug!(target: "lumen::rede", "conectou: {}", st.device_label(&token, &screen));
+    let _bye = Bye(screen.clone());
+    let _presence = Presence::new(st.screens.clone(), screen.clone());
     let pairing = st.pairing();
     let paired = pairing.valid(token.as_deref());
     if let Some(t) = token.as_deref().filter(|_| paired) {
@@ -1104,13 +1151,18 @@ async fn client(socket: WebSocket, st: AppState, screen: Option<String>, mut tok
                         ClientMsg::Ping { t } => out.push(ServerMsg::Pong { t, now_ms: now_ms() }),
                         ClientMsg::Pair { pin, name } => match st.pair(&pin, &name) {
                             Ok(t) => {
+                                tracing::debug!(target: "lumen::rede", "pareou: “{name}”");
                                 token = Some(t.clone());
                                 out.push(ServerMsg::Paired { token: t });
                                 out.push(st.auth(&token));
                             }
-                            Err(message) => out.push(ServerMsg::PairFailed { message }),
+                            Err(message) => {
+                                tracing::debug!(target: "lumen::rede", "PIN recusado para “{name}”: {message}");
+                                out.push(ServerMsg::PairFailed { message })
+                            }
                         },
                         ClientMsg::Request { id, method, params } => {
+                            tracing::trace!(target: "lumen::rede", "{} consulta {method}", st.device_label(&token, &screen));
                             if !allowed(&token) {
                                 out.push(ServerMsg::Reply { id, result: None, error: Some(NOT_PAIRED.into()) });
                                 out.push(ServerMsg::Auth { required: true, paired: false, role: None });
@@ -1128,7 +1180,7 @@ async fn client(socket: WebSocket, st: AppState, screen: Option<String>, mut tok
                             out.push(ServerMsg::Error { message: NOT_PAIRED.into() });
                             out.push(ServerMsg::Auth { required: true, paired: false, role: None });
                         }
-                        Ok(cmd) => match st.gate(&token, cmd) {
+                        Ok(cmd) => match st.gate_logged(&token, &screen, cmd) {
                             Gate::Apply(cmd) => {
                                 if let Err(e) = st.engine.apply(cmd) {
                                     out.push(ServerMsg::Error { message: e.to_string() });
@@ -1140,7 +1192,10 @@ async fn client(socket: WebSocket, st: AppState, screen: Option<String>, mut tok
                             },
                             Gate::Deny(message) => out.push(ServerMsg::Error { message }),
                         },
-                        Err(e) => out.push(ServerMsg::Error { message: format!("comando inválido: {e}") }),
+                        Err(e) => {
+                            tracing::debug!(target: "lumen::rede", "comando inválido de {}: {e} · {}", st.device_label(&token, &screen), lumen_core::engine::clip(&text, 300));
+                            out.push(ServerMsg::Error { message: format!("comando inválido: {e}") })
+                        }
                     }
                 }
                 let mut failed = false;

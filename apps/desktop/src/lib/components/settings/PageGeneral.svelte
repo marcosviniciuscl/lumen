@@ -24,6 +24,38 @@
     api.trayVisible().then((ok) => (trayOk = ok)).catch(() => {});
     onAutostart((on) => (autostart = on));
   });
+  // Relatório de erro: grava um .txt na pasta de registro, para mandar a quem cuida do Lumen.
+  let note = $state("");
+  let reporting = $state(false);
+  let report = $state<{ path: string; text: string } | null>(null);
+  let copied = $state(false);
+  async function makeReport() {
+    reporting = true;
+    copied = false;
+    try {
+      report = await api.bugReport(note);
+    } catch (e) {
+      live.showError(String(e));
+    } finally {
+      reporting = false;
+    }
+  }
+  async function copyReport() {
+    if (!report) return;
+    try {
+      await navigator.clipboard.writeText(report.text);
+    } catch {
+      // Sem permissão da área de transferência: copia pelo jeito antigo.
+      const t = document.createElement("textarea");
+      t.value = report.text;
+      document.body.append(t);
+      t.select();
+      document.execCommand("copy");
+      t.remove();
+    }
+    copied = true;
+  }
+
   async function toggleAutostart(on: boolean) {
     autoBusy = true;
     try {
@@ -62,7 +94,7 @@
       <input type="checkbox" class="switch" checked={autostart} disabled={!inTauri || autoBusy}
         onchange={(e) => toggleAutostart(e.currentTarget.checked)} />
     </Row>
-    <Row label="Ao fechar a janela" changed={g.close_to_tray !== DEFAULT_GENERAL.close_to_tray}
+    <Row label="Ao fechar a janela" changed={g.close_to_tray !== DEFAULT_GENERAL.close_to_tray} stack
       hint="Na bandeja, o Lumen continua aberto (com os telões) e volta pelo ícone perto do relógio. No GNOME o ícone precisa da extensão AppIndicator.">
       <Seg value={g.close_to_tray ? "tray" : "quit"} onchange={(v) => (g.close_to_tray = v === "tray")}
         options={[{ value: "quit", label: "Sair do Lumen" }, { value: "tray", label: "Continuar na bandeja" }]} />
@@ -77,9 +109,48 @@
       <button onclick={onwizard}>Abrir assistente</button>
     </Row>
   </Card>
+
+  <Card title="Relatar um problema" onrestore={() => (g.debug_mode = DEFAULT_GENERAL.debug_mode)}>
+    <Row label="Modo de depuração" changed={g.debug_mode !== DEFAULT_GENERAL.debug_mode}
+      hint="Anota tudo o que o Lumen faz: comandos, celulares, telões, câmeras, vídeos e erros da tela. Ligue, repita o problema e gere o relatório. Depois desligue: o registro cresce rápido.">
+      <input type="checkbox" class="switch" bind:checked={g.debug_mode} />
+    </Row>
+    <Row label="Gerar relatório de erro" stack
+      hint="Junta o sistema, os monitores, as configurações e o registro num arquivo de texto para enviar. Senhas e o PIN não vão.">
+      <div class="dbg-rep">
+      <textarea class="dbg-note" rows="3" bind:value={note} maxlength="4000"
+        placeholder="O que aconteceu? Ex.: projetei Salmos 23 pelo celular e o telão ficou preto."></textarea>
+      {#if !g.debug_mode}
+        <p class="gwarn">Com o modo de depuração desligado, o relatório sai com pouco detalhe.</p>
+      {/if}
+      <div class="rep">
+        <button class="primary" disabled={!inTauri || reporting} onclick={makeReport}>{reporting ? "Gerando…" : "Gerar relatório"}</button>
+        <button disabled={!inTauri} onclick={() => api.openReportsFolder().catch((e) => live.showError(String(e)))}>Abrir a pasta</button>
+        {#if !inTauri}<span class="muted">Só no programa instalado.</span>{/if}
+      </div>
+      {#if report}
+        <div class="rep-done">
+          <span>Salvo em <code>{report.path}</code></span>
+          <button class="ghost" onclick={copyReport}>{copied ? "Copiado" : "Copiar o texto"}</button>
+        </div>
+      {/if}
+      </div>
+    </Row>
+  </Card>
 </div>
 
 <style>
+  .dbg-rep { display: flex; flex-direction: column; gap: 10px; width: 100%; }
+  .dbg-note { width: 100%; min-height: 76px; resize: vertical; padding: 10px 12px; border-radius: 10px; font: inherit; font-size: 14px;
+    line-height: 1.45; background: var(--bg); border: 1px solid transparent; color: inherit; }
+  .dbg-rep .gwarn { margin: 0; }
+  .rep { display: flex; align-items: center; gap: 8px; flex-wrap: wrap; }
+  .rep .muted { font-size: 12px; }
+  .rep-done { display: flex; align-items: center; gap: 10px; padding: 10px 12px; border-radius: 10px;
+    background: color-mix(in srgb, var(--ok) 10%, transparent); font-size: 12.5px; line-height: 1.4; }
+  .rep-done span { flex: 1; min-width: 0; overflow-wrap: anywhere; }
+  .rep-done code { font-size: 11.5px; user-select: all; }
+
   .gwarn { margin: 4px 0 8px; font-size: 12px; line-height: 1.5; color: var(--warn); }
   .gwarn code { font-size: 11px; padding: 1px 5px; border-radius: 5px; background: var(--s2); color: var(--tx); user-select: all; }
   .grid { display: grid; grid-template-columns: repeat(auto-fit, minmax(420px, 1fr)); gap: 22px; align-items: start; }

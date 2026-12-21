@@ -229,7 +229,24 @@ impl Engine {
         self.tx.subscribe()
     }
 
+    /// Aplica um comando. No modo de depuração, cada comando vai ao registro
+    /// (alvo `lumen::comando`) com o resultado, o tempo e como ficou o telão.
     pub fn apply(&self, cmd: Command) -> Result<()> {
+        if !tracing::enabled!(target: "lumen::comando", tracing::Level::DEBUG) {
+            return self.apply_inner(cmd);
+        }
+        let what = describe_command(&cmd);
+        let t = std::time::Instant::now();
+        let r = self.apply_inner(cmd);
+        let ms = t.elapsed().as_secs_f64() * 1000.0;
+        match &r {
+            Ok(()) => tracing::debug!(target: "lumen::comando", "{what} → ok ({ms:.1} ms) · {}", summarize(&self.snapshot())),
+            Err(e) => tracing::debug!(target: "lumen::comando", "{what} → ERRO ({ms:.1} ms): {e}"),
+        }
+        r
+    }
+
+    fn apply_inner(&self, cmd: Command) -> Result<()> {
         // Aprovado: sai da fila e o pedido é aplicado como se viesse agora.
         if let Command::ApprovePending { id } = &cmd {
             let p = self
@@ -1192,9 +1209,66 @@ fn resolve_slides(s: &mut LiveState) {
     s.preview_media = media(s.preview, s);
 }
 
+/// Corta um texto longo para o registro, sem partir um caractere.
+pub fn clip(text: &str, max: usize) -> String {
+    match text.char_indices().nth(max) {
+        Some((i, _)) => format!("{}… (+{} caracteres)", &text[..i], text[i..].chars().count()),
+        None => text.to_string(),
+    }
+}
+
+/// O comando como JSON, curto o bastante para o registro.
+pub fn describe_command(cmd: &Command) -> String {
+    clip(&serde_json::to_string(cmd).unwrap_or_else(|_| format!("{cmd:?}")), 600)
+}
+
+/// Uma linha com o que importa do estado: modo, no ar, prévia, mídia.
+pub fn summarize(s: &LiveState) -> String {
+    let item = |c: &Option<Cursor>| {
+        let c = c.as_ref()?;
+        let it = s.service.items.iter().find(|i| i.id == c.item)?;
+        Some(format!("{:?} “{}” slide {}/{}", it.kind, clip(&it.title, 60), c.slide + 1, it.slides.len()))
+    };
+    let mut out = format!("modo {:?}", s.mode);
+    if let Some(l) = item(&s.live) {
+        out += &format!(" · no ar: {l}");
+    }
+    if let Some(p) = item(&s.preview) {
+        out += &format!(" · prévia: {p}");
+    }
+    if let Some(m) = &s.live_media {
+        out += &format!(" · mídia: {}", m.file);
+    }
+    if let Some(a) = &s.live_audio {
+        out += &format!(" · áudio: {}", a.file);
+    }
+    if let Some(c) = &s.live_camera {
+        out += &format!(" · câmera: {c}");
+    }
+    if s.alert.is_some() {
+        out += " · aviso na tela";
+    }
+    if !s.pending.is_empty() {
+        out += &format!(" · {} pedido(s) esperando", s.pending.len());
+    }
+    out + &format!(" · {} itens no culto · rev {}", s.service.items.len(), s.revision)
+}
+
 #[cfg(test)]
 mod tests {
     use super::*;
+
+    #[test]
+    fn debug_log_helpers_are_short_and_safe() {
+        // Corta sem partir acento e diz quanto sobrou.
+        assert_eq!(clip("ação", 2), "aç… (+2 caracteres)");
+        assert_eq!(clip("curto", 10), "curto");
+        let e = engine_with_bible();
+        e.apply(Command::ShowBible { reference: "gn 1 2".into(), version: "tst".into(), preview: false }).unwrap();
+        let line = summarize(&e.snapshot());
+        assert!(line.contains("no ar: Bible “Gênesis 1” slide 2/3"), "{line}");
+        assert!(describe_command(&Command::ClearLive).contains("clear_live"));
+    }
 
     fn engine_with_song() -> (Arc<Engine>, Uuid) {
         let db = Db::open_in_memory().unwrap();

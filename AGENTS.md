@@ -197,6 +197,10 @@ scripts/vendor-libmpv.sh  Põe a libmpv em apps/desktop/src-tauri/vendor/ (vai d
   - `hardware.rs`: detecção de placa de vídeo;
   - `present.rs`: comandos das apresentações (a conversão fica em `lumen_core::present`);
   - `stream.rs`: transmissão RTMP direta via ffmpeg, entradas de áudio e detecção do NDI;
+  - `debug.rs`: modo de depuração. `ui_log` (erros da tela vão ao `lumen.log`) e o relatório de
+    erro (`bug_report`: grava `logs/relatorios/lumen-relatorio-*.txt`; `redact` esconde PIN,
+    senhas e chaves). Com `general.debug_mode`, `config::apply_log` troca o filtro por
+    `settings::DEBUG_FILTER` (todo o Lumen em `trace`, bibliotecas em `info`);
   - `config.rs`: log (`lumen.log`, nível em Desempenho e rede; `RUST_LOG` manda mais), pastas,
     placas de rede, função dos aparelhos, backup e restauração (troca o banco ao abrir de novo),
     limpeza da mídia vinda do celular e cópia automática diária;
@@ -374,6 +378,22 @@ dependências, HTTP na rede local, um recurso sem uso). Não crie avisos novos.
   (`Uploads.sendPresentation`) e projeta com `show_presentation`.
 - **Android lint:** use `onKeyDown`/`onKeyUp` e não `dispatchKeyEvent` (RestrictedApi). Coloque
   `modifier` como primeiro parâmetro opcional dos composables.
+
+## Modo de depuração (registro detalhado)
+
+- Para achar um problema relatado, leia o relatório que o usuário mandar (ou o último em
+  `~/.local/share/app.lumen.desktop/logs/relatorios/`) e o `lumen.log` da mesma pasta.
+- Anotações de depuração usam `tracing::debug!` com um destes destinos, que dizem de onde vem a linha:
+  `lumen::comando` (cada comando, tempo e resumo do estado), `lumen::rede` (celulares e telas: quem
+  conectou, cada comando e o que o porteiro decidiu), `lumen::telao`, `lumen::video` (libmpv),
+  `lumen::camera`, `lumen::transmissao`, `lumen::config` (o que mudou nas configurações),
+  `lumen::bandeja`, `lumen::tela` (vindo da interface), `lumen::relatorio` e `lumen::falha`
+  (o programa travou: o panic vai ao log com o backtrace).
+- Texto caro de montar: confira antes com `tracing::enabled!(target: "...", tracing::Level::DEBUG)`.
+- Nunca anote segredos: a chave da transmissão vira "(chave escondida)"; configurações passam por
+  `debug::redact`/`debug::changes`.
+- Na interface, `src/lib/debug.ts`: `dlog()` só anota com o modo ligado (teclas, MIDI, busca, telas,
+  chamadas que falharam); `elog()` e os erros do JavaScript vão sempre. Na demonstração, só o console.
 
 ## Pranchas de design (`docs/design`)
 

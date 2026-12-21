@@ -159,6 +159,7 @@ fn spawn(device: &str, sized: bool) -> std::io::Result<Child> {
         ["-an", "-vf", "scale='min(1280,iw)':-2,fps=25", "-c:v", "mjpeg", "-q:v", "5", "-f", "image2pipe", "-"]
             .map(String::from),
     );
+    tracing::debug!(target: "lumen::camera", "abrindo “{device}”: {} {}", ffmpeg(), args.join(" "));
     let mut cmd = Command::new(ffmpeg());
     cmd.args(&args).stdin(Stdio::null()).stdout(Stdio::piped()).stderr(Stdio::piped());
     #[cfg(windows)]
@@ -208,15 +209,20 @@ fn start(device: &str) -> Result<(Child, watch::Receiver<Bytes>), String> {
         });
         let errs = std::sync::Arc::new(Mutex::new(String::new()));
         let e2 = errs.clone();
+        let dev = device.to_string();
         std::thread::spawn(move || {
             let mut s = String::new();
             let _ = err.read_to_string(&mut s);
+            tracing::debug!(target: "lumen::camera", "ffmpeg de “{dev}” terminou{}", if s.trim().is_empty() { String::new() } else { format!(": {}", s.trim()) });
             if let Ok(mut e) = e2.lock() {
                 *e = s;
             }
         });
         match first_rx.recv_timeout(std::time::Duration::from_secs(8)) {
-            Ok(()) => return Ok((child, rx)),
+            Ok(()) => {
+                tracing::debug!(target: "lumen::camera", "“{device}” mandou o primeiro quadro ({})", if sized { "1280×720" } else { "formato do aparelho" });
+                return Ok((child, rx));
+            }
             Err(_) => {
                 let _ = child.kill();
                 let _ = child.wait();

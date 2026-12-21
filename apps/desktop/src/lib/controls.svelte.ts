@@ -2,6 +2,7 @@
 // As teclas ficam em `general.controls.keys` (ação → teclas separadas por
 // vírgula); ação sem nada lá usa a tecla padrão.
 import { inTauri, onMidi, api, type Controls } from "./api";
+import { dlog } from "./debug";
 import { live } from "./live.svelte";
 
 export type ActionId =
@@ -176,6 +177,7 @@ class Midi {
       return;
     }
     const b = g.controls.midi.find((x) => x.message === message);
+    dlog(`MIDI ${device} ${message} → ${b?.action ?? "sem ação"}`);
     if (b) runAction(b.action as ActionId);
   }
 }

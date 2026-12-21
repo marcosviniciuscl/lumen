@@ -123,7 +123,8 @@ pub fn autostart_enabled() -> bool {
 /// Liga ou desliga e devolve como ficou. Atualiza o menu da bandeja.
 #[tauri::command]
 pub fn set_autostart(app: tauri::AppHandle, on: bool) -> Result<bool, String> {
-    set(on)?;
+    tracing::debug!(target: "lumen::config", "abrir ao ligar o computador: {on}");
+    set(on).inspect_err(|e| tracing::warn!("abrir ao ligar: {e}"))?;
     let now = enabled();
     crate::tray::sync_autostart(&app, now);
     Ok(now)

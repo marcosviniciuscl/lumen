@@ -470,6 +470,17 @@ fn draw_loop(
 
     let mut fps = settings.fps;
     let mut last_frame = std::time::Instant::now();
+    let name = window.title();
+    tracing::debug!(
+        target: "lumen::telao",
+        "“{name}” nativo: {}×{}, {:?}, tela cheia: {fullscreen}, limite {fps} q/s, placa {}",
+        config.width,
+        config.height,
+        surf_format,
+        gpu.name()
+    );
+    // Estatística a cada 10 s (só no modo de depuração): quadros, tempo de desenho, falhas.
+    let (mut frames, mut lost, mut busy, mut since) = (0u32, 0u32, Duration::ZERO, std::time::Instant::now());
     let mut out = Output::new(gpu.clone(), settings, cams);
     out.resize(config.width, config.height);
     if let Some(st) = state {
@@ -492,14 +503,19 @@ fn draw_loop(
         msgs.extend(rx.try_iter());
         for m in msgs {
             match m {
-                Draw::Stop => return,
+                Draw::Stop => {
+                    tracing::debug!(target: "lumen::telao", "“{name}” nativo fechado");
+                    return;
+                }
                 Draw::State(st) => out.set_state(st),
                 Draw::Settings(s) => {
+                    tracing::debug!(target: "lumen::telao", "“{name}”: configurações novas ({} q/s)", s.fps);
                     fps = s.fps;
                     out.set_settings(s)
                 }
                 Draw::Resize(w, h) => {
                     if w > 0 && h > 0 {
+                        tracing::debug!(target: "lumen::telao", "“{name}”: novo tamanho {w}×{h}");
                         config.width = w;
                         config.height = h;
                         surface.configure(&gpu.device, &config);
@@ -512,19 +528,36 @@ fn draw_loop(
         let frame = match surface.get_current_texture() {
             wgpu::CurrentSurfaceTexture::Success(f) | wgpu::CurrentSurfaceTexture::Suboptimal(f) => f,
             wgpu::CurrentSurfaceTexture::Outdated | wgpu::CurrentSurfaceTexture::Lost => {
+                lost += 1;
                 surface.configure(&gpu.device, &config);
                 wake = Wake::In(Duration::from_millis(16));
                 continue;
             }
-            _ => {
+            other => {
+                lost += 1;
+                tracing::trace!(target: "lumen::telao", "“{name}”: sem quadro ({other:?})");
                 wake = Wake::In(Duration::from_millis(100));
                 continue;
             }
         };
+        let drawing = std::time::Instant::now();
         let view = frame.texture.create_view(&wgpu::TextureViewDescriptor { format: Some(format), ..Default::default() });
         wake = out.render(&view, format);
         window.pre_present_notify();
         gpu.queue.present(frame);
+        if tracing::enabled!(target: "lumen::telao", tracing::Level::DEBUG) {
+            frames += 1;
+            busy += drawing.elapsed();
+            if since.elapsed() >= Duration::from_secs(10) {
+                let ms = busy.as_secs_f64() * 1000.0 / frames.max(1) as f64;
+                tracing::debug!(
+                    target: "lumen::telao",
+                    "“{name}”: {frames} quadros em {:.0} s, desenho médio {ms:.1} ms, {lost} falhas de superfície",
+                    since.elapsed().as_secs_f64()
+                );
+                (frames, lost, busy, since) = (0, 0, Duration::ZERO, std::time::Instant::now());
+            }
+        }
         // Limite de quadros por segundo (Desempenho e rede › Taxa de quadros).
         if fps > 0 {
             let min = Duration::from_secs_f64(1.0 / fps as f64);

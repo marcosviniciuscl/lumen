@@ -55,6 +55,10 @@ pub struct GeneralSettings {
     pub backup: BackupSettings,
     pub controls: Controls,
     pub log_level: LogLevel,
+    /// Modo de depuração: anota tudo (comandos, aparelhos, telões, erros da
+    /// tela) para mandar num relatório de erro. Desligado por padrão; ligado,
+    /// vale mais que o `log_level`.
+    pub debug_mode: bool,
 }
 
 /// Controle remoto (prancha 13c).
@@ -161,7 +165,23 @@ impl LogLevel {
         match self {
             LogLevel::Errors => "warn",
             LogLevel::Normal => "info",
-            LogLevel::Verbose => "debug,wgpu_core=info,wgpu_hal=info,naga=info,cosmic_text=info,hyper=info,tungstenite=info",
+            LogLevel::Verbose => "debug,wgpu_core=info,wgpu_hal=info,naga=info,cosmic_text=info,hyper=info,tungstenite=info,mdns_sd=info",
+        }
+    }
+}
+
+/// Filtro do modo de depuração: tudo do Lumen (até `trace`); as bibliotecas
+/// ficam no normal (`info`), senão a descoberta na rede (mDNS) e a placa de
+/// vídeo enchem o registro em segundos.
+pub const DEBUG_FILTER: &str = "info,lumen=trace,lumen_core=trace,lumen_server=trace,lumen_render=trace,lumen_desktop=trace";
+
+impl GeneralSettings {
+    /// Filtro do `tracing` conforme o modo de depuração e o nível de log.
+    pub fn log_filter(&self) -> &'static str {
+        if self.debug_mode {
+            DEBUG_FILTER
+        } else {
+            self.log_level.filter()
         }
     }
 }
@@ -186,6 +206,7 @@ impl Default for GeneralSettings {
             backup: BackupSettings::default(),
             controls: Controls::default(),
             log_level: LogLevel::default(),
+            debug_mode: false,
         }
     }
 }
@@ -206,6 +227,18 @@ impl GeneralSettings {
 #[cfg(test)]
 mod tests {
     use super::*;
+
+    #[test]
+    fn debug_mode_wins_over_log_level_and_parses() {
+        let mut g = GeneralSettings { log_level: LogLevel::Errors, ..Default::default() };
+        assert_eq!(g.log_filter(), "warn");
+        g.debug_mode = true;
+        assert_eq!(g.log_filter(), DEBUG_FILTER);
+        // O filtro tem que ser válido para o tracing (uma vírgula a mais e nada é anotado).
+        for d in DEBUG_FILTER.split(',') {
+            assert!(!d.trim().is_empty() && !d.contains(' '), "diretiva ruim: {d:?}");
+        }
+    }
 
     #[test]
     fn defaults_then_save() {

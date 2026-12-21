@@ -2,6 +2,7 @@
 #![cfg_attr(not(debug_assertions), windows_subsystem = "windows")]
 
 mod autostart;
+mod debug;
 mod capture;
 mod config;
 mod hardware;
@@ -272,8 +273,9 @@ fn get_general(st: State<AppState>) -> GeneralSettings {
 async fn set_general(app: AppHandle, settings: GeneralSettings) -> CmdResult<()> {
     let st = app.state::<AppState>();
     let before = load_general(&st.engine.db());
+    tracing::debug!(target: "lumen::config", "configurações gerais: {}", debug::changes(&before, &settings));
     settings.save(&st.engine.db()).map_err(err)?;
-    config::set_log_level(settings.log_level);
+    config::apply_log(&settings);
     config::set_interface(settings.network.interface.clone());
     app.emit("general", &settings).map_err(err)?;
     settings_changed(&app);
@@ -399,6 +401,10 @@ fn get_perf(st: State<AppState>) -> CmdResult<Option<PerfSettings>> {
 
 #[tauri::command]
 fn set_perf(app: AppHandle, st: State<AppState>, settings: PerfSettings) -> CmdResult<()> {
+    if tracing::enabled!(target: "lumen::config", tracing::Level::DEBUG) {
+        let before = PerfSettings::load(&st.engine.db()).ok().flatten().unwrap_or_default();
+        tracing::debug!(target: "lumen::config", "desempenho: {}", debug::changes(&before, &settings));
+    }
     settings.save(&st.engine.db()).map_err(err)?;
     // O telão e as outras janelas aplicam na hora.
     app.emit("perf", &settings).map_err(err)?;
@@ -477,7 +483,7 @@ fn main() {
             seed(&db);
             {
                 let g = GeneralSettings::load(&db).unwrap_or_default();
-                config::set_log_level(g.log_level);
+                config::apply_log(&g);
                 config::set_interface(g.network.interface.clone());
             }
             let engine = Engine::new(db);
@@ -632,6 +638,9 @@ fn main() {
             autostart::autostart_enabled,
             autostart::set_autostart,
             tray::tray_visible,
+            debug::ui_log,
+            debug::bug_report,
+            debug::open_reports_folder,
         ])
         .run(tauri::generate_context!())
         .expect("erro ao iniciar o Lumen");

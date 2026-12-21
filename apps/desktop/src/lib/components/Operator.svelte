@@ -24,6 +24,7 @@
   import { sui } from "./settings/ui.svelte";
   import type { PageId } from "../settings";
   import { actionForKey, comboOf, midi, setActionHandler, worksWhileTyping, type ActionId } from "../controls.svelte";
+  import { dlog } from "../debug";
   import { api, inTauri, onMediaUploaded } from "../api";
   import { processMedia } from "../media";
   import { onMount } from "svelte";
@@ -158,8 +159,11 @@
     if (!id) return;
     if (!worksWhileTyping(combo) && (typing(e) || document.querySelector("dialog[open]"))) return;
     e.preventDefault();
+    dlog(`tecla ${combo} → ${id}`);
     run(id);
   }
+
+  $effect(() => dlog(`tela do operador: ${view}`));
 
   // Pedidos dos celulares esperando o operador (Controle remoto › Projetar sem aprovação).
   const pending = $derived(live.state?.pending ?? []);
@@ -180,6 +184,10 @@
       <span class="muted">{live.general?.church_name || live.state?.service.name || ""}</span>
       {#if live.perf.profile === "light"}
         <button class="lite" title="Modo leve ligado: recursos pesados desligados" onclick={() => { view = "settings"; sui.reveal("perf", "Perfil de desempenho"); }}>Modo leve</button>
+      {/if}
+      {#if live.general?.debug_mode}
+        <button class="lite dbg" title="Modo de depuração ligado: o Lumen está anotando tudo. Clique para gerar o relatório ou desligar."
+          onclick={() => { view = "settings"; sui.reveal("general", "Modo de depuração"); }}><i></i>Depuração</button>
       {/if}
     </div>
 
@@ -364,6 +372,10 @@
     height: 24px; padding: 0 10px; border-radius: 999px; font-size: 11px; font-weight: 700;
     background: color-mix(in srgb, var(--warn) 16%, transparent); color: var(--warn);
   }
+  /* Ponto piscando: lembra que o registro está crescendo. */
+  .dbg { gap: 6px; flex-shrink: 0; }
+  .dbg i { width: 7px; height: 7px; border-radius: 50%; background: var(--warn); animation: dbg-blink 1.6s ease-in-out infinite; }
+  @keyframes dbg-blink { 50% { opacity: 0.25; } }
 
   .pending { position: fixed; right: 20px; bottom: 20px; z-index: 20; display: flex; flex-direction: column; gap: 8px; }
   .req { display: flex; align-items: center; gap: 12px; padding: 12px 12px 12px 16px; border-radius: 14px;

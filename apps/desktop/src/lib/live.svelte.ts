@@ -2,6 +2,7 @@
 import { initMedia } from "./media";
 import { net } from "./net";
 import { api, inNet, onGeneral, onPerf, onState, type Command, type GeneralSettings, type LiveState } from "./api";
+import { elog } from "./debug";
 import { forProfile, type PerfSettings } from "./perf";
 import { normalizeGeneral } from "./settings";
 
@@ -71,6 +72,8 @@ class Live {
   }
 
   showError(msg: string) {
+    // O operador viu um erro: vai ao registro mesmo com a depuração desligada.
+    elog("aviso de erro mostrado", msg);
     this.error = msg;
     clearTimeout(this.errorTimer);
     this.errorTimer = setTimeout(() => (this.error = null), 4000);

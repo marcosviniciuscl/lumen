@@ -6,30 +6,59 @@ use std::{
     fs,
     io::Write,
     path::{Path, PathBuf},
-    sync::{Mutex, OnceLock, RwLock},
+    sync::{
+        atomic::{AtomicBool, Ordering},
+        Mutex, OnceLock, RwLock,
+    },
     time::Duration,
 };
 
-use lumen_core::{pairing::Role, settings::LogLevel, Db, GeneralSettings, Pairing};
+use lumen_core::{pairing::Role, Db, GeneralSettings, Pairing};
 use serde::Serialize;
 use tauri::{AppHandle, Manager, State};
-use tracing_subscriber::{fmt, layer::SubscriberExt, reload, util::SubscriberInitExt, EnvFilter, Registry};
+use tracing_subscriber::{
+    fmt::{self, format::Writer, time::FormatTime},
+    layer::SubscriberExt,
+    reload,
+    util::SubscriberInitExt,
+    EnvFilter, Registry,
+};
 
 use crate::{err, AppState, CmdResult};
 
 // ---------- Registro (log) ----------
 
-static LOG_FILE: Mutex<Option<fs::File>> = Mutex::new(None);
+/// O arquivo aberto e quanto já tem (para trocar de arquivo quando cresce).
+struct LogFile {
+    file: fs::File,
+    path: PathBuf,
+    size: u64,
+}
+
+static LOG_FILE: Mutex<Option<LogFile>> = Mutex::new(None);
 static RELOAD: OnceLock<reload::Handle<EnvFilter, Registry>> = OnceLock::new();
+static DEBUG_ON: AtomicBool = AtomicBool::new(false);
+
+/// No modo de depuração o registro cresce rápido: passou disto, o atual vira
+/// `lumen.old.log` e começa outro (no máximo uns 40 MB no disco).
+const MAX_LOG: u64 = 20_000_000;
 
 /// Escreve no arquivo de registro, se já estiver aberto.
 struct FileWriter;
 
 impl Write for FileWriter {
     fn write(&mut self, buf: &[u8]) -> std::io::Result<usize> {
-        if let Ok(mut f) = LOG_FILE.lock() {
-            if let Some(f) = f.as_mut() {
-                let _ = f.write_all(buf);
+        if let Ok(mut slot) = LOG_FILE.lock() {
+            let full = slot.as_mut().is_some_and(|f| {
+                let _ = f.file.write_all(buf);
+                f.size += buf.len() as u64;
+                f.size > MAX_LOG
+            });
+            if full {
+                // Fecha antes de renomear (o Windows não renomeia arquivo aberto).
+                let path = slot.take().map(|f| f.path).unwrap_or_default();
+                let _ = fs::rename(&path, path.with_file_name("lumen.old.log"));
+                *slot = open_append(&path);
             }
         }
         Ok(buf.len())
@@ -40,16 +69,38 @@ impl Write for FileWriter {
     }
 }
 
+fn open_append(path: &Path) -> Option<LogFile> {
+    let file = fs::OpenOptions::new().create(true).append(true).open(path).ok()?;
+    let size = file.metadata().map(|m| m.len()).unwrap_or(0);
+    Some(LogFile { file, path: path.to_path_buf(), size })
+}
+
+/// Hora deste computador (não UTC), para bater com o relógio de quem relata o erro.
+struct LocalTime;
+
+impl FormatTime for LocalTime {
+    fn format_time(&self, w: &mut Writer<'_>) -> std::fmt::Result {
+        write!(w, "{}", chrono::Local::now().format("%Y-%m-%d %H:%M:%S%.3f"))
+    }
+}
+
 /// Liga o registro no terminal e (depois de `open_log_file`) num arquivo.
+/// Também anota quando o programa trava (panic), com o caminho no código.
 pub fn init_logging() {
     let filter = EnvFilter::try_from_default_env().unwrap_or_else(|_| EnvFilter::new("info"));
     let (filter, handle) = reload::Layer::new(filter);
     let _ = RELOAD.set(handle);
     tracing_subscriber::registry()
         .with(filter)
-        .with(fmt::layer())
-        .with(fmt::layer().with_ansi(false).with_writer(|| FileWriter))
+        .with(fmt::layer().with_timer(LocalTime))
+        .with(fmt::layer().with_ansi(false).with_timer(LocalTime).with_thread_names(true).with_writer(|| FileWriter))
         .init();
+    let default = std::panic::take_hook();
+    std::panic::set_hook(Box::new(move |info| {
+        let trace = std::backtrace::Backtrace::force_capture();
+        tracing::error!(target: "lumen::falha", "o programa travou: {info}\n{trace}");
+        default(info);
+    }));
 }
 
 pub fn log_dir(app: &AppHandle) -> Option<PathBuf> {
@@ -66,28 +117,38 @@ pub fn open_log_file(app: &AppHandle) {
     if fs::metadata(&path).is_ok_and(|m| m.len() > 5_000_000) {
         let _ = fs::rename(&path, dir.join("lumen.old.log"));
     }
-    match fs::OpenOptions::new().create(true).append(true).open(&path) {
-        Ok(f) => {
+    match open_append(&path) {
+        Some(f) => {
             if let Ok(mut slot) = LOG_FILE.lock() {
                 *slot = Some(f);
             }
         }
-        Err(e) => tracing::warn!("arquivo de registro: {e}"),
+        None => tracing::warn!("não consegui abrir o arquivo de registro {}", path.display()),
     }
 }
 
-/// Aplica o nível escolhido (o `RUST_LOG` do ambiente ganha).
-pub fn set_log_level(level: LogLevel) {
-    if std::env::var_os("RUST_LOG").is_some() {
-        return;
+/// Aplica o nível escolhido ou o modo de depuração (o `RUST_LOG` do ambiente ganha).
+pub fn apply_log(g: &GeneralSettings) {
+    let was = DEBUG_ON.swap(g.debug_mode, Ordering::Relaxed);
+    if was && !g.debug_mode {
+        tracing::info!("modo de depuração desligado");
     }
-    if let Some(h) = RELOAD.get() {
-        let _ = h.reload(EnvFilter::new(level.filter()));
+    if std::env::var_os("RUST_LOG").is_none() {
+        if let Some(h) = RELOAD.get() {
+            let _ = h.reload(EnvFilter::new(g.log_filter()));
+        }
     }
+    if !was && g.debug_mode {
+        tracing::info!("modo de depuração ligado: anotando tudo (filtro {})", g.log_filter());
+    }
+}
+
+pub fn debug_on() -> bool {
+    DEBUG_ON.load(Ordering::Relaxed)
 }
 
 /// Abre uma pasta no gerenciador de arquivos.
-fn reveal(dir: &Path) -> CmdResult<()> {
+pub(crate) fn reveal(dir: &Path) -> CmdResult<()> {
     #[cfg(target_os = "windows")]
     let prog = "explorer";
     #[cfg(target_os = "macos")]

@@ -9,6 +9,7 @@
   import { live } from "../live.svelte";
   import { fold, pageLabel, SEARCH, type PageId } from "../settings";
   import { screens } from "../screens.svelte";
+  import { dlog } from "../debug";
   import Icon from "./Icon.svelte";
 
   export type GoTo = "songs" | "bible" | "media" | "scenes" | "interactive" | "stream" | "screens" | "plugins" | "settings";
@@ -209,6 +210,7 @@
   async function choose(i: number, preview: boolean) {
     const r = found[i];
     if (!r) return;
+    dlog(() => `busca “${q}” → ${r.group}: ${r.label}${preview ? " (prévia)" : ""}`);
     close();
     try {
       await r.run(preview && !!r.previewable);

@@ -7,7 +7,8 @@
   import Identify from "./lib/components/Identify.svelte";
   import NetPicker from "./lib/components/NetPicker.svelte";
   import Overlay from "./lib/components/Overlay.svelte";
-  import { inNet } from "./lib/api";
+  import { api, inNet, inTauri } from "./lib/api";
+  import { installDebug, setDebug } from "./lib/debug";
 
   // A mesma aplicação web serve a janela do operador e as de saída:
   // #/output (telão principal), #/output/<id> (outras telas), #/identify/<n>.
@@ -29,6 +30,10 @@
   $effect(() => {
     if (!isOutput && live.general) applyTheme(live.general.theme);
   });
+
+  // Erros da tela vão para o lumen.log; o modo de depuração anota também as ações.
+  installDebug(inTauri ? api.uiLog : null);
+  $effect(() => setDebug(!!live.general?.debug_mode));
 
   onMount(() => {
     if (identify || picker) return;

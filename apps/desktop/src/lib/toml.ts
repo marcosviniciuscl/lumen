@@ -59,6 +59,7 @@ export function toDoc(g: GeneralSettings, p: PerfSettings, requirePin: boolean):
       song_blank_end: g.song_blank_end,
       video_end_hold: g.video_end_hold,
       close_to_tray: g.close_to_tray,
+      debug_mode: g.debug_mode,
       log_level: g.log_level,
     },
     // Fundo dos versículos: "" = sem fundo.
@@ -181,6 +182,7 @@ export function apply(doc: Doc, g: GeneralSettings, p: PerfSettings, requirePin:
     song_blank_end: (gen("song_blank_end") as boolean) ?? g.song_blank_end,
     video_end_hold: (gen("video_end_hold") as boolean) ?? g.video_end_hold,
     close_to_tray: (gen("close_to_tray") as boolean) ?? g.close_to_tray,
+    debug_mode: (gen("debug_mode") as boolean) ?? g.debug_mode,
     log_level: (gen("log_level") as LogLevel) ?? g.log_level,
     remote_enabled: (n("remote_enabled") as boolean) ?? g.remote_enabled,
     network: {
