@@ -114,7 +114,11 @@ export async function onState(cb: (s: LiveState) => void) {
 }
 
 export type FooterKind = "other" | "reference" | "song_info";
-export type Slide = { label: string; text: string; footer?: string; image?: string; footer_kind?: FooterKind };
+/** Linha da cifra: acordes posicionados sobre a letra (`text` vazio = só acordes ou tablatura). */
+export type ChordRow = { chords: string; text: string };
+export type Slide = { label: string; text: string; footer?: string; image?: string; footer_kind?: FooterKind; chords?: ChordRow[] };
+/** Tom e andamento de uma música no culto. `play_key` vazio = tom original. */
+export type SongMeta = { key: string; play_key: string; bpm: number; ccli: string };
 export type Presentation = { title: string; slides: Slide[]; ms: number; size: number; tools: string };
 export type ItemKind = "song" | "bible" | "text" | "image" | "video" | "audio" | "presentation";
 export type ServiceItem = {
@@ -125,6 +129,7 @@ export type ServiceItem = {
   source?: string;
   slides: Slide[];
   media?: MediaRef;
+  song?: SongMeta;
 };
 export type MediaKind = "image" | "video" | "audio";
 export type MediaRef = { id: number; kind: MediaKind; file: string; thumb: string | null; looped: boolean; duration_ms: number; name?: string };
@@ -249,7 +254,7 @@ export async function onScreens(cb: () => void) {
   else if (!inNet) mock.onScreens(cb);
 }
 
-export type Song = { id: number; title: string; artist: string; key: string; ccli: string; lyrics: string };
+export type Song = { id: number; title: string; artist: string; key: string; ccli: string; lyrics: string; bpm: number };
 export type SongSummary = { id: number; title: string; artist: string; key: string };
 export type BibleVersion = { abbrev: string; name: string; copyright: string; builtin: boolean };
 export type ImportedBible = { abbrev: string; name: string; verses: number };
@@ -271,6 +276,7 @@ export type Command =
   | { type: "add_bible"; reference: string; version: string }
   | { type: "add_text"; title: string; text: string }
   | { type: "refresh_song"; song_id: number }
+  | { type: "set_song_key"; item: string; key: string }
   | { type: "remove_item"; item: string }
   | { type: "move_item"; item: string; to: number }
   | { type: "clear_service" }

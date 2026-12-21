@@ -22,7 +22,8 @@ CREATE TABLE IF NOT EXISTS songs (
     key        TEXT NOT NULL DEFAULT '',
     ccli       TEXT NOT NULL DEFAULT '',
     lyrics     TEXT NOT NULL DEFAULT '',
-    updated_at INTEGER NOT NULL DEFAULT (unixepoch())
+    updated_at INTEGER NOT NULL DEFAULT (unixepoch()),
+    bpm        INTEGER NOT NULL DEFAULT 0
 );
 
 CREATE VIRTUAL TABLE IF NOT EXISTS songs_fts USING fts5(
@@ -76,6 +77,13 @@ fn migrate(conn: &Connection) -> Result<()> {
     if !cols.iter().any(|c| c == "builtin") {
         conn.execute_batch("ALTER TABLE bible_versions ADD COLUMN builtin INTEGER NOT NULL DEFAULT 0")?;
     }
+    let song_cols: Vec<String> = conn
+        .prepare("SELECT name FROM pragma_table_info('songs')")?
+        .query_map([], |r| r.get(0))?
+        .collect::<std::result::Result<_, _>>()?;
+    if !song_cols.iter().any(|c| c == "bpm") {
+        conn.execute_batch("ALTER TABLE songs ADD COLUMN bpm INTEGER NOT NULL DEFAULT 0")?;
+    }
     Ok(())
 }
 
@@ -128,14 +136,14 @@ impl Db {
         }
         if song.id == 0 {
             self.conn.execute(
-                "INSERT INTO songs(title, artist, key, ccli, lyrics) VALUES (?1, ?2, ?3, ?4, ?5)",
-                params![song.title.trim(), song.artist.trim(), song.key.trim(), song.ccli.trim(), song.lyrics],
+                "INSERT INTO songs(title, artist, key, ccli, lyrics, bpm) VALUES (?1, ?2, ?3, ?4, ?5, ?6)",
+                params![song.title.trim(), song.artist.trim(), song.key.trim(), song.ccli.trim(), song.lyrics, song.bpm],
             )?;
             Ok(self.conn.last_insert_rowid())
         } else {
             let n = self.conn.execute(
-                "UPDATE songs SET title=?2, artist=?3, key=?4, ccli=?5, lyrics=?6, updated_at=unixepoch() WHERE id=?1",
-                params![song.id, song.title.trim(), song.artist.trim(), song.key.trim(), song.ccli.trim(), song.lyrics],
+                "UPDATE songs SET title=?2, artist=?3, key=?4, ccli=?5, lyrics=?6, bpm=?7, updated_at=unixepoch() WHERE id=?1",
+                params![song.id, song.title.trim(), song.artist.trim(), song.key.trim(), song.ccli.trim(), song.lyrics, song.bpm],
             )?;
             if n == 0 {
                 return Err(crate::Error::NotFound(format!("música {}", song.id)));
@@ -152,7 +160,7 @@ impl Db {
     pub fn get_song(&self, id: i64) -> Result<Song> {
         self.conn
             .query_row(
-                "SELECT id, title, artist, key, ccli, lyrics FROM songs WHERE id = ?1",
+                "SELECT id, title, artist, key, ccli, lyrics, bpm FROM songs WHERE id = ?1",
                 [id],
                 |r| {
                     Ok(Song {
@@ -162,6 +170,7 @@ impl Db {
                         key: r.get(3)?,
                         ccli: r.get(4)?,
                         lyrics: r.get(5)?,
+                        bpm: r.get(6)?,
                     })
                 },
             )

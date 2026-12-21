@@ -25,6 +25,9 @@ pub enum Command {
     AddMedia { media_id: i64 },
     /// Recarrega uma música do banco (depois de editar a letra).
     RefreshSong { song_id: i64 },
+    /// Tom de uma música neste culto: a cifra dos slides muda para ele
+    /// (vazio = volta ao tom original).
+    SetSongKey { item: Uuid, key: String },
     RemoveItem { item: Uuid },
     MoveItem { item: Uuid, to: usize },
     ClearService,
@@ -226,6 +229,16 @@ impl Engine {
         // Itens que precisam do banco são montados antes de travar o estado.
         let new_item = match &cmd {
             Command::AddSong { song_id } | Command::RefreshSong { song_id } => Some(self.song_item(*song_id)?),
+            Command::SetSongKey { item, key } => {
+                if !key.trim().is_empty() && crate::chords::key_root(key).is_none() {
+                    return Err(Error::Invalid(format!("tom “{}” não existe (use C, D, F#, Bb, Em…)", key.trim())));
+                }
+                let snap = self.snapshot();
+                let it = snap.service.items.iter().find(|i| i.id == *item).ok_or_else(|| Error::NotFound("item".into()))?;
+                let id = it.source.as_deref().and_then(|s| s.parse().ok()).filter(|_| it.kind == ItemKind::Song);
+                let id = id.ok_or_else(|| Error::Invalid("só músicas mudam de tom".into()))?;
+                Some(self.song_item(id)?)
+            }
             Command::AddBible { reference, version } => Some(self.bible_item(reference, version)?),
             Command::AddPresentation { title, slides } => Some(ServiceItem {
                 id: Uuid::new_v4(),
@@ -235,6 +248,7 @@ impl Engine {
                 source: None,
                 slides: slides.clone(),
                 media: None,
+                song: None,
             }),
             Command::AddText { title, text } => Some(ServiceItem {
                 id: Uuid::new_v4(),
@@ -242,8 +256,9 @@ impl Engine {
                 title: title.clone(),
                 subtitle: String::new(),
                 source: None,
-                slides: song::to_slides(text, self.style().lines()),
+                slides: song::text_slides(text, self.style().lines()),
                 media: None,
+                song: None,
             }),
             Command::AddMedia { media_id } | Command::SetMediaLayer { media_id, .. } => Some(self.media_item(*media_id)?),
             _ => None,
@@ -359,6 +374,11 @@ impl Engine {
             .cloned()
             .collect::<Vec<_>>()
             .join(" · ");
+        // Sem tom na biblioteca, vale o do primeiro acorde da cifra.
+        let key = match s.key.trim() {
+            "" => crate::chords::guess_key(&song::all_rows(&slides)).unwrap_or_default(),
+            k => k.to_string(),
+        };
         Ok(ServiceItem {
             id: Uuid::new_v4(),
             kind: ItemKind::Song,
@@ -367,6 +387,7 @@ impl Engine {
             source: Some(id.to_string()),
             slides,
             media: None,
+            song: Some(SongMeta { key, play_key: String::new(), bpm: s.bpm, ccli: s.ccli.trim().to_string() }),
         })
     }
 
@@ -399,6 +420,7 @@ impl Engine {
                 duration_ms: m.duration_ms,
                 name: m.name,
             }),
+            song: None,
         })
     }
 
@@ -427,8 +449,28 @@ impl Engine {
             source: Some(format!("{}|{version}", shown.display())),
             slides,
             media: None,
+            song: None,
         })
     }
+}
+
+/// Música recém-lida do banco (cifra no tom original) levada a outro tom.
+/// Sempre parte do original: subir e descer não desalinha os acordes.
+fn in_key(fresh: &ServiceItem, play_key: &str) -> (Vec<Slide>, Option<SongMeta>) {
+    let mut meta = fresh.song.clone().unwrap_or_default();
+    let semis = crate::chords::semitones(&meta.key, play_key);
+    let same = play_key.is_empty() || (semis == 0 && crate::chords::key_root(&meta.key).is_some());
+    meta.play_key = if same { String::new() } else { play_key.to_string() };
+    if meta.play_key.is_empty() {
+        return (fresh.slides.clone(), Some(meta));
+    }
+    let flats = crate::chords::uses_flats(play_key);
+    let slides = fresh
+        .slides
+        .iter()
+        .map(|sl| Slide { chords: crate::chords::transpose_rows(&sl.chords, semis, flats), ..sl.clone() })
+        .collect();
+    (slides, Some(meta))
 }
 
 /// 75000 → "1:15".
@@ -657,10 +699,21 @@ fn apply_to_state(s: &mut LiveState, cmd: Command, new_item: Option<ServiceItem>
             let fresh = new_item.expect("item montado antes");
             let src = song_id.to_string();
             for it in s.service.items.iter_mut().filter(|i| i.kind == ItemKind::Song && i.source.as_deref() == Some(&src)) {
+                let play = it.song.as_ref().map(|m| m.play_key.clone()).unwrap_or_default();
                 it.title = fresh.title.clone();
                 it.subtitle = fresh.subtitle.clone();
-                it.slides = fresh.slides.clone();
+                (it.slides, it.song) = in_key(&fresh, &play);
             }
+        }
+        Command::SetSongKey { item, key } => {
+            let fresh = new_item.expect("item montado antes");
+            let known = fresh.song.as_ref().is_some_and(|m| crate::chords::key_root(&m.key).is_some());
+            if !key.trim().is_empty() && !known {
+                return Err(Error::Invalid("Informe o tom da música (Editar letra) para mudar de tom.".into()));
+            }
+            let idx = find(s, item)?;
+            let it = &mut s.service.items[idx];
+            (it.slides, it.song) = in_key(&fresh, key.trim());
         }
         Command::RemoveItem { item } => {
             let idx = find(s, item)?;
@@ -1360,5 +1413,43 @@ mod tests {
         bible.footer = Some("JOÃO 1:1".into());
         bible.footer_kind = FooterKind::Reference;
         assert_eq!(bible.visible_footer(&style), Some("JOÃO 1:1"));
+    }
+
+    #[test]
+    fn songs_change_key_for_the_service() {
+        let db = Db::open_in_memory().unwrap();
+        let cifra = "[Verso]\nD        G/B\nTe louvarei\n\n[Coro]\nBm   A\nno vale";
+        let id = db.save_song(&crate::model::Song { title: "T".into(), lyrics: cifra.into(), bpm: 72, ..Default::default() }).unwrap();
+        let plain = db.save_song(&crate::model::Song { title: "Sem cifra".into(), lyrics: "a".into(), ..Default::default() }).unwrap();
+        let e = Engine::new(db);
+        e.apply(Command::AddSong { song_id: id }).unwrap();
+        e.apply(Command::AddSong { song_id: id }).unwrap();
+        e.apply(Command::AddSong { song_id: plain }).unwrap();
+        let st = e.snapshot();
+        let (a, b, p) = (&st.service.items[0], &st.service.items[1], &st.service.items[2]);
+        assert_eq!(a.slides[0].text, "Te louvarei", "acordes não vão para o telão");
+        let meta = a.song.as_ref().unwrap();
+        assert_eq!((meta.key.as_str(), meta.play_key.as_str(), meta.bpm), ("D", "", 72), "tom do primeiro acorde");
+
+        e.apply(Command::SetSongKey { item: a.id, key: "E".into() }).unwrap();
+        let st = e.snapshot();
+        let a2 = &st.service.items[0];
+        assert_eq!(a2.slides[0].chords[0].chords, "E        A/C#");
+        assert_eq!(a2.slides[1].chords[0].chords, "C#m  B");
+        assert_eq!(a2.song.as_ref().unwrap().current_key(), "E");
+        assert_eq!(st.service.items[1].slides[0].chords[0].chords, "D        G/B", "o outro item continua");
+
+        // Editar a letra mantém o tom escolhido no culto.
+        e.db().save_song(&crate::model::Song { id, title: "T".into(), lyrics: cifra.replace("no vale", "no monte"), ..Default::default() }).unwrap();
+        e.apply(Command::RefreshSong { song_id: id }).unwrap();
+        let a3 = &e.snapshot().service.items[0];
+        assert_eq!(a3.slides[1].text, "no monte");
+        assert_eq!(a3.slides[1].chords[0].chords, "C#m  B");
+
+        e.apply(Command::SetSongKey { item: a.id, key: "".into() }).unwrap();
+        assert_eq!(e.snapshot().service.items[0].slides[0].chords[0].chords, "D        G/B", "volta ao original");
+        assert!(e.apply(Command::SetSongKey { item: a.id, key: "H".into() }).is_err());
+        assert!(e.apply(Command::SetSongKey { item: p.id, key: "E".into() }).is_err(), "sem tom não transpõe");
+        let _ = b;
     }
 }

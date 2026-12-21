@@ -24,11 +24,15 @@ pub struct Slide {
     /// conforme Configurações › Texto e slides.
     #[serde(default, skip_serializing_if = "FooterKind::is_other")]
     pub footer_kind: FooterKind,
+    /// Cifra deste slide (letra com os acordes em cima), no tom do culto.
+    /// Vazia em músicas sem cifra e em tudo que não é música.
+    #[serde(default, skip_serializing_if = "Vec::is_empty")]
+    pub chords: Vec<crate::chords::ChordRow>,
 }
 
 impl Slide {
     pub fn new(label: impl Into<String>, text: impl Into<String>) -> Self {
-        Self { label: label.into(), text: text.into(), footer: None, image: None, footer_kind: FooterKind::Other }
+        Self { label: label.into(), text: text.into(), footer: None, image: None, footer_kind: FooterKind::Other, chords: Vec::new() }
     }
 
     /// Rodapé que aparece com este estilo.
@@ -101,6 +105,32 @@ pub struct ServiceItem {
     /// Imagem ou vídeo (itens `Image`/`Video`).
     #[serde(default, skip_serializing_if = "Option::is_none")]
     pub media: Option<MediaRef>,
+    /// Tom e andamento (itens `Song`).
+    #[serde(default, skip_serializing_if = "Option::is_none")]
+    pub song: Option<SongMeta>,
+}
+
+/// Dados de uma música no culto.
+#[derive(Debug, Clone, PartialEq, Eq, Default, Serialize, Deserialize)]
+pub struct SongMeta {
+    /// Tom da música na biblioteca (ou o do primeiro acorde, se não tiver).
+    #[serde(default)]
+    pub key: String,
+    /// Tom neste culto; vazio = o original. A cifra dos slides já vem nele.
+    #[serde(default)]
+    pub play_key: String,
+    /// Batidas por minuto (0 = não informado).
+    #[serde(default)]
+    pub bpm: u32,
+    #[serde(default)]
+    pub ccli: String,
+}
+
+impl SongMeta {
+    /// Tom em que a cifra está agora.
+    pub fn current_key(&self) -> &str {
+        if self.play_key.is_empty() { &self.key } else { &self.play_key }
+    }
 }
 
 /// Mídia dentro de um item do culto ou no ar. `file` e `thumb` são nomes de
@@ -323,8 +353,11 @@ pub struct Song {
     pub key: String,
     #[serde(default)]
     pub ccli: String,
-    /// Letra no formato do Lumen (ver [`crate::song`]).
+    /// Letra no formato do Lumen (ver [`crate::song`]), com ou sem cifra.
     pub lyrics: String,
+    /// Batidas por minuto (0 = não informado).
+    #[serde(default)]
+    pub bpm: u32,
 }
 
 #[derive(Debug, Clone, PartialEq, Serialize, Deserialize)]

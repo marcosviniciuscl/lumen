@@ -7,15 +7,20 @@ import { applySceneCommand, defaultSceneSet, fillSlots, runAutos } from "./scene
 import { applyInteractive, emptyInteractive } from "./interactive";
 import { timerElapsed } from "./api";
 import { classifyGpu, recommend, type PerfSettings } from "./perf";
+import { guessKey, keyRoot, semitones, songSlides, transposeRows, usesFlats } from "./chords";
 
 const songs: Song[] = [
   {
-    id: 1, title: "Música de exemplo", artist: "Lumen", key: "D", ccli: "",
+    id: 1, title: "Música de exemplo", artist: "Lumen", key: "", ccli: "", bpm: 0,
     lyrics: "[Verso 1]\nEsta é uma letra de exemplo\npara você testar o Lumen\n\nCada linha em branco\ncria um novo slide\n\n[Coro]\nAperte a seta para a direita\npara avançar o slide\n\nF1 esconde o texto\nF4 deixa a tela preta\n\n[Final]\nEdite ou apague esta música\nquando quiser",
   },
   {
-    id: 2, title: "Como escrever letras", artist: "Lumen", key: "", ccli: "",
+    id: 2, title: "Como escrever letras", artist: "Lumen", key: "", ccli: "", bpm: 0,
     lyrics: "[Seções]\nEscreva o nome da seção entre colchetes\ncomo [Verso 1], [Coro] ou [Ponte]\n\n[Slides]\nUma linha em branco\ncomeça um novo slide\n\nBlocos com mais de quatro linhas\nsão divididos sozinhos",
+  },
+  {
+    id: 3, title: "Como escrever cifras", artist: "Lumen", key: "D", ccli: "", bpm: 72,
+    lyrics: "[Intro] D  G  A\n\n[Acordes]\nD                 G\nEscreva os acordes na linha de cima\n     Bm            A\ne a letra logo embaixo\n\n[No telão]\nD              G\nNo telão só aparece a letra\nEm               A\nos músicos veem a cifra\n\n[Tom]\nD              G\nMude o tom na aba Acordes\n       Bm          A\nsem escrever tudo de novo\n\n[Outro jeito]\n[D]Acordes entre col[G]chetes\n[A]no meio da letra também [D]valem",
   },
 ];
 
@@ -24,25 +29,16 @@ function demoGeneral(): GeneralSettings {
   return normalizeGeneral(JSON.parse(localStorage.getItem("lumen-demo-general") ?? "{}"));
 }
 
-function toSlides(lyrics: string): Slide[] {
-  const out: Slide[] = [];
-  let label = "Slide";
-  let block: string[] = [];
-  const max = demoGeneral().text.max_lines || Infinity;
-  // Partes do mesmo tamanho: 5 linhas com máximo 4 viram 3 + 2.
-  const flush = () => {
-    if (!block.length) return;
-    const size = Math.ceil(block.length / Math.ceil(block.length / max));
-    for (let i = 0; i < block.length; i += size) out.push({ label, text: block.slice(i, i + size).join("\n") });
-    block = [];
-  };
-  for (const raw of lyrics.split("\n")) {
-    const line = raw.trim();
-    const m = line.match(/^\[(.+)\]$/);
-    if (m) { flush(); label = m[1].trim(); } else if (!line) flush(); else block.push(line);
-  }
-  flush();
-  return out;
+const toSlides = (lyrics: string, withChords = true): Slide[] => songSlides(lyrics, demoGeneral().text.max_lines, withChords);
+
+/** Mesmo que `in_key` do núcleo: a cifra parte sempre do tom original. */
+function inKey(fresh: ServiceItem, playKey: string): Pick<ServiceItem, "slides" | "song"> {
+  const meta = { ...fresh.song!, play_key: "" };
+  const semis = semitones(meta.key, playKey);
+  if (!playKey || (semis === 0 && keyRoot(meta.key) !== null)) return { slides: fresh.slides, song: meta };
+  meta.play_key = playKey;
+  const flats = usesFlats(playKey);
+  return { slides: fresh.slides.map((s) => (s.chords ? { ...s, chords: transposeRows(s.chords, semis, flats) } : s)), song: meta };
 }
 
 const uid = () => crypto.randomUUID();
@@ -161,7 +157,11 @@ function songItem(id: number): ServiceItem {
     for (const i of [0, slides.length - 1]) slides[i] = { ...slides[i], footer: info, footer_kind: "song_info" };
   }
   if (g.song_blank_end && slides.length) slides.push({ label: "Fim", text: "" });
-  return { id: uid(), kind: "song", title: s.title, subtitle: `${s.artist} · ${slides.length} slides`, source: String(id), slides };
+  const key = s.key.trim() || guessKey(slides.flatMap((x) => x.chords ?? [])) || "";
+  return {
+    id: uid(), kind: "song", title: s.title, subtitle: `${s.artist} · ${slides.length} slides`, source: String(id), slides,
+    song: { key, play_key: "", bpm: s.bpm ?? 0, ccli: s.ccli.trim() },
+  };
 }
 
 // ---------- Mídia (no navegador: arquivos viram endereços blob:) ----------
@@ -265,15 +265,26 @@ function applyOther(cmd: Command) {
   };
   switch (cmd.type) {
     case "add_song": items.push(songItem(cmd.song_id)); break;
-    case "add_text": items.push({ id: uid(), kind: "text", title: cmd.title, subtitle: "", slides: toSlides(cmd.text) }); break;
+    case "add_text": items.push({ id: uid(), kind: "text", title: cmd.title, subtitle: "", slides: toSlides(cmd.text, false) }); break;
     case "add_presentation": items.push({ id: uid(), kind: "presentation", title: cmd.title, subtitle: `${cmd.slides.length} slides`, slides: cmd.slides }); break;
     case "add_bible": throw new Error("Bíblia não disponível no modo demonstração");
     case "refresh_song":
-      for (const it of items.filter((i) => i.source === String(cmd.song_id))) {
+      for (const it of items.filter((i) => i.kind === "song" && i.source === String(cmd.song_id))) {
         const f = songItem(cmd.song_id);
-        it.title = f.title; it.subtitle = f.subtitle; it.slides = f.slides;
+        it.title = f.title; it.subtitle = f.subtitle;
+        Object.assign(it, inKey(f, it.song?.play_key ?? ""));
       }
       break;
+    case "set_song_key": {
+      const it = get(cmd.item);
+      const key = cmd.key.trim();
+      if (key && keyRoot(key) === null) throw new Error(`tom “${key}” não existe (use C, D, F#, Bb, Em…)`);
+      if (it.kind !== "song" || !it.source) throw new Error("só músicas mudam de tom");
+      const f = songItem(Number(it.source));
+      if (key && keyRoot(f.song!.key) === null) throw new Error("Informe o tom da música (Editar letra) para mudar de tom.");
+      Object.assign(it, inKey(f, key));
+      break;
+    }
     case "remove_item": items.splice(items.indexOf(get(cmd.item)), 1); break;
     case "move_item": {
       const it = get(cmd.item);

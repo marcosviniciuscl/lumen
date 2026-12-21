@@ -65,6 +65,13 @@ scripts/vendor-libmpv.sh  Põe a libmpv em apps/desktop/src-tauri/vendor/ (vai d
   - leitura de referências como "jo 3 16" e "1co 13";
   - importação de .sql (formato `versoes`/`livros`/`versiculos`) e de .json.
 - `song.rs`: letras com `[Verso 1]`, `[Coro]`…; uma linha em branco começa um novo slide.
+  `to_slides` (músicas) separa a cifra da letra; `text_slides` (textos e avisos) não procura acordes.
+- `chords.rs`: cifras. Acorde (`is_chord`), linha de acordes, tablatura, acordes entre colchetes
+  (`[D]Te lou[G]varei`) e transposição mantendo as colunas. A cifra fica em `Slide::chords`
+  (`ChordRow`: acordes + letra); o telão nunca a mostra. O tom do culto fica em
+  `ServiceItem::song` (`SongMeta.play_key`); `SetSongKey` e `RefreshSong` sempre transpõem a partir
+  da música do banco (subir e descer não desalinha). O espelho em TypeScript é
+  `apps/desktop/src/lib/chords.ts` (modo demonstração e prévia do editor): mudou um, mude o outro.
 - `perf.rs`: perfis de desempenho (leve, equilibrado, completo). O espelho em TypeScript é
   `apps/desktop/src/lib/perf.ts`.
 - `pairing.rs`: PIN, aparelhos autorizados e a função de cada um (`Role`: administrador, operador,
@@ -111,7 +118,9 @@ scripts/vendor-libmpv.sh  Põe a libmpv em apps/desktop/src-tauri/vendor/ (vai d
 
   | Componente | O que é | Prancha |
   |---|---|---|
-  | `SongsView`, `BibleView`, `MediaView` | bibliotecas | — |
+  | `SongsView` | música: abas Slides, Letra, Acordes (tom do culto) e Configurar; biblioteca embaixo | 01 |
+  | `SongEditor` | editar letra e cifra (prévia do que vai ao telão) | — |
+  | `BibleView`, `MediaView` | bibliotecas | — |
   | `ScenesView`, `SceneEditor` | cenas | 14, 15 |
   | `InteractiveView` | interativos | 10 |
   | `ImportView` | importar | 09 |
@@ -307,6 +316,7 @@ dependências, HTTP na rede local, um recurso sem uso). Não crie avisos novos.
   descritores ganharam campos novos (`apply_limit_buckets`, `texture_binding_view_dimension`).
 - **Android, mensagens novas:** o servidor manda `notice` (aviso que não é erro) e `auth` com `role`.
   O estilo do texto chega em `settings.general.text`; use `Slide.visibleFooter(style)` para o rodapé.
+  Quem tem a função `musician` vê a cifra do slide no ar (`Slide.chords`, `ChordCard` em `LiveTab`).
 - **Android lint:** use `onKeyDown`/`onKeyUp` e não `dispatchKeyEvent` (RestrictedApi). Coloque
   `modifier` como primeiro parâmetro opcional dos composables.
 

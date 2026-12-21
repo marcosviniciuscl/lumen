@@ -25,6 +25,8 @@ data class Slide(
     val image: String? = null,
     /** "other" (sempre aparece), "reference" (versículo) ou "song_info" (nome e autor da música). */
     val footerKind: String = "other",
+    /** Cifra do slide no tom do culto (vazia se a música não tem cifra). */
+    val chords: List<ChordRow> = emptyList(),
 ) {
     /** Rodapé que aparece no telão com este estilo (igual a `Slide::visible_footer` do Rust). */
     fun visibleFooter(style: SlideStyle): String? {
@@ -57,7 +59,18 @@ data class ServiceItem(
     val source: String? = null,
     val slides: List<Slide> = emptyList(),
     val media: MediaRef? = null,
+    val song: SongMeta? = null,
 )
+
+/** Linha da cifra: acordes posicionados sobre a letra. */
+@Serializable
+data class ChordRow(val chords: String = "", val text: String = "")
+
+/** Tom e andamento de uma música no culto (`playKey` vazio = tom original). */
+@Serializable
+data class SongMeta(val key: String = "", val playKey: String = "", val bpm: Int = 0, val ccli: String = "") {
+    val currentKey: String get() = playKey.ifEmpty { key }
+}
 
 @Serializable
 data class Service(val name: String = "", val items: List<ServiceItem> = emptyList())

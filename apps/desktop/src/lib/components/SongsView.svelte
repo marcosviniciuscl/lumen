@@ -1,7 +1,8 @@
 <script lang="ts">
   // Centro da tela: slides do item selecionado + biblioteca de músicas.
   import { live } from "../live.svelte";
-  import { api, type Song, type SongSummary } from "../api";
+  import { api, type ChordRow, type Song, type SongSummary } from "../api";
+  import { keyRoot, keysLike, stepKey } from "../chords";
   import Icon from "./Icon.svelte";
   import SlideView from "./SlideView.svelte";
   import SongEditor from "./SongEditor.svelte";
@@ -13,6 +14,69 @@
   const previewCursor = $derived(live.state?.preview);
   const isLive = (i: number) => !!item && liveCursor?.item === item.id && liveCursor.slide === i;
   const isPrev = (i: number) => !!item && previewCursor?.item === item.id && previewCursor.slide === i;
+
+  // ----- Abas da música (prancha 01): Slides, Letra, Acordes, Configurar -----
+  type Tab = "slides" | "lyrics" | "chords" | "setup";
+  const TABS: { id: Tab; label: string }[] = [
+    { id: "slides", label: "Slides" },
+    { id: "lyrics", label: "Letra" },
+    { id: "chords", label: "Acordes" },
+    { id: "setup", label: "Configurar" },
+  ];
+  let tab = $state<Tab>((localStorage.getItem("lumen-song-tab") as Tab) ?? "slides");
+  $effect(() => localStorage.setItem("lumen-song-tab", tab));
+  const isSong = $derived(item?.kind === "song");
+  const shown = $derived<Tab>(isSong ? tab : "slides");
+  const meta = $derived(item?.song);
+  const curKey = $derived(meta ? meta.play_key || meta.key : "");
+  const hasChords = $derived(!!item?.slides.some((s) => s.chords?.length));
+  const metaLine = $derived.by(() => {
+    if (!item) return "";
+    if (!meta) return item.subtitle;
+    const parts = item.subtitle.split(" · ");
+    const extra = [curKey && `Tom ${curKey}${meta.play_key ? ` (original ${meta.key})` : ""}`].filter(Boolean) as string[];
+    parts.splice(Math.max(parts.length - 1, 0), 0, ...extra);
+    if (meta.bpm) parts.push(`${meta.bpm} bpm`);
+    if (meta.ccli) parts.push(`CCLI ${meta.ccli}`);
+    return parts.filter(Boolean).join(" · ");
+  });
+
+  function setKey(k: string) {
+    if (!item || !meta) return;
+    // Mesmo tom do original (mesmo que escrito diferente) = voltar ao original.
+    const key = keyRoot(k) === keyRoot(meta.key) ? "" : k;
+    live.send({ type: "set_song_key", item: item.id, key });
+  }
+
+  // Linhas de uma parte sem cifra (Letra, e Acordes de slide sem acordes).
+  const plainRows = (text: string): ChordRow[] => text.split("\n").map((t) => ({ chords: "", text: t }));
+
+  // O bloco no ar aparece na tela (Letra e Acordes rolam junto).
+  let readEl: HTMLElement | undefined = $state();
+  $effect(() => {
+    void liveCursor?.slide;
+    if (shown === "slides") return;
+    requestAnimationFrame(() => readEl?.querySelector(".blk.live")?.scrollIntoView({ block: "nearest", behavior: "smooth" }));
+  });
+
+  // ----- Configurar: dados da música (ficam na biblioteca) -----
+  let songData = $state<Song | null>(null);
+  $effect(() => {
+    const src = shown === "setup" && item?.source ? Number(item.source) : null;
+    songData = null;
+    if (src !== null) api.getSong(src).then((x) => (songData = x)).catch((e) => live.showError(String(e)));
+  });
+  async function saveData(patch: Partial<Song>) {
+    if (!songData) return;
+    const next = { ...$state.snapshot(songData), ...patch };
+    try {
+      await api.saveSong(next);
+      songData = next;
+      search();
+    } catch (e) {
+      live.showError(String(e));
+    }
+  }
 
   // ----- Biblioteca -----
   let query = $state("");
@@ -52,7 +116,7 @@
   async function edit(id: number | null) {
     try {
       editing = id === null
-        ? { id: 0, title: "", artist: "", key: "", ccli: "", lyrics: "[Verso 1]\n\n[Coro]\n" }
+        ? { id: 0, title: "", artist: "", key: "", ccli: "", bpm: 0, lyrics: "[Verso 1]\n\n[Coro]\n" }
         : await api.getSong(id);
     } catch (e) {
       live.showError(String(e));
@@ -89,7 +153,7 @@
       <div class="head">
         <div class="titles">
           <h1>{item.title}</h1>
-          <div class="muted">{item.subtitle}</div>
+          <div class="muted">{metaLine}</div>
         </div>
         {#if item.kind === "song" && item.source}
           <button onclick={() => edit(Number(item.source))}><Icon name="edit" size={16} /> Editar letra</button>
@@ -99,6 +163,15 @@
         </button>
       </div>
 
+      {#if isSong}
+        <div class="tabs" role="tablist">
+          {#each TABS as t}
+            <button role="tab" aria-selected={shown === t.id} class={["tab", { on: shown === t.id }]} onclick={() => (tab = t.id)}>{t.label}</button>
+          {/each}
+        </div>
+      {/if}
+
+      {#if shown === "slides"}
       <div class="grid">
         {#each item.slides as slide, i}
           <button class={["card", { live: isLive(i), prev: isPrev(i) }]} onclick={(e) => clickSlide(e, i)}>
@@ -117,6 +190,73 @@
         {/each}
       </div>
       <p class="hint">Clique para projetar · Ctrl + clique para só deixar na prévia · ← → passam os slides</p>
+      {:else if shown === "lyrics"}
+        <div class="read" bind:this={readEl}>
+          {#each item.slides as slide, i}
+            {#if i === 0 || item.slides[i - 1].label !== slide.label}<div class="sec">{slide.label}</div>{/if}
+            <button class={["blk", "lyr", { live: isLive(i), prev: isPrev(i) }]} onclick={(e) => clickSlide(e, i)}>
+              {slide.text || "(slide vazio)"}
+            </button>
+          {/each}
+        </div>
+      {:else if shown === "chords"}
+        <div class="keybar">
+          {@render keyControl()}
+          {#if meta?.bpm}<span class="muted">{meta.bpm} bpm</span>{/if}
+        </div>
+        {#if !hasChords}
+          <div class="nochords">
+            <strong>Esta música ainda não tem cifra.</strong>
+            <p class="muted">Em <b>Editar letra</b>, escreva os acordes na linha de cima da letra (ou cole de um site de cifras). No telão só
+              aparece a letra.</p>
+            {#if item.source}<button onclick={() => edit(Number(item.source))}><Icon name="edit" size={16} /> Editar letra</button>{/if}
+          </div>
+        {:else}
+          <div class="read sheet" bind:this={readEl}>
+            {#each item.slides as slide, i}
+              {#if i === 0 || item.slides[i - 1].label !== slide.label}<div class="sec">{slide.label}</div>{/if}
+              <button class={["blk", { live: isLive(i), prev: isPrev(i) }]} onclick={(e) => clickSlide(e, i)}>
+                {#each slide.chords?.length ? slide.chords : plainRows(slide.text) as r}
+                  {#if r.chords}<span class="ch">{r.chords}</span>{/if}
+                  {#if r.text}<span class="tx">{r.text}</span>{/if}
+                {/each}
+              </button>
+            {/each}
+          </div>
+        {/if}
+      {:else}
+        <div class="setup">
+          <section class="sbox">
+            <h3>Neste culto</h3>
+            <div class="sfield">
+              <div class="slbl"><strong>Tom</strong><small>Muda a cifra para os músicos. O telão não muda.</small></div>
+              {@render keyControl()}
+            </div>
+          </section>
+          <section class="sbox">
+            <h3>Dados da música</h3>
+            {#if songData}
+              <label class="sfield"><div class="slbl"><strong>Artista / ministério</strong></div>
+                <input value={songData.artist} onchange={(e) => saveData({ artist: e.currentTarget.value })} /></label>
+              <label class="sfield"><div class="slbl"><strong>Tom da cifra</strong><small>O tom em que os acordes estão escritos.</small></div>
+                <select value={songData.key} onchange={(e) => saveData({ key: e.currentTarget.value })}>
+                  <option value="">Não informado</option>
+                  {#each keysLike(songData.key || meta?.key || "C") as k}<option value={k}>{k}</option>{/each}
+                  {#if songData.key && !keysLike(songData.key).includes(songData.key)}<option value={songData.key}>{songData.key}</option>{/if}
+                </select></label>
+              <label class="sfield"><div class="slbl"><strong>Andamento</strong><small>Batidas por minuto.</small></div>
+                <input class="num" type="number" min="0" max="300" value={songData.bpm || ""} placeholder="—"
+                  onchange={(e) => saveData({ bpm: Math.max(0, Math.round(Number(e.currentTarget.value) || 0)) })} /></label>
+              <label class="sfield"><div class="slbl"><strong>CCLI</strong><small>Número da música na licença CCLI, se a igreja tiver.</small></div>
+                <input value={songData.ccli} onchange={(e) => saveData({ ccli: e.currentTarget.value })} /></label>
+              <p class="muted small">Fica salvo na biblioteca e vale para os próximos cultos. Linhas por slide e slide vazio no fim
+                ficam em Configurações › Músicas.</p>
+            {:else}
+              <p class="muted small">Carregando…</p>
+            {/if}
+          </section>
+        </div>
+      {/if}
     {:else}
       <div class="empty">
         <h2>Nada selecionado</h2>
@@ -163,6 +303,21 @@
   </div>
 </div>
 
+{#snippet keyControl()}
+  {#if meta && keyRoot(meta.key) !== null}
+    <div class="keyctl">
+      <button class="sm" title="Meio tom abaixo" onclick={() => setKey(stepKey(curKey, -1))}>−½</button>
+      <select value={stepKey(curKey, 0)} onchange={(e) => setKey(e.currentTarget.value)} aria-label="Tom no culto">
+        {#each keysLike(meta.key) as k}<option value={k}>{k}{keyRoot(k) === keyRoot(meta.key) ? " (original)" : ""}</option>{/each}
+      </select>
+      <button class="sm" title="Meio tom acima" onclick={() => setKey(stepKey(curKey, 1))}>+½</button>
+      {#if meta.play_key}<button class="ghost sm" onclick={() => setKey("")}>Voltar ao original</button>{/if}
+    </div>
+  {:else}
+    <span class="muted small">Sem tom definido: informe o tom da cifra em Configurar.</span>
+  {/if}
+{/snippet}
+
 {#if editing}
   <SongEditor song={editing} onclose={(changed) => { editing = null; if (changed) search(); }} />
 {/if}
@@ -195,6 +350,41 @@
   .n { color: var(--dim); }
   .hint { color: var(--dim); font-size: 12px; margin: 14px 0 0; }
   .empty { height: 100%; display: grid; place-content: center; text-align: center; }
+
+  .tabs { display: flex; gap: 6px; margin: -4px 0 18px; }
+  .tab { height: 36px; padding: 0 20px; background: transparent; color: var(--mu); font-weight: 600; border-radius: 10px; }
+  .tab:hover { color: var(--tx); }
+  .tab.on { background: var(--s2); color: var(--tx); }
+  .read { display: flex; flex-direction: column; gap: 6px; max-width: 900px; padding-bottom: 12px; }
+  .sec { font-size: 11px; font-weight: 800; letter-spacing: .08em; text-transform: uppercase; color: var(--pr-l); margin: 14px 0 2px; }
+  .sec:first-child { margin-top: 0; }
+  .blk {
+    display: flex; flex-direction: column; align-items: flex-start; height: auto; text-align: left; gap: 0;
+    padding: 10px 14px 10px 16px; border-radius: 10px; background: transparent; border-left: 3px solid transparent;
+    white-space: pre-line; font-weight: 400; color: var(--tx);
+  }
+  .blk:hover { background: var(--s2); }
+  .blk.live { border-left-color: var(--live); background: color-mix(in srgb, var(--live) 9%, transparent); }
+  .blk.prev { border-left-color: var(--pr); }
+  .lyr { font-size: 18px; line-height: 1.5; }
+  .sheet .blk { white-space: pre; font: 15px/1.45 ui-monospace, "JetBrains Mono", "DejaVu Sans Mono", monospace; overflow-x: auto; max-width: 100%; }
+  .ch { color: var(--warn); font-weight: 700; }
+  .tx { color: var(--tx); }
+  .keybar { display: flex; align-items: center; gap: 14px; margin: -4px 0 14px; }
+  .keyctl { display: flex; align-items: center; gap: 6px; }
+  .keyctl select { width: 130px; height: 34px; }
+  .sm { height: 34px; padding: 0 12px; font-size: 13px; }
+  .small { font-size: 12px; }
+  .nochords { max-width: 560px; padding: 22px 24px; border-radius: 14px; background: var(--s1); display: flex; flex-direction: column; gap: 8px; align-items: flex-start; }
+  .nochords p { margin: 0 0 6px; line-height: 1.5; }
+  .setup { display: grid; grid-template-columns: repeat(auto-fit, minmax(360px, 1fr)); gap: 18px; align-items: start; max-width: 1000px; }
+  .sbox { background: var(--s1); border-radius: 14px; padding: 18px 20px; display: flex; flex-direction: column; gap: 14px; }
+  .sbox h3 { margin: 0; font-size: 15px; }
+  .sfield { display: flex; flex-direction: row; flex-wrap: wrap; align-items: center; justify-content: space-between; gap: 10px 16px; font-size: 14px; color: var(--tx); }
+  .slbl { flex: 1 1 180px; display: flex; flex-direction: column; gap: 2px; }
+  .slbl small { color: var(--mu); font-size: 12px; font-weight: 400; }
+  .sfield input, .sfield select { width: 200px; height: 38px; }
+  .sfield .num { width: 100px; }
 
   .library {
     margin: 0 24px 20px; background: var(--s1); border-radius: 14px;

@@ -6,6 +6,7 @@
 //! rede e os telões apenas enviam [`Command`]s e observam [`LiveState`].
 
 pub mod bible;
+pub mod chords;
 pub mod builtin;
 pub mod mysql_bible;
 pub mod db;

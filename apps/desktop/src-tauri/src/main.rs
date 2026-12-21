@@ -400,17 +400,29 @@ fn set_perf(app: AppHandle, st: State<AppState>, settings: PerfSettings) -> CmdR
 
 // ---------- Início ----------
 
-const DEMO_SONGS: &[(&str, &str)] = &[
+/// Músicas de exemplo da primeira vez: (título, tom, letra).
+const DEMO_SONGS: &[(&str, &str, &str)] = &[
     (
         "Música de exemplo",
+        "",
         "[Verso 1]\nEsta é uma letra de exemplo\npara você testar o Lumen\n\nCada linha em branco\ncria um novo slide\n\n\
          [Coro]\nAperte a seta para a direita\npara avançar o slide\n\nF1 esconde o texto\nF4 deixa a tela preta\n\n\
          [Final]\nEdite ou apague esta música\nquando quiser",
     ),
     (
         "Como escrever letras",
+        "",
         "[Seções]\nEscreva o nome da seção entre colchetes\ncomo [Verso 1], [Coro] ou [Ponte]\n\n\
          [Slides]\nUma linha em branco\ncomeça um novo slide\n\nBlocos com mais de quatro linhas\nsão divididos sozinhos",
+    ),
+    (
+        "Como escrever cifras",
+        "D",
+        "[Intro] D  G  A\n\n\
+         [Acordes]\nD                 G\nEscreva os acordes na linha de cima\n     Bm            A\ne a letra logo embaixo\n\n\
+         [No telão]\nD              G\nNo telão só aparece a letra\nEm               A\nos músicos veem a cifra\n\n\
+         [Tom]\nD              G\nMude o tom na aba Acordes\n       Bm          A\nsem escrever tudo de novo\n\n\
+         [Outro jeito]\n[D]Acordes entre col[G]chetes\n[A]no meio da letra também [D]valem",
     ),
 ];
 
@@ -418,8 +430,8 @@ fn seed(db: &Db) {
     if db.song_count().unwrap_or(1) > 0 {
         return;
     }
-    for (title, lyrics) in DEMO_SONGS {
-        let song = Song { title: (*title).into(), artist: "Lumen".into(), lyrics: (*lyrics).into(), ..Default::default() };
+    for (title, key, lyrics) in DEMO_SONGS {
+        let song = Song { title: (*title).into(), artist: "Lumen".into(), key: (*key).into(), lyrics: (*lyrics).into(), ..Default::default() };
         if let Err(e) = db.save_song(&song) {
             tracing::warn!("exemplo não criado: {e}");
         }

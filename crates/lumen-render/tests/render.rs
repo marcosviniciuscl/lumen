@@ -29,11 +29,8 @@ fn state() -> LiveState {
     let mut st = LiveState { transition: Transition::Cut, ..Default::default() };
     st.wallpaper = Background::Gradient { from: "#141B3A".into(), to: "#3B1F52".into() };
     st.live_slide = Some(Slide {
-        label: "Coro".into(),
-        text: "Te louvarei\nno vale ou no monte".into(),
         footer: Some("TE LOUVAREI · MINISTÉRIO IPIRANGA".into()),
-        image: None,
-        footer_kind: Default::default(),
+        ..Slide::new("Coro", "Te louvarei\nno vale ou no monte")
     });
     st
 }

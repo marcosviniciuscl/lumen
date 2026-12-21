@@ -3,6 +3,7 @@
   import { onMount } from "svelte";
   import { live } from "../live.svelte";
   import { api, type Song } from "../api";
+  import { songSlides } from "../chords";
   import Icon from "./Icon.svelte";
 
   let { song, onclose }: { song: Song; onclose: (changed: boolean) => void } = $props();
@@ -15,25 +16,9 @@
 
   onMount(() => dialog?.showModal());
 
-  // Mesmas regras do núcleo (crates/lumen-core/src/song.rs), só para a prévia.
-  const preview = $derived.by(() => {
-    const out: { label: string; text: string }[] = [];
-    let label = "Slide";
-    let block: string[] = [];
-    const flush = () => {
-      for (let i = 0; i < block.length; i += 4) out.push({ label, text: block.slice(i, i + 4).join("\n") });
-      block = [];
-    };
-    for (const raw of draft.lyrics.split("\n")) {
-      const line = raw.trim();
-      const m = line.match(/^\[(.+)\]$/);
-      if (m) { flush(); label = m[1].trim(); }
-      else if (!line) flush();
-      else block.push(line);
-    }
-    flush();
-    return out;
-  });
+  // Mesmas regras do núcleo (crates/lumen-core/src/song.rs): o que vai ao telão.
+  const preview = $derived(songSlides(draft.lyrics, live.general?.text.max_lines ?? 4));
+  const withChords = $derived(preview.some((s) => s.chords?.length));
 
   async function save() {
     saving = true;
@@ -75,7 +60,9 @@
     <div class="form">
       <div class="row">
         <label class="grow">Título<input bind:value={draft.title} placeholder="Nome da música" /></label>
-        <label class="small">Tom<input bind:value={draft.key} placeholder="D" /></label>
+        <label class="small" title="O tom em que os acordes estão escritos">Tom<input bind:value={draft.key} placeholder="D" /></label>
+        <label class="small" title="Batidas por minuto">BPM<input type="number" min="0" max="300" value={draft.bpm || ""} placeholder="—"
+          oninput={(e) => (draft.bpm = Math.max(0, Math.round(Number(e.currentTarget.value) || 0)))} /></label>
       </div>
       <div class="row">
         <label class="grow">Artista / ministério<input bind:value={draft.artist} /></label>
@@ -87,11 +74,13 @@
       </label>
       <p class="muted tip">
         <code>[Verso 1]</code>, <code>[Coro]</code>… marcam as seções. Uma linha em branco começa um novo slide.
+        Cifra: acordes na linha de cima da letra (como nos sites de cifra) ou entre colchetes, <code>[D]Te lou[G]varei</code>.
+        No telão só aparece a letra.
       </p>
     </div>
 
     <div class="preview scroll">
-      <div class="label">Prévia · {preview.length} slides</div>
+      <div class="label">No telão · {preview.length} slides{withChords ? " · com cifra" : ""}</div>
       {#each preview as s, i}
         <div class="pslide">
           <div class="pl"><span>{s.label}</span><span>{i + 1}</span></div>
@@ -130,7 +119,7 @@
   .small { width: 90px; }
   .mid { width: 160px; }
   .lyrics { flex: 1; min-height: 0; }
-  .lyrics textarea { flex: 1; font-size: 15px; color: var(--tx); font-weight: 400; }
+  .lyrics textarea { flex: 1; font: 400 14px/1.5 ui-monospace, "JetBrains Mono", "DejaVu Sans Mono", monospace; color: var(--tx); }
   .tip { margin: 0; font-size: 12px; }
   code { background: var(--s3); padding: 1px 6px; border-radius: 5px; }
   .preview { background: var(--bg); border-radius: 12px; padding: 14px; display: flex; flex-direction: column; gap: 8px; }

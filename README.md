@@ -284,6 +284,13 @@ o aviso de licença fica embaixo da tela da Bíblia.
 
 - **Músicas:** `[Verso 1]`, `[Coro]`… marcam seções. Uma linha em branco começa um novo slide.
   Blocos com mais de 4 linhas são divididos sozinhos.
+- **Cifras:** escreva os acordes na linha de cima da letra, como nos sites de cifra (dá para colar
+  direto), ou entre colchetes no meio da letra (`[D]Te lou[G]varei`). Linhas só de acordes
+  (`[Intro] D G A`, `Solo: Em C`) e tablaturas também valem. **No telão só aparece a letra.**
+- **Abas da música** (prancha 01): *Slides*; *Letra* (a letra corrida, clique para projetar);
+  *Acordes* (a cifra, com **−½ / +½** e escolha do tom deste culto, sem mudar a música da
+  biblioteca); *Configurar* (tom do culto, artista, tom da cifra, andamento e CCLI). No celular, quem
+  tem a função **Músico** vê a cifra do slide no ar.
 - **Bíblia:** digite como fala: `sl 23 1`, `jo 3:16-18`, `1co 13`, `jó 1 21`.
   As traduções têm direitos autorais, por isso nenhuma vem junto. Importe um JSON com os 66 livros
   no formato `[{"name": "Gênesis", "chapters": [["v1", "v2", …], …]}, …]`.
@@ -310,6 +317,8 @@ o aviso de licença fica embaixo da tela da Bíblia.
 - [x] **Fase 7:** telão HDMI nativo (wgpu + libmpv); AppImage e instaladores com a libmpv dentro
 - [x] **Fase 8:** configurações completas: estilo do texto, funções por aparelho com aprovação no
   computador, atalhos e MIDI, backup, porta e log
+- [x] Cifras: acordes na letra, tom por culto (transpor), abas Letra, Acordes e Configurar; cifra no
+  celular do músico
 - [ ] Plugins de terceiros (WebAssembly), NDI, chroma key e desfoque de fundo nas cenas
 
 O design de todas as telas está no Penpot.

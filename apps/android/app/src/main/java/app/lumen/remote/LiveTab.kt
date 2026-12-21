@@ -36,6 +36,7 @@ import androidx.compose.ui.Alignment
 import androidx.compose.ui.Modifier
 import androidx.compose.ui.draw.clip
 import androidx.compose.ui.graphics.Color
+import androidx.compose.ui.text.font.FontFamily
 import androidx.compose.ui.text.font.FontWeight
 import androidx.compose.ui.text.style.TextOverflow
 import androidx.compose.ui.unit.dp
@@ -46,6 +47,7 @@ import androidx.lifecycle.compose.collectAsStateWithLifecycle
 @Composable
 fun LiveTab(client: LumenClient, s: LiveState) {
     val general by client.general.collectAsStateWithLifecycle()
+    val role by client.role.collectAsStateWithLifecycle()
     // Botões de volume passam os slides enquanto esta aba está aberta.
     val current by rememberUpdatedState(client)
     DisposableEffect(Unit) {
@@ -73,6 +75,10 @@ fun LiveTab(client: LumenClient, s: LiveState) {
                 letterSpacing = 0.5.sp, maxLines = 1, overflow = TextOverflow.Ellipsis,
             )
             StagePreview(client.host, s, general.text)
+
+            // Músico (Configurações › Controle remoto): a cifra do que está no ar.
+            val chords = s.liveSlide?.chords.orEmpty()
+            if (role == "musician" && chords.isNotEmpty()) ChordCard(chords, liveItem?.song)
 
             // Próximo slide.
             SectionLabel("Próximo", Modifier.padding(top = 6.dp), C.prL)
@@ -200,5 +206,22 @@ fun Section(title: String, content: @Composable () -> Unit) {
     ) {
         SectionLabel(title)
         content()
+    }
+}
+
+/** Cifra do slide no ar, em fonte de largura fixa para os acordes ficarem sobre a letra. */
+@Composable
+private fun ChordCard(rows: List<ChordRow>, song: SongMeta?) {
+    Column(Modifier.fillMaxWidth().clip(RoundedCornerShape(16.dp)).background(C.s1).padding(16.dp, 14.dp)) {
+        val head = listOfNotNull("CIFRA", song?.currentKey?.ifEmpty { null }?.let { "TOM $it" }, song?.bpm?.takeIf { it > 0 }?.let { "$it BPM" })
+        Text(head.joinToString(" · "), color = C.warn, fontSize = 12.sp, fontWeight = FontWeight.ExtraBold, letterSpacing = 0.5.sp)
+        Column(Modifier.horizontalScroll(rememberScrollState()).padding(top = 8.dp)) {
+            rows.forEach { r ->
+                if (r.chords.isNotEmpty()) {
+                    Text(r.chords, color = C.warn, fontFamily = FontFamily.Monospace, fontWeight = FontWeight.Bold, fontSize = 15.sp, softWrap = false)
+                }
+                if (r.text.isNotEmpty()) Text(r.text, color = C.tx, fontFamily = FontFamily.Monospace, fontSize = 15.sp, softWrap = false)
+            }
+        }
     }
 }
