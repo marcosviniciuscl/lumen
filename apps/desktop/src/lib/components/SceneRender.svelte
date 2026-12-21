@@ -4,7 +4,7 @@
   import type { OutputConfig, Slide } from "../api";
   import { live } from "../live.svelte";
   import { visibleFooter } from "../settings";
-  import { slotLabel, type Layer, type SceneDef } from "../scenes";
+  import { hasCrop, NO_CROP, slotLabel, sourceBox, type Layer, type SceneDef } from "../scenes";
   import SlideView from "./SlideView.svelte";
   import CameraFeed from "./CameraFeed.svelte";
   import Icon from "./Icon.svelte";
@@ -44,7 +44,8 @@
   };
   // Tamanho da projeção dentro da caixa, conforme o enquadramento.
   function projWidth(l: Layer) {
-    const bw = l.w * 19.2, bh = l.h * 10.8;
+    const src = sourceBox(l);
+    const bw = src.w * 19.2, bh = src.h * 10.8;
     if (l.fit === "crop") return 1920;
     return l.fit === "fit" ? Math.min(bw, (bh * 16) / 9) : Math.max(bw, (bh * 16) / 9);
   }
@@ -54,6 +55,13 @@
     `left:${l.x}%;top:${l.y}%;width:${l.w}%;height:${l.h}%;border-radius:${l.radius}px;` +
     `box-shadow:${[borders[l.border], shadows[l.shadow]].filter(Boolean).join(",") || "none"};` +
     `animation-duration:${l.enter_ms}ms`;
+  // Fonte inteira dentro da caixa: o corte (Alt + arrastar no editor) esconde as bordas.
+  function srcStyle(l: Layer) {
+    const c = l.crop ?? NO_CROP;
+    const fw = Math.max(0.01, 1 - (c.left + c.right) / 100);
+    const fh = Math.max(0.01, 1 - (c.top + c.bottom) / 100);
+    return `left:${-c.left / fw}%;top:${-c.top / fh}%;width:${100 / fw}%;height:${100 / fh}%`;
+  }
 </script>
 
 <div class={["frame", { transparent: !!cfg?.transparent }]} bind:clientWidth={width}>
@@ -61,7 +69,8 @@
     {#if scene && !black}
       {#key scene.id}
         {#each scene.layers.filter((l) => l.visible) as l (l.id)}
-          <div class={["layer", l.type, animate && l.enter !== "none" && `in-${l.enter}`]} style={box(l)}>
+          <div class={["layer", l.type, animate && l.enter !== "none" && `in-${l.enter}`, { cropped: hasCrop(l.crop) }]} style={box(l)}>
+            <div class="src" style={srcStyle(l)}>
             {#if l.type === "background"}
               <div class="bg"></div>
             {:else if l.type === "projection"}
@@ -111,6 +120,7 @@
                 <div class="logobox"><i></i><span>{live.general?.church_name || "Igreja"}</span></div>
               {/if}
             {/if}
+            </div>
           </div>
         {/each}
       {/key}
@@ -128,6 +138,8 @@
     font-family: "Inter", system-ui, sans-serif; }
   .layer { position: absolute; overflow: hidden; animation-fill-mode: both; animation-timing-function: cubic-bezier(.2, .7, .2, 1); }
   .layer.name, .layer.caption { overflow: visible; }
+  .layer.cropped { overflow: hidden; }
+  .src { position: absolute; }
   .bg { position: absolute; inset: 0; background: radial-gradient(120% 90% at 30% 20%, #22223a, #0b0c12 70%); }
   .proj { position: absolute; left: 50%; top: 50%; transform: translate(-50%, -50%); }
   .cam { position: absolute; inset: 0; background: #000; }

@@ -66,6 +66,24 @@ pub enum Enter {
     SlideUp,
 }
 
+/// Corte da fonte, como no OBS (Alt + arrastar a borda): quanto some de cada
+/// lado, em % da fonte (0–100). A caixa da camada (`x`, `y`, `w`, `h`) é a
+/// parte que aparece; o conteúdo não muda de escala ao cortar.
+#[derive(Debug, Clone, Copy, PartialEq, Default, Serialize, Deserialize)]
+#[serde(default)]
+pub struct Crop {
+    pub left: f32,
+    pub top: f32,
+    pub right: f32,
+    pub bottom: f32,
+}
+
+impl Crop {
+    pub fn is_zero(&self) -> bool {
+        *self == Crop::default()
+    }
+}
+
 /// Uma camada da cena. Posição e tamanho em % do quadro (0–100).
 #[derive(Debug, Clone, PartialEq, Serialize, Deserialize)]
 pub struct Layer {
@@ -94,6 +112,9 @@ pub struct Layer {
     pub enter: Enter,
     #[serde(default = "enter_ms")]
     pub enter_ms: u32,
+    /// Corte da fonte (cenas antigas: sem corte).
+    #[serde(default, skip_serializing_if = "Crop::is_zero")]
+    pub crop: Crop,
 }
 
 fn yes() -> bool {
@@ -179,6 +200,7 @@ fn layer(id: &str, kind: LayerKind, x: f32, y: f32, w: f32, h: f32) -> Layer {
         mirror: false,
         enter: Enter::None,
         enter_ms: 400,
+        crop: Crop::default(),
     }
 }
 
@@ -311,6 +333,18 @@ impl SceneSet {
 #[cfg(test)]
 mod tests {
     use super::*;
+
+    #[test]
+    fn crop_is_optional_and_only_saved_when_used() {
+        // Cena salva antes do corte existir: abre sem corte.
+        let old = r#"{"id":"cam","type":"camera","slot":0,"x":0,"y":0,"w":50,"h":50}"#;
+        let l: Layer = serde_json::from_str(old).unwrap();
+        assert!(l.crop.is_zero());
+        assert!(!serde_json::to_string(&l).unwrap().contains("crop"), "sem corte, nem aparece no JSON");
+        let cut = Layer { crop: Crop { left: 10.0, right: 5.5, ..Crop::default() }, ..l };
+        let back: Layer = serde_json::from_str(&serde_json::to_string(&cut).unwrap()).unwrap();
+        assert_eq!(back.crop, Crop { left: 10.0, top: 0.0, right: 5.5, bottom: 0.0 });
+    }
 
     #[test]
     fn templates_are_valid_and_unique() {

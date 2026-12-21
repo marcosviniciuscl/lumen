@@ -7,6 +7,7 @@
   import { actionForKey, comboOf } from "../controls.svelte";
   import { describeImport, pickAndImportBible } from "../bibleImport";
   import Icon from "./Icon.svelte";
+  import Select from "./Select.svelte";
 
   let versions = $state<BibleVersion[]>([]);
   // Lembra a última versão usada.
@@ -170,18 +171,11 @@
     {#if versions.length}
       <label class="version">
         <Icon name="book" size={16} />
-        <select bind:value={version} title="Versão da Bíblia">
-          {#if versions.some((v) => v.builtin)}
-            <optgroup label="Vêm com o Lumen">
-              {#each versions.filter((v) => v.builtin) as v}<option value={v.abbrev}>{v.abbrev} — {v.name}</option>{/each}
-            </optgroup>
-          {/if}
-          {#if versions.some((v) => !v.builtin)}
-            <optgroup label="Importadas">
-              {#each versions.filter((v) => !v.builtin) as v}<option value={v.abbrev}>{v.abbrev} — {v.name}</option>{/each}
-            </optgroup>
-          {/if}
-        </select>
+        <Select bind:value={version} title="Versão da Bíblia"
+          options={[
+            ...versions.filter((v) => v.builtin).map((v) => ({ value: v.abbrev, label: `${v.abbrev} — ${v.name}`, group: "Vêm com o Lumen" })),
+            ...versions.filter((v) => !v.builtin).map((v) => ({ value: v.abbrev, label: `${v.abbrev} — ${v.name}`, group: "Importadas" })),
+          ]} />
       </label>
     {/if}
   </div>
@@ -261,7 +255,7 @@
   .ref input { flex: 1; border: 0; background: transparent; height: 46px; font-size: 17px; font-weight: 600; color: var(--tx); }
   .resolved { padding-right: 14px; font-size: 13px; white-space: nowrap; }
   .version { display: flex; align-items: center; gap: 8px; color: var(--pr-l); }
-  .version select { height: 44px; min-width: 260px; max-width: 360px; font-weight: 600; color: var(--tx); background: var(--s1); }
+  .version :global(.ui-select) { height: 44px; min-width: 260px; max-width: 360px; font-weight: 600; color: var(--tx); background: var(--s1); }
   .vname { color: var(--mu); }
   .vname b { margin-left: 4px; padding: 1px 6px; border-radius: 6px; font-size: 11px; color: var(--pr-l);
     background: color-mix(in srgb, var(--pr) 16%, transparent); }

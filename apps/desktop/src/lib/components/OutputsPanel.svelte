@@ -8,6 +8,7 @@
   import Icon from "./Icon.svelte";
   import SlideView from "./SlideView.svelte";
   import Player from "./Player.svelte";
+  import Select from "./Select.svelte";
 
   const s = $derived(live.state);
   const liveItem = $derived(live.item(s?.live?.item));
@@ -15,16 +16,15 @@
   const mediaItem = $derived(live.item(s?.live_media_item ?? undefined));
   const cameraName = $derived(s?.cameras.find((c) => c.id === s?.live_camera)?.name ?? "celular");
 
-  // Fundos da biblioteca: vão para o nível 1 (foto/vídeo em loop).
-  let mediaBgs = $state<MediaItem[]>([]);
-  const loadBgs = () => api.listMedia("backgrounds", "").then((l) => (mediaBgs = l.slice(0, 9))).catch(() => {});
+  // Nomes da biblioteca, para mostrar o que está no ar (foto, vídeo, áudio).
+  let library = $state<MediaItem[]>([]);
+  const loadLibrary = () => api.listMedia("all", "").then((l) => (library = l)).catch(() => {});
   onMount(() => {
-    loadBgs();
-    onMedia(loadBgs);
+    loadLibrary();
+    onMedia(loadLibrary);
   });
-  const isCurrent = (m: MediaItem) => s?.live_media?.file === m.file;
   const mediaName = (file?: string) =>
-    mediaBgs.find((m) => m.file === file)?.name ?? (s?.live_media?.kind === "video" ? "Vídeo" : "Imagem");
+    library.find((m) => m.file === file)?.name ?? (s?.live_media?.kind === "video" ? "Vídeo" : "Imagem");
 
   // Retornos: cronômetro da pregação e recado ao pregador.
   const clock = ticker(1000);
@@ -98,7 +98,7 @@
       </div>
     </div>
 
-    {#if s.live_media?.kind === "video" || s.live_audio}<Player nameOf={(f) => mediaBgs.find((m) => m.file === f)?.name ?? ""} />{/if}
+    {#if s.live_media?.kind === "video" || s.live_audio}<Player nameOf={(f) => library.find((m) => m.file === f)?.name ?? ""} />{/if}
 
     <div class="nav">
       <button onclick={() => live.send({ type: "prev" })}><Icon name="chevronLeft" size={16} /> Anterior</button>
@@ -116,23 +116,6 @@
     </div>
 
     <div class="section">
-      <span class="label">Fundo (nível 1)</span>
-      {#if mediaBgs.length}
-        <div class="bgs">
-          {#each mediaBgs as m (m.id)}
-            <button class={["bg", "media-bg", { sel: isCurrent(m) }]} title={m.name}
-              onclick={() => live.send(isCurrent(m) ? { type: "clear_media" } : { type: "set_media_layer", media_id: m.id })}>
-              {#if m.thumb || m.kind === "image"}<img src={mediaUrl(m.thumb ?? m.file)} alt="" loading="lazy" />{/if}
-              {#if m.kind === "video"}<span class="vid"><Icon name="video" size={10} /></span>{/if}
-            </button>
-          {/each}
-        </div>
-      {:else}
-        <span class="muted small">Importe fundos em <b>Fundos</b> (imagens ou vídeos em loop).</span>
-      {/if}
-    </div>
-
-    <div class="section">
       <span class="label">Transição</span>
       {#if !live.perf.transitions}
         <span class="muted small">Desligada pelo modo de desempenho: as trocas são em corte seco.</span>
@@ -140,9 +123,8 @@
       <div class="seg">
         <button class={{ on: s.transition === "cut" }} onclick={() => live.send({ type: "set_transition", transition: "cut", ms: s.transition_ms })}>Corte</button>
         <button class={{ on: s.transition === "fade" }} disabled={!live.perf.transitions} onclick={() => live.send({ type: "set_transition", transition: "fade", ms: s.transition_ms })}>Fade</button>
-        <select value={s.transition_ms} onchange={(e) => live.send({ type: "set_transition", transition: s.transition, ms: Number(e.currentTarget.value) })}>
-          {#each [150, 300, 500, 800, 1200] as ms}<option value={ms}>{ms} ms</option>{/each}
-        </select>
+        <Select value={s.transition_ms} onchange={(v) => live.send({ type: "set_transition", transition: s.transition, ms: v })}
+          options={[150, 300, 500, 800, 1200].map((ms) => ({ value: ms, label: `${ms} ms` }))} />
       </div>
     </div>
 
@@ -155,11 +137,8 @@
           <Icon name={s.stage.preach.running ? "pause" : "play"} size={15} />
         </button>
         <button class="icon" title="Zerar" onclick={() => live.send({ type: "preach_reset" })}><Icon name="restart" size={15} /></button>
-        <select title="Meta da pregação" value={s.stage.preach.goal_ms / 60000}
-          onchange={(e) => live.send({ type: "set_preach_goal", minutes: +e.currentTarget.value })}>
-          <option value={0}>sem meta</option>
-          {#each [20, 25, 30, 35, 40, 45, 50, 60, 75, 90] as m}<option value={m}>meta {m} min</option>{/each}
-        </select>
+        <Select title="Meta da pregação" value={s.stage.preach.goal_ms / 60000} onchange={(v) => live.send({ type: "set_preach_goal", minutes: v })}
+          options={[{ value: 0, label: "sem meta" }, ...[20, 25, 30, 35, 40, 45, 50, 60, 75, 90].map((m) => ({ value: m, label: `meta ${m} min` }))]} />
       </div>
       <div class="alert-row">
         <input bind:value={stageText} placeholder={s.stage.message ? `Na tela: ${s.stage.message.text}` : "Recado ao pregador (só nos retornos)"}
@@ -188,7 +167,7 @@
   .pt { font-size: 22px; font-weight: 800; font-variant-numeric: tabular-nums; min-width: 84px; color: var(--mu); }
   .pt.run { color: var(--ok); }
   .pt.over { color: var(--live); }
-  .preach select { margin-left: auto; width: auto; }
+  .preach :global(.ui-select) { margin-left: auto; width: auto; }
   .layers { display: flex; flex-direction: column; gap: 4px; }
   .lay { display: flex; align-items: center; gap: 8px; min-height: 30px; padding: 0 4px 0 8px; border-radius: 8px;
     background: var(--s2); color: var(--mu); font-size: 12px; }
@@ -198,10 +177,6 @@
     background: var(--s3); color: var(--mu); flex: none; }
   .what { flex: 1; min-width: 0; overflow: hidden; text-overflow: ellipsis; white-space: nowrap; }
   .x { width: 26px; height: 26px; padding: 0; flex: none; }
-  .media-bg { position: relative; overflow: hidden; padding: 0; background: #000; }
-  .media-bg img { width: 100%; height: 100%; object-fit: cover; display: block; }
-  .vid { position: absolute; right: 3px; bottom: 3px; display: grid; place-items: center; width: 16px; height: 16px;
-    border-radius: 4px; background: rgba(0, 0, 0, 0.6); color: #fff; }
   .outputs {
     grid-area: outputs;
     background: var(--s1);
@@ -226,9 +201,6 @@
   .nav button { height: 40px; }
   .nav button.on { background: var(--live); color: #fff; }
   .section { display: flex; flex-direction: column; gap: 10px; padding-top: 12px; border-top: 1px solid var(--bd); }
-  .bgs { display: grid; grid-template-columns: repeat(5, 1fr); gap: 8px; }
-  .bg { height: auto; aspect-ratio: 16 / 9; padding: 0; border-radius: 8px; box-shadow: inset 0 0 0 1px var(--bd); }
-  .bg.sel { box-shadow: 0 0 0 2px var(--pr); }
   .seg { display: flex; gap: 6px; }
   .seg button { flex: 1; color: var(--mu); }
   .seg button.on { color: var(--pr-l); background: color-mix(in srgb, var(--pr) 20%, transparent); box-shadow: inset 0 0 0 1px var(--pr); }

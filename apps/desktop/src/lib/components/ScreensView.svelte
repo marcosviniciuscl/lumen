@@ -9,6 +9,7 @@
   import LiveOutput from "./LiveOutput.svelte";
   import PreacherView from "./PreacherView.svelte";
   import TechView from "./TechView.svelte";
+  import Select from "./Select.svelte";
 
   let monitors = $state<MonitorInfo[]>([]);
   let selected = $state("main");
@@ -200,15 +201,9 @@
           {/if}
         {:else}
           <span class="label">Monitor</span>
-          <select value={cur.monitor ?? ""} onchange={(e) => update({ monitor: e.currentTarget.value || null })}>
-            <option value="">Janela comum (sem tela cheia)</option>
-            {#each monitors as m}
-              <option value={m.name}>{m.name} · {m.width}×{m.height}{m.primary ? " (principal)" : ""}</option>
-            {/each}
-            {#if cur.monitor && !monitors.some((m) => m.name === cur.monitor)}
-              <option value={cur.monitor}>{cur.monitor} (desconectado)</option>
-            {/if}
-          </select>
+          <Select value={cur.monitor ?? ""} onchange={(v) => update({ monitor: v || null })}
+            options={[{ value: "", label: "Janela comum (sem tela cheia)" }, ...monitors.map((m) => ({ value: m.name, label: `${m.name} · ${m.width}×${m.height}${m.primary ? " (principal)" : ""}` })),
+              ...(cur.monitor && !monitors.some((m) => m.name === cur.monitor) ? [{ value: cur.monitor, label: `${cur.monitor} (desconectado)` }] : [])]} />
           <label class="sw-row">
             <span>Abrir quando o Lumen iniciar</span>
             <input type="checkbox" class="switch" checked={cur.auto_open} onchange={() => update({ auto_open: !cur.auto_open })} />
@@ -241,16 +236,13 @@
           {#if cur.role === "presentation"}
             <div class="adj">
               <span>Margem segura</span>
-              <select value={cur.safe_margin} onchange={(e) => update({ safe_margin: +e.currentTarget.value })}>
-                {#each [0, 3, 5, 8, 10] as v}<option value={v}>{v}%</option>{/each}
-              </select>
+              <Select value={cur.safe_margin} onchange={(v) => update({ safe_margin: v })} options={[0, 3, 5, 8, 10].map((v) => ({ value: v, label: `${v}%` }))} />
             </div>
           {/if}
           <div class="adj">
             <span>Escala do texto</span>
-            <select value={cur.text_scale} onchange={(e) => update({ text_scale: +e.currentTarget.value })}>
-              {#each [70, 80, 90, 100, 115, 130, 150] as v}<option value={v}>{v}%</option>{/each}
-            </select>
+            <Select value={cur.text_scale} onchange={(v) => update({ text_scale: v })}
+              options={[70, 80, 90, 100, 115, 130, 150].map((v) => ({ value: v, label: `${v}%` }))} />
           </div>
         {/if}
 
@@ -325,7 +317,7 @@
   .roles .on { border-color: var(--pr); background: color-mix(in srgb, var(--pr) 20%, transparent); color: var(--pr-l); }
   .sw-row { display: flex; align-items: center; justify-content: space-between; gap: 10px; font-size: 13px; min-height: 30px; }
   .adj { display: flex; align-items: center; justify-content: space-between; background: var(--bg); border-radius: 8px; padding: 4px 4px 4px 12px; font-size: 13px; }
-  .adj select { width: 110px; }
+  .adj :global(.ui-select) { width: 110px; }
   .actions { display: flex; gap: 8px; margin-top: 14px; }
   .actions button { flex: 1; }
   .connect { background: var(--s1); border-radius: 16px; padding: 16px 18px; display: flex; flex-direction: column; gap: 10px; }

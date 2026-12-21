@@ -26,6 +26,7 @@ export function textPreset(p: TextPreset): TextStyle {
     show_reference: true,
     show_song_info: false,
     contrast: false,
+    bible_background: null,
   };
   switch (p) {
     case "big_room":
@@ -80,6 +81,7 @@ export const DEFAULT_GENERAL: GeneralSettings = {
   text: textPreset("standard"),
   song_blank_end: false,
   video_end_hold: false,
+  close_to_tray: false,
   remote: DEFAULT_REMOTE,
   network: DEFAULT_NETWORK,
   backup: DEFAULT_BACKUP,
@@ -177,6 +179,8 @@ export const SEARCH: { page: PageId; label: string; words?: string }[] = [
   { page: "general", label: "Nome deste computador", words: "rede celular" },
   { page: "general", label: "Mostrar a ordem do culto", words: "lista culto" },
   { page: "general", label: "Abrir o telão sozinho ao iniciar", words: "projetor automático" },
+  { page: "general", label: "Abrir o Lumen ao ligar o computador", words: "iniciar inicialização automático windows linux boot" },
+  { page: "general", label: "Ao fechar a janela", words: "bandeja segundo plano sair minimizar ícone" },
   { page: "general", label: "Refazer o assistente inicial", words: "configuração inicial" },
   { page: "appearance", label: "Tema", words: "escuro claro cores modo noturno" },
   { page: "appearance", label: "Animações da interface" },
@@ -193,6 +197,7 @@ export const SEARCH: { page: PageId; label: string; words?: string }[] = [
   { page: "text", label: "Mostrar referência do versículo", words: "bíblia rodapé" },
   { page: "text", label: "Mostrar nome e autor da música", words: "rodapé título" },
   { page: "bible", label: "Versões da Bíblia", words: "importar ara nvi" },
+  { page: "bible", label: "Fundo dos versículos", words: "fundo imagem bíblia versículo sem fundo" },
   { page: "songs", label: "Slide vazio no fim da música" },
   { page: "media", label: "Papel de parede", words: "fundo" },
   { page: "media", label: "Ao terminar o vídeo", words: "último quadro" },

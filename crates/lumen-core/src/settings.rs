@@ -46,6 +46,9 @@ pub struct GeneralSettings {
     pub song_blank_end: bool,
     /// Vídeo que não repete fica no último quadro ao terminar (senão some).
     pub video_end_hold: bool,
+    /// Fechar a janela do operador deixa o Lumen na bandeja (perto do relógio),
+    /// com os telões abertos, em vez de sair. Desligado por padrão.
+    pub close_to_tray: bool,
     /// O que os celulares podem fazer (Controle remoto).
     pub remote: RemoteSettings,
     pub network: NetworkSettings,
@@ -177,6 +180,7 @@ impl Default for GeneralSettings {
             text: TextStyle::default(),
             song_blank_end: false,
             video_end_hold: false,
+            close_to_tray: false,
             remote: RemoteSettings::default(),
             network: NetworkSettings::default(),
             backup: BackupSettings::default(),

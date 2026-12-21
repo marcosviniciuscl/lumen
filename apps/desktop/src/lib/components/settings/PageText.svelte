@@ -9,6 +9,7 @@
   import PageHead from "./PageHead.svelte";
   import Row from "./Row.svelte";
   import Seg from "./Seg.svelte";
+  import Select from "../Select.svelte";
 
   const g = $derived(live.general!);
   const t = $derived(g.text);
@@ -61,10 +62,7 @@
   <div class="col">
     <Card title="Fonte" onrestore={() => restore(["font", "size", "weight", "shadow"])}>
       <Row label="Família da fonte" hint="Inter é a recomendada para leitura a distância." changed={changed("font")}>
-        <select value={t.font} onchange={(e) => set({ font: e.currentTarget.value })}>
-          {#each FONTS as f}<option value={f}>{f}</option>{/each}
-          {#if !FONTS.includes(t.font)}<option value={t.font}>{t.font}</option>{/if}
-        </select>
+        <Select value={t.font} onchange={(v) => set({ font: v })} options={[...FONTS, ...(FONTS.includes(t.font) ? [] : [t.font])].map((f) => ({ value: f, label: f }))} />
       </Row>
       <Row label="Tamanho" hint="Automático ajusta para caber sem cortar palavras." changed={changed("size")}>
         <Seg value={t.size} onchange={(v) => set({ size: v })}

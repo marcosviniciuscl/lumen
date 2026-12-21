@@ -24,12 +24,12 @@ export const ACTIONS: { id: ActionId; label: string; keys: string }[] = [
   { id: "go_live", label: "Mandar a prévia para o ar", keys: "Enter" },
   { id: "play_pause", label: "Tocar / pausar vídeo ou música", keys: "Space" },
   { id: "clear", label: "Limpar (só o texto some)", keys: "F1" },
-  { id: "background", label: "Só o fundo", keys: "F2" },
+  { id: "background", label: "Só o papel de parede", keys: "F2" },
   { id: "logo", label: "Logo", keys: "F3" },
   { id: "black", label: "Tela preta", keys: "F4" },
   { id: "clear_live", label: "Tirar tudo do ar", keys: "" },
   { id: "hide_alert", label: "Esconder o aviso", keys: "" },
-  { id: "search", label: "Buscar música", keys: "Ctrl+KeyK" },
+  { id: "search", label: "Buscar (Bíblia, músicas, mídia, ações…)", keys: "Ctrl+KeyK" },
   { id: "bible", label: "Abrir a Bíblia", keys: "Ctrl+KeyB" },
 ];
 

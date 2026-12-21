@@ -1,5 +1,5 @@
 <script lang="ts">
-  // Biblioteca de vídeos, imagens ou fundos. A grade só mostra miniaturas
+  // Biblioteca de vídeos, imagens, áudios e apresentações. A grade só mostra miniaturas
   // (leve até em computador fraco); vídeo toca de verdade só no telão.
   import { onMount } from "svelte";
   import { live } from "../live.svelte";
@@ -11,7 +11,7 @@
   import { modules } from "../modules.svelte";
   import { isPresentation, presInbox } from "../presentations.svelte";
 
-  type Mode = "videos" | "images" | "audios" | "presentations" | "backgrounds";
+  type Mode = "videos" | "images" | "audios" | "presentations";
   // `onmode`: mostra as abas Vídeos / Imagens / Áudios (tela "Mídia").
   let {
     mode,
@@ -34,11 +34,9 @@
     images: { title: "Imagens", empty: "Nenhuma imagem ainda", kind: "image", one: "imagem", many: "imagens" },
     audios: { title: "Áudios", empty: "Nenhum áudio ainda", kind: "audio", one: "áudio", many: "áudios" },
     presentations: { title: "Apresentações", empty: "Nenhuma apresentação ainda", kind: "any", one: "apresentação", many: "apresentações" },
-    backgrounds: { title: "Fundos", empty: "Nenhum fundo ainda", kind: "any", one: "fundo", many: "fundos" },
   } as const;
   const t = $derived(TEXT[mode]);
   const filter = $derived<MediaFilter>(mode === "presentations" ? "all" : mode);
-  const isBg = $derived(mode === "backgrounds");
 
   let items = $state<MediaItem[]>([]);
   let query = $state("");
@@ -96,7 +94,7 @@
               onmode("presentations");
               return;
             }
-            run(() => importPaths(paths, isBg));
+            run(() => importPaths(paths, false));
           }
         });
       });
@@ -129,7 +127,7 @@
     e.preventDefault();
     dragOver = false;
     const files = [...(e.dataTransfer?.files ?? [])];
-    if (files.length) run(async () => importBrowserFiles(files, isBg));
+    if (files.length) run(async () => importBrowserFiles(files, false));
   }
 
   // ----- Ações -----
@@ -146,20 +144,22 @@
     return m.kind === "video" ? { type: "video", file: m.file, thumb: m.thumb } : { type: "image", file: m.file };
   }
   // O que está no ar no nível 1 (foto/vídeo) ou tocando (áudio).
-  const currentBg = $derived(live.state?.live_media?.file ?? null);
   const onAir = (m: MediaItem) => live.state?.live_media?.file === m.file || live.state?.live_audio?.file === m.file;
 
   function primary(m: MediaItem) {
-    if (isBg) live.send(currentBg === m.file ? { type: "clear_media" } : { type: "set_media_layer", media_id: m.id });
-    else addToService(m, true);
+    addToService(m, true);
   }
 
-  async function toggleFlag(m: MediaItem, flag: "background" | "looped") {
+  // Configurações › Bíblia: imagem atrás dos versículos (vídeo não, distrai quem lê).
+  function setBibleBackground(file: string) {
+    live.patchGeneral({ text: { ...live.general!.text, bible_background: file } });
+    live.showInfo("Fundo da Bíblia trocado. Para tirar: Configurações › Bíblia.");
+  }
+
+  async function toggleLoop(m: MediaItem) {
     menuFor = null;
-    const bg = flag === "background" ? !m.background : m.background;
-    const lp = flag === "looped" ? !m.looped : m.looped;
     try {
-      await api.setMediaFlags(m.id, bg, lp);
+      await api.setMediaFlags(m.id, m.background, !m.looped);
       await load();
     } catch (e) {
       live.showError(String(e));
@@ -231,9 +231,7 @@
         <h1>{t.title}</h1>
       {/if}
       <div class="muted">
-        {#if isBg}
-          Clique num fundo para pôr no telão (nível 1): a letra e a Bíblia aparecem por cima. Vídeos de fundo entram sem som e em loop.
-        {:else if mode === "audios"}
+        {#if mode === "audios"}
           Música só toca: o telão continua mostrando o que já está. Duplo clique ou Enter toca.
         {:else if isPres}
           PowerPoint e PDF viram slides. Projetar põe no telão; → ou Próximo passa os slides. Arraste o arquivo para cá.
@@ -247,7 +245,7 @@
         <Icon name="search" size={16} />
         <input bind:value={query} placeholder={`Buscar ${t.many}…`} />
       </div>
-      <button class="primary" disabled={busy} onclick={() => (isPres ? pres?.importFile() : run(() => pickAndImport(t.kind, isBg)))}>
+      <button class="primary" disabled={busy} onclick={() => (isPres ? pres?.importFile() : run(() => pickAndImport(t.kind, false)))}>
         <Icon name="upload" size={16} /> {busy ? "Importando…" : "Importar"}
       </button>
     </div>
@@ -274,10 +272,6 @@
   {#if isPres}
     <PresentationsView bind:this={pres} {query} />
   {:else}
-  {#if isBg && live.state && !live.perf.video_backgrounds}
-    <p class="note"><Icon name="video" size={14} /> Modo leve: fundos em vídeo aparecem parados no telão (só a imagem).</p>
-  {/if}
-
   {#if !items.length}
     <div class="empty">
       <div class="big"><Icon name={mode === "videos" ? "video" : mode === "images" ? "image" : mode === "audios" ? "music" : "layers"} size={34} /></div>
@@ -290,18 +284,18 @@
           {:else}Importe imagens ou vídeos curtos em loop para usar atrás das letras.{/if}
           Os arquivos são copiados para o Lumen: pode tirar o pendrive depois.
         </p>
-        <button class="primary" onclick={() => run(() => pickAndImport(t.kind, isBg))}><Icon name="upload" size={16} /> Importar {t.many}</button>
+        <button class="primary" onclick={() => run(() => pickAndImport(t.kind, false))}><Icon name="upload" size={16} /> Importar {t.many}</button>
       {/if}
     </div>
   {:else}
     <div class="grid scroll">
       {#each items as m (m.id)}
         <div
-          class={["card", { sel: picked === m.id, cur: isBg && currentBg === m.file }]}
+          class={["card", { sel: picked === m.id }]}
           role="button"
           tabindex="0"
-          onclick={() => { picked = m.id; if (isBg) primary(m); }}
-          ondblclick={() => !isBg && primary(m)}
+          onclick={() => (picked = m.id)}
+          ondblclick={() => primary(m)}
           onkeydown={(e) => onKey(e, m)}>
           <div class="thumb">
             {#if m.kind === "audio"}
@@ -314,7 +308,6 @@
             {#if m.kind !== "image"}<span class="dur"><Icon name="play" size={10} /> {m.duration_ms ? fmtTime(m.duration_ms) : ""}</span>{/if}
             {#if onAir(m)}<span class="badge on-air">{m.kind === "audio" ? "TOCANDO" : "NO TELÃO"}</span>{/if}
             <div class="tags">
-              {#if !isBg && m.background}<span class="tag">Fundo</span>{/if}
               {#if m.kind !== "image" && m.looped}<span class="tag" title="Repete ao terminar"><Icon name="repeat" size={10} /></span>{/if}
             </div>
           </div>
@@ -331,14 +324,12 @@
             <span class="muted">{meta(m)}</span>
           </div>
           <div class="actions">
-            {#if !isBg}
-              <button class="primary sm" title={m.kind === "audio" ? "Tocar agora" : "Projetar agora"} onclick={(e) => { e.stopPropagation(); addToService(m, true); }}>
+            <button class="primary sm" title={m.kind === "audio" ? "Tocar agora" : "Projetar agora"} onclick={(e) => { e.stopPropagation(); addToService(m, true); }}>
                 <Icon name="play" size={12} /> {m.kind === "audio" ? "Tocar" : "Projetar"}
               </button>
               <button class="sm" title="Adicionar ao culto" onclick={(e) => { e.stopPropagation(); addToService(m, false); }}>
                 <Icon name="plus" size={14} />
               </button>
-            {/if}
             <span class="spacer"></span>
             <div class="menu-wrap">
               <button class="ghost sm icon" title="Mais opções" onclick={(e) => { e.stopPropagation(); menuFor = menuFor === m.id ? null : m.id; }}>
@@ -347,19 +338,18 @@
               {#if menuFor === m.id}
                 <div class="menu" role="menu" tabindex="-1" onclick={(e) => e.stopPropagation()} onkeydown={() => {}}>
                   <button class="ghost" onclick={() => { menuFor = null; renaming = { id: m.id, name: m.name }; }}><Icon name="edit" size={14} /> Renomear</button>
-                  {#if isBg}
-                    <button class="ghost" onclick={() => { menuFor = null; addToService(m, false); }}><Icon name="plus" size={14} /> Adicionar ao culto</button>
-                  {/if}
                   {#if m.kind !== "audio"}
                     <button class="ghost" onclick={() => { menuFor = null; live.send({ type: "set_wallpaper", wallpaper: asBackground(m) }); }}>
                       <Icon name="monitor" size={14} /> Usar como papel de parede
                     </button>
-                    <button class="ghost" onclick={() => toggleFlag(m, "background")}>
-                      <Icon name="layers" size={14} /> {m.background ? "Tirar dos fundos" : "Usar também como fundo"}
+                  {/if}
+                  {#if m.kind === "image"}
+                    <button class="ghost" onclick={() => { menuFor = null; setBibleBackground(m.file); }}>
+                      <Icon name="book" size={14} /> Usar como fundo da Bíblia
                     </button>
                   {/if}
                   {#if m.kind !== "image"}
-                    <button class="ghost" onclick={() => toggleFlag(m, "looped")}>
+                    <button class="ghost" onclick={() => toggleLoop(m)}>
                       <Icon name="repeat" size={14} /> {m.looped ? "Não repetir" : "Repetir ao terminar"}
                     </button>
                   {/if}
@@ -402,7 +392,6 @@
   .camview { aspect-ratio: 16 / 9; }
   .caminfo { display: flex; align-items: center; gap: 8px; padding: 8px 10px; }
   .camname { flex: 1; min-width: 0; display: flex; align-items: center; gap: 6px; font-weight: 600; overflow: hidden; text-overflow: ellipsis; white-space: nowrap; }
-  .note { margin: 0; display: flex; align-items: center; gap: 8px; font-size: 13px; color: var(--warn); }
 
   .grid { flex: 1; min-height: 0; display: grid; grid-template-columns: repeat(auto-fill, minmax(220px, 1fr));
     gap: 14px; align-content: start; padding: 2px; }
@@ -410,7 +399,6 @@
     box-shadow: inset 0 0 0 1px var(--bd); outline: none; }
   .card:hover { box-shadow: inset 0 0 0 1px var(--dim); }
   .card.sel, .card:focus-visible { box-shadow: 0 0 0 2px var(--pr); }
-  .card.cur { box-shadow: 0 0 0 2px var(--live); }
   .thumb { position: relative; aspect-ratio: 16 / 9; border-radius: 12px 12px 0 0; overflow: hidden; background: #000; }
   .thumb img { width: 100%; height: 100%; object-fit: cover; display: block; }
   .nothumb { height: 100%; display: grid; place-items: center; color: #666; }

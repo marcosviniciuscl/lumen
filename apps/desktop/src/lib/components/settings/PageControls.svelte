@@ -7,6 +7,7 @@
   import Card from "./Card.svelte";
   import PageHead from "./PageHead.svelte";
   import Row from "./Row.svelte";
+  import Select from "../Select.svelte";
 
   const g = $derived(live.general!);
   const c = $derived(g.controls);
@@ -83,11 +84,9 @@
         aparece sozinho).</p>
     {:else}
       <Row label="Aparelho" hint={midi.devices.length ? midi.devices.join(", ") : "Nenhum aparelho MIDI ligado agora."}>
-        <select value={c.midi_device ?? ""} onchange={(e) => (g.controls = { ...c, midi_device: e.currentTarget.value || null })}>
-          <option value="">Todos</option>
-          {#each midi.devices as d}<option value={d}>{d}</option>{/each}
-          {#if c.midi_device && !midi.devices.includes(c.midi_device)}<option value={c.midi_device}>{c.midi_device} (desligado)</option>{/if}
-        </select>
+        <Select value={c.midi_device ?? ""} onchange={(v) => (g.controls = { ...c, midi_device: v || null })}
+          options={[{ value: "", label: "Todos" }, ...midi.devices.map((d) => ({ value: d, label: d })),
+            ...(c.midi_device && !midi.devices.includes(c.midi_device) ? [{ value: c.midi_device, label: `${c.midi_device} (desligado)` }] : [])]} />
       </Row>
       {#if midi.lastMessage}
         <p class="last">Último sinal: <b>{midiLabel(midi.lastMessage.message)}</b> de {midi.lastMessage.device}</p>

@@ -9,6 +9,7 @@
   import Icon from "./Icon.svelte";
   import CameraFeed from "./CameraFeed.svelte";
   import Overlay from "./Overlay.svelte";
+  import Select from "./Select.svelte";
 
   const s = $derived(live.state);
   const styles = [
@@ -153,18 +154,11 @@
               <span class="key"><input type={showKey ? "text" : "password"} bind:value={rtmpKey} placeholder="xxxx-xxxx-xxxx" disabled={stream.running} />
                 <button class="eye" onclick={() => (showKey = !showKey)} title="Mostrar"><Icon name={showKey ? "eyeOff" : "eye"} size={15} /></button></span>
             </label>
-            <label>Tela<select bind:value={monitor} disabled={stream.running}>
-              {#each monitors as m}<option value={m.index}>{m.name} · {m.width}×{m.height}{m.primary ? " (principal)" : ""}</option>{/each}
-            </select></label>
-            <label>Som da mesa<select bind:value={audio} disabled={stream.running}>
-              <option value="">Sem som</option>
-              {#each inputs as a}<option value={a.id}>{a.name}</option>{/each}
-            </select></label>
-            <label>Qualidade<select bind:value={bitrate} disabled={stream.running}>
-              <option value={2500}>Internet fraca · 2,5 Mbps</option>
-              <option value={4500}>Normal · 4,5 Mbps</option>
-              <option value={6000}>Alta · 6 Mbps</option>
-            </select></label>
+            <label>Tela<Select bind:value={monitor} disabled={stream.running}
+              options={monitors.map((m) => ({ value: m.index, label: `${m.name} · ${m.width}×${m.height}${m.primary ? " (principal)" : ""}` }))} /></label>
+            <label>Som da mesa<Select bind:value={audio} disabled={stream.running} options={[{ value: "", label: "Sem som" }, ...inputs.map((a) => ({ value: a.id, label: a.name }))]} /></label>
+            <label>Qualidade<Select bind:value={bitrate} disabled={stream.running}
+              options={[{ value: 2500, label: "Internet fraca · 2,5 Mbps" }, { value: 4500, label: "Normal · 4,5 Mbps" }, { value: 6000, label: "Alta · 6 Mbps" }]} /></label>
           </div>
           {#if stream.error}<p class="err">Parou: {stream.error}</p>{/if}
           <button class={["go", stream.running ? "stop" : "primary"]} disabled={busy} onclick={toggleDirect}>
@@ -218,11 +212,9 @@
           <div class="auto">
             <span class="at">{obsTriggerLabel[t]}</span>
             <Icon name="chevronRight" size={14} />
-            <select value={obs.auto[t]?.scene ?? ""} disabled={!obs.scenes.length}
-              onchange={(e) => obs.setAuto(t, { scene: e.currentTarget.value, on: obs.auto[t]?.on ?? true })}>
-              <option value="">{obs.scenes.length ? "Escolha a cena do OBS" : "Conecte ao OBS"}</option>
-              {#each obs.scenes as sc}<option value={sc}>Cena “{sc}”</option>{/each}
-            </select>
+            <Select value={obs.auto[t]?.scene ?? ""} disabled={!obs.scenes.length}
+              onchange={(v) => obs.setAuto(t, { scene: v, on: obs.auto[t]?.on ?? true })}
+              options={[{ value: "", label: obs.scenes.length ? "Escolha a cena do OBS" : "Conecte ao OBS" }, ...obs.scenes.map((sc) => ({ value: sc, label: `Cena “${sc}”` }))]} />
             <input type="checkbox" class="switch" checked={!!obs.auto[t]?.on && !!obs.auto[t]?.scene} disabled={!obs.auto[t]?.scene}
               onchange={(e) => obs.setAuto(t, { scene: obs.auto[t]?.scene ?? "", on: e.currentTarget.checked })} />
           </div>
@@ -280,7 +272,7 @@
   .form { display: grid; grid-template-columns: 1fr; gap: 10px; }
   .form.two { grid-template-columns: 1fr 1fr; }
   .form label { display: flex; flex-direction: column; gap: 5px; font-size: 12px; color: var(--mu); }
-  .form input, .form select { height: 38px; }
+  .form input, .form :global(.ui-select) { height: 38px; }
   .key { display: flex; gap: 6px; }
   .key input { flex: 1; }
   .eye { width: 38px; height: 38px; padding: 0; display: grid; place-items: center; }
@@ -290,5 +282,5 @@
   .err { margin: 0; color: var(--live); font-size: 13px; }
   .auto { display: flex; align-items: center; gap: 12px; padding: 10px 14px; border-radius: 10px; background: var(--bg); color: var(--mu); }
   .at { width: 170px; font-size: 13px; font-weight: 600; color: var(--tx); }
-  .auto select { flex: 1; height: 34px; color: var(--pr-l); }
+  .auto :global(.ui-select) { flex: 1; height: 34px; color: var(--pr-l); }
 </style>

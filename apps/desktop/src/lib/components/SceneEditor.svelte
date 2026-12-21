@@ -4,11 +4,12 @@
   import type { OutputConfig, Slide } from "../api";
   import { live } from "../live.svelte";
   import {
-    SLOTS, layer, layerTitle, slotLabel, templates, triggerLabel,
-    type Enter, type Fit, type Layer, type LayerKind, type SceneDef, type Strength, type Trigger,
+    NO_CROP, SLOTS, hasCrop, layer, layerTitle, slotLabel, sourceBox, templates, triggerLabel,
+    type Crop, type Enter, type Fit, type Layer, type LayerKind, type SceneDef, type Strength, type Trigger,
   } from "../scenes";
   import Icon from "./Icon.svelte";
   import SceneRender from "./SceneRender.svelte";
+  import Select from "./Select.svelte";
 
   let { scene, isNew, output, onclose }: { scene: SceneDef; isNew: boolean; output: OutputConfig | null; onclose: () => void } =
     $props();
@@ -22,6 +23,21 @@
   // svelte-ignore state_referenced_locally
   let selected = $state<string | null>(scene.layers.find((l) => l.type === "camera")?.id ?? scene.layers[scene.layers.length - 1]?.id ?? null);
   const sel = $derived(draft.layers.find((l) => l.id === selected) ?? null);
+  // Ctrl + clique junta mais camadas à seleção, como no OBS. `selected` é a principal: tem as
+  // alças e aparece no painel da direita. Mover, setas, Delete e Ctrl+R/F/S/D valem para todas.
+  let also = $state<string[]>([]);
+  const inGroup = (id: string) => id === selected || also.includes(id);
+  const group = $derived(draft.layers.filter((l) => inGroup(l.id)));
+  function choose(id: string | null, add = false) {
+    if (!add || id === null || !selected) {
+      selected = id;
+      also = [];
+    } else if (id === selected) {
+      selected = also[0] ?? null;
+      also = also.slice(1);
+    } else if (also.includes(id)) also = also.filter((x) => x !== id);
+    else also = [...also, id];
+  }
 
   // ---- Desfazer ----
   let history = $state<string[]>([]);
@@ -83,7 +99,7 @@
     change(() => {
       const keep = draft.layers.filter((l) => l.type === "name" || l.type === "logo");
       draft.layers = [...q.make(), ...keep];
-      selected = draft.layers.find((l) => l.type === "camera")?.id ?? draft.layers[0]?.id ?? null;
+      choose(draft.layers.find((l) => l.type === "camera")?.id ?? draft.layers[0]?.id ?? null);
     });
   }
 
@@ -106,13 +122,14 @@
       // Fundo vai para baixo de tudo; o resto por cima.
       if (a.kind.type === "background") draft.layers.unshift(l);
       else draft.layers.push(l);
-      selected = id;
+      choose(id);
     });
   }
-  function removeLayer(id: string) {
+  function removeLayer(...ids: string[]) {
     change(() => {
-      draft.layers = draft.layers.filter((l) => l.id !== id);
-      if (selected === id) selected = null;
+      draft.layers = draft.layers.filter((l) => !ids.includes(l.id));
+      also = also.filter((x) => !ids.includes(x));
+      if (selected && ids.includes(selected)) choose(also[0] ?? null);
     });
   }
   const subtitle = (l: Layer) => {
@@ -166,77 +183,186 @@
     for (const t of targets) for (const v of vals) if (Math.abs(v - t) < SNAP) return [t - v, t];
     return [0, null];
   }
+  // Mouse como no OBS: arrastar move (com encaixe nas guias); as alças
+  // redimensionam e os cantos mantêm a proporção. Shift: estica livre.
+  // Alt: corta a fonte por aquele lado (o conteúdo não muda de escala).
+  // Ctrl: sem encaixe enquanto segura.
+  let altHeld = $state(false);
+  const clamp = (v: number, lo: number, hi: number) => Math.min(hi, Math.max(lo, v));
   function startDrag(e: PointerEvent, l: Layer, handle: string | null) {
     e.preventDefault();
     e.stopPropagation();
-    selected = l.id;
+    // Ctrl + clique (sem arrastar) junta ou tira da seleção; arrastando, move sem encaixe.
+    const ctrl = (e.ctrlKey || e.metaKey) && !handle;
+    const addedNow = ctrl && !inGroup(l.id);
+    if (addedNow) choose(l.id, true);
+    else if (!ctrl && !inGroup(l.id)) choose(l.id);
+    else if (handle) choose(l.id);
     if (!canvas) return;
     remember();
     const r = canvas.getBoundingClientRect();
-    const start = { x: e.clientX, y: e.clientY, l: { ...l } };
-    const others = draft.layers.filter((o) => o.id !== l.id && o.visible);
+    const start = { x: e.clientX, y: e.clientY, l: { ...l, crop: { ...(l.crop ?? NO_CROP) } } };
+    const src = sourceBox(start.l);
+    // As outras camadas selecionadas andam junto (só ao mover).
+    const mates = handle ? [] : group.filter((o) => o.id !== l.id).map((o) => ({ id: o.id, x: o.x, y: o.y }));
+    let moved = false;
+    const others = draft.layers.filter((o) => o.id !== l.id && o.visible && !mates.some((m) => m.id === o.id));
     const tx = [0, 50, 100, ...others.flatMap((o) => [o.x, o.x + o.w, o.x + o.w / 2])];
     const ty = [0, 50, 100, ...others.flatMap((o) => [o.y, o.y + o.h, o.y + o.h / 2])];
     const ratio = start.l.w / start.l.h;
     const move = (ev: PointerEvent) => {
       const dx = ((ev.clientX - start.x) / r.width) * 100;
       const dy = ((ev.clientY - start.y) / r.height) * 100;
+      if (!moved && Math.hypot(ev.clientX - start.x, ev.clientY - start.y) < 3) return;
+      moved = true;
       const L = draft.layers.find((x) => x.id === l.id);
       if (!L) return;
       let { x, y, w, h } = start.l;
+      const crop = { ...start.l.crop };
+      const free = ev.ctrlKey || ev.metaKey;
+      let gx: number | null = null;
+      let gy: number | null = null;
+      // Encaixa a borda que se mexe numa guia (a não ser com Ctrl).
+      const edge = (pos: number, d: number, targets: number[], axis: "x" | "y") => {
+        if (free) return d;
+        const [s, g] = snap([pos + d], targets);
+        if (g !== null) axis === "x" ? (gx = g) : (gy = g);
+        return d + s;
+      };
       if (!handle) {
         x += dx; y += dy;
-        const [sx, gx] = snap([x, x + w / 2, x + w], tx);
-        const [sy, gy] = snap([y, y + h / 2, y + h], ty);
-        x += sx; y += sy;
-        guides = { x: gx, y: gy };
+        if (!free) {
+          const [sx, g1] = snap([x, x + w / 2, x + w], tx);
+          const [sy, g2] = snap([y, y + h / 2, y + h], ty);
+          x += sx; y += sy; gx = g1; gy = g2;
+        }
+      } else if (ev.altKey) {
+        // Corte: a borda anda e o que passa dela some. Para fora devolve o cortado.
+        if (handle.includes("e")) {
+          const d = clamp(edge(x + w, dx, tx, "x"), -(w - 3), (crop.right * src.w) / 100);
+          w += d; crop.right -= (d / src.w) * 100;
+        }
+        if (handle.includes("w")) {
+          const d = clamp(edge(x, dx, tx, "x"), -(crop.left * src.w) / 100, w - 3);
+          x += d; w -= d; crop.left += (d / src.w) * 100;
+        }
+        if (handle.includes("s")) {
+          const d = clamp(edge(y + h, dy, ty, "y"), -(h - 3), (crop.bottom * src.h) / 100);
+          h += d; crop.bottom -= (d / src.h) * 100;
+        }
+        if (handle.includes("n")) {
+          const d = clamp(edge(y, dy, ty, "y"), -(crop.top * src.h) / 100, h - 3);
+          y += d; h -= d; crop.top += (d / src.h) * 100;
+        }
       } else {
-        if (handle.includes("e")) w += dx;
-        if (handle.includes("s")) h += dy;
-        if (handle.includes("w")) { x += dx; w -= dx; }
-        if (handle.includes("n")) { y += dy; h -= dy; }
-        // Shift mantém a proporção.
-        if (ev.shiftKey && handle.length === 2) {
+        const corner = handle.length === 2;
+        // Canto sem Shift mantém a proporção: a guia não manda nele.
+        const snapOk = !corner || ev.shiftKey;
+        if (handle.includes("e")) w += snapOk ? edge(x + w, dx, tx, "x") : dx;
+        if (handle.includes("s")) h += snapOk ? edge(y + h, dy, ty, "y") : dy;
+        if (handle.includes("w")) { const d = snapOk ? edge(x, dx, tx, "x") : dx; x += d; w -= d; }
+        if (handle.includes("n")) { const d = snapOk ? edge(y, dy, ty, "y") : dy; y += d; h -= d; }
+        if (corner && !ev.shiftKey) {
           const nh = w / ratio;
           if (handle.includes("n")) y += h - nh;
           h = nh;
         }
         w = Math.max(3, w); h = Math.max(3, h);
-        guides = { x: null, y: null };
       }
+      guides = { x: gx, y: gy };
       const round = (v: number) => Math.round(v * 10) / 10;
+      const rc = (v: number) => Math.max(0, Math.round(v * 10) / 10);
       Object.assign(L, { x: round(x), y: round(y), w: round(w), h: round(h) });
+      for (const m of mates) {
+        const M = draft.layers.find((o) => o.id === m.id);
+        if (M) Object.assign(M, { x: round(m.x + x - start.l.x), y: round(m.y + y - start.l.y) });
+      }
+      if (handle && ev.altKey) L.crop = { left: rc(crop.left), top: rc(crop.top), right: rc(crop.right), bottom: rc(crop.bottom) };
     };
     const up = () => {
       window.removeEventListener("pointermove", move);
       window.removeEventListener("pointerup", up);
       guides = { x: null, y: null };
+      // Clique sem arrastar: Ctrl tira da seleção a que já estava; sem Ctrl, fica só esta.
+      if (!moved && !handle) {
+        if (ctrl && !addedNow) choose(l.id, true);
+        else if (!ctrl && group.length > 1) choose(l.id);
+      }
       // Clique sem mexer não conta como mudança.
       if (history[history.length - 1] === JSON.stringify(draft)) history = history.slice(0, -1);
     };
     window.addEventListener("pointermove", move);
     window.addEventListener("pointerup", up);
   }
+
+  // Menu Transformar do OBS: Ctrl+R tira o corte (volta a fonte inteira),
+  // Ctrl+F cabe na tela, Ctrl+S estica na tela, Ctrl+D centraliza.
+  function transform(key: string): boolean {
+    if (key.length !== 1 || !"rfsd".includes(key) || !group.length) return false;
+    const round = (v: number) => Math.round(v * 10) / 10;
+    const ls = key === "r" ? group.filter((l) => hasCrop(l.crop)) : group;
+    if (!ls.length) return true;
+    change(() => {
+      for (const l of ls) {
+        if (key === "r") {
+          const b = sourceBox(l);
+          Object.assign(l, { x: round(b.x), y: round(b.y), w: round(b.w), h: round(b.h), crop: { ...NO_CROP } });
+        } else if (key === "f") {
+          const px = (l.w * 19.2) / (l.h * 10.8);
+          const [w, h] = px > 16 / 9 ? [100, (100 * (16 / 9)) / px] : [(100 * px) / (16 / 9), 100];
+          Object.assign(l, { w: round(w), h: round(h), x: round(50 - w / 2), y: round(50 - h / 2) });
+        } else if (key === "s") Object.assign(l, { x: 0, y: 0, w: 100, h: 100 });
+        else Object.assign(l, { x: round(50 - l.w / 2), y: round(50 - l.h / 2) });
+      }
+    });
+    return true;
+  }
+  // Corte digitado no painel: a fonte fica no lugar e a caixa acompanha.
+  function setCrop(k: keyof Crop, v: number) {
+    const l = sel;
+    if (!l) return;
+    const b = sourceBox(l);
+    const c = { ...(l.crop ?? NO_CROP), [k]: v };
+    if (c.left + c.right > 95 || c.top + c.bottom > 95) return;
+    const round = (n: number) => Math.round(n * 10) / 10;
+    change(() =>
+      Object.assign(l, {
+        crop: c,
+        x: round(b.x + (b.w * c.left) / 100),
+        y: round(b.y + (b.h * c.top) / 100),
+        w: round(b.w * (1 - (c.left + c.right) / 100)),
+        h: round(b.h * (1 - (c.top + c.bottom) / 100)),
+      }),
+    );
+  }
   function onKey(e: KeyboardEvent) {
+    if (e.key === "Alt") altHeld = true;
     if ((e.ctrlKey || e.metaKey) && e.key.toLowerCase() === "z") {
       e.preventDefault();
       undo();
       return;
     }
-    const t = e.target as HTMLElement;
-    if (t.closest("input, textarea, select")) return;
-    if (sel && (e.key === "Delete" || e.key === "Backspace")) {
+    const t = e.target as HTMLElement | null;
+    if (t?.closest?.("input, textarea, select, [role=combobox]")) return;
+    if ((e.ctrlKey || e.metaKey) && !e.shiftKey && !e.altKey && transform(e.key.toLowerCase())) {
       e.preventDefault();
-      removeLayer(sel.id);
-    } else if (sel && e.key.startsWith("Arrow")) {
+      e.stopPropagation();
+      return;
+    }
+    if (group.length && (e.key === "Delete" || e.key === "Backspace")) {
+      e.preventDefault();
+      removeLayer(...group.map((l) => l.id));
+    } else if (group.length && e.key.startsWith("Arrow")) {
       e.preventDefault();
       e.stopPropagation();
       const step = e.shiftKey ? 5 : 0.5;
       change(() => {
-        if (e.key === "ArrowLeft") sel.x -= step;
-        if (e.key === "ArrowRight") sel.x += step;
-        if (e.key === "ArrowUp") sel.y -= step;
-        if (e.key === "ArrowDown") sel.y += step;
+        for (const l of group) {
+          if (e.key === "ArrowLeft") l.x -= step;
+          if (e.key === "ArrowRight") l.x += step;
+          if (e.key === "ArrowUp") l.y -= step;
+          if (e.key === "ArrowDown") l.y += step;
+        }
       });
     }
   }
@@ -255,7 +381,7 @@
   const num = (v: string, min: number, max: number) => Math.min(max, Math.max(min, Number(v) || 0));
 </script>
 
-<svelte:window onkeydown={onKey} />
+<svelte:window onkeydown={onKey} onkeyup={(e) => e.key === "Alt" && (altHeld = false)} onblur={() => (altHeld = false)} />
 
 <div class="ed">
   <div class="top">
@@ -292,13 +418,13 @@
       <div class="layers">
         {#each listed as l (l.id)}
           <div
-            class={["ly", { on: selected === l.id, hidden: !l.visible }]}
+            class={["ly", { on: inGroup(l.id), hidden: !l.visible }]}
             role="button" tabindex="0" draggable="true"
             ondragstart={() => (dragLayer = l.id)}
             ondragover={(e) => e.preventDefault()}
             ondrop={() => dropLayer(l.id)}
-            onclick={() => (selected = l.id)}
-            onkeydown={(e) => e.key === "Enter" && (selected = l.id)}>
+            onclick={(e) => choose(l.id, e.ctrlKey || e.metaKey)}
+            onkeydown={(e) => e.key === "Enter" && choose(l.id)}>
             <span class="grip"><Icon name="grip" size={14} /></span>
             <span class={["ic", l.type]}><Icon name={kindIcon[l.type]} size={16} /></span>
             <span class="tx"><b>{layerTitle(l)}</b><small>{subtitle(l)}</small></span>
@@ -314,11 +440,9 @@
       <p class="muted small">As cenas usam vagas, não câmeras fixas. Troque a câmera de uma vaga e todas as cenas que a usam mudam juntas.</p>
       {#each s.scene_set.slots as id, i}
         <label class="field">{slotLabel(i)}
-          <select value={id ?? ""} onchange={(e) => live.send({ type: "set_camera_slot", slot: i, camera: e.currentTarget.value || null })}>
-            <option value="">Nenhuma</option>
-            {#each s.cameras as c}<option value={c.id}>{c.name}</option>{/each}
-            {#if id && !s.cameras.some((c) => c.id === id)}<option value={id}>Desconectada</option>{/if}
-          </select>
+          <Select value={id ?? ""} onchange={(v) => live.send({ type: "set_camera_slot", slot: i, camera: v || null })}
+            options={[{ value: "", label: "Nenhuma" }, ...s.cameras.map((c) => ({ value: c.id, label: c.name })),
+              ...(id && !s.cameras.some((c) => c.id === id) ? [{ value: id, label: "Desconectada" }] : [])]} />
         </label>
       {/each}
       <label class="field">Nome do pregador
@@ -348,12 +472,13 @@
         </div>
       </div>
       <div class={["wrap", zoom === "100" && "full"]}>
-        <div class="canvas" bind:this={canvas} role="presentation" onpointerdown={() => (selected = null)}>
+        <div class={["canvas", { alt: altHeld }]} bind:this={canvas} role="presentation"
+          onpointerdown={(e) => !(e.ctrlKey || e.metaKey) && choose(null)}>
           <SceneRender scene={draft} cfg={output} placeholders motion={live.perf.live_thumbnails} />
           {#each draft.layers as l (l.id)}
             {#if l.visible}
               <div
-                class={["box", { on: selected === l.id }]}
+                class={["box", { on: selected === l.id, grp: also.includes(l.id), cut: hasCrop(l.crop) }]}
                 role="presentation"
                 style:left={`${l.x}%`} style:top={`${l.y}%`} style:width={`${l.w}%`} style:height={`${l.h}%`}
                 onpointerdown={(e) => startDrag(e, l, null)}>
@@ -361,7 +486,7 @@
                   {#each ["nw", "n", "ne", "e", "se", "s", "sw", "w"] as h}
                     <span class={["hd", h]} role="presentation" onpointerdown={(e) => startDrag(e, l, h)}></span>
                   {/each}
-                  <span class="size">{Math.round(l.w * 19.2)} × {Math.round(l.h * 10.8)}{centered(l) ? " · centralizado" : ""}</span>
+                  <span class="size">{Math.round(l.w * 19.2)} × {Math.round(l.h * 10.8)}{centered(l) ? " · centralizado" : ""}{hasCrop(l.crop) ? " · cortada" : ""}</span>
                 {/if}
               </div>
             {/if}
@@ -370,7 +495,11 @@
           {#if guides.y !== null}<span class="guide h" style:top={`${guides.y}%`}></span>{/if}
         </div>
       </div>
-      <p class="muted small hint">Arraste para mover · cantos para redimensionar · Shift mantém a proporção · as guias alinham sozinhas · setas ajustam fino</p>
+      <p class="muted small hint">
+        Arraste para mover · cantos redimensionam sem deformar · <b>Shift</b> estica livre · <b>Alt</b> + borda corta a fonte ·
+        <b>Ctrl</b> desliga as guias · <b>Ctrl + clique</b> seleciona mais de uma · setas ajustam fino · <b>Ctrl+R</b> tira o corte · <b>Ctrl+F</b> cabe na tela ·
+        <b>Ctrl+S</b> estica na tela · <b>Ctrl+D</b> centraliza
+      </p>
 
       <span class="label">Prévia com conteúdo real</span>
       <div class="samples">
@@ -391,9 +520,8 @@
         </div>
         {#if sel.type === "camera"}
           <label class="field">Vaga
-            <select value={String(sel.slot)} onchange={(e) => setSel("slot" as keyof Layer, Number(e.currentTarget.value) as never)}>
-              {#each Array(SLOTS) as _, i}<option value={String(i)}>{slotLabel(i)}</option>{/each}
-            </select>
+            <Select value={String(sel.slot)} onchange={(v) => setSel("slot" as keyof Layer, Number(v) as never)}
+              options={Array.from({ length: SLOTS }, (_, i) => ({ value: String(i), label: slotLabel(i) }))} />
           </label>
         {/if}
         <span class="label">Posição e tamanho</span>
@@ -405,6 +533,16 @@
             </label>
           {/each}
         </div>
+        <span class="label">Corte da fonte <small class="muted">· Alt + arrastar a borda</small></span>
+        <div class="xywh">
+          {#each [["left", "E"], ["top", "C"], ["right", "D"], ["bottom", "B"]] as [k, lbl]}
+            <label class="num" title={{ left: "Esquerda", top: "Cima", right: "Direita", bottom: "Baixo" }[k]}><span>{lbl}</span>
+              <input type="number" step="0.5" min="0" max="95" value={sel.crop?.[k as keyof Crop] ?? 0}
+                onchange={(e) => setCrop(k as keyof Crop, num(e.currentTarget.value, 0, 95))} /><i>%</i>
+            </label>
+          {/each}
+        </div>
+        {#if hasCrop(sel.crop)}<button class="ghost sm uncrop" onclick={() => transform("r")}>Tirar o corte (Ctrl+R)</button>{/if}
         {#if sel.type === "camera" || sel.type === "projection"}
           <span class="label">Enquadramento</span>
           <div class="seg wide">
@@ -416,14 +554,10 @@
           <span><input type="number" min="0" max="200" value={sel.radius} onchange={(e) => setSel("radius", num(e.currentTarget.value, 0, 540))} /> px</span>
         </label>
         <label class="prop">Borda
-          <select value={sel.border} onchange={(e) => setSel("border", e.currentTarget.value as Strength)}>
-            {#each strengths as [v, lbl]}<option value={v}>{lbl}</option>{/each}
-          </select>
+          <Select value={sel.border} onchange={(v) => setSel("border", v)} options={strengths.map(([v, lbl]) => ({ value: v, label: lbl }))} />
         </label>
         <label class="prop">Sombra
-          <select value={sel.shadow} onchange={(e) => setSel("shadow", e.currentTarget.value as Strength)}>
-            {#each strengths as [v, lbl]}<option value={v}>{lbl}</option>{/each}
-          </select>
+          <Select value={sel.shadow} onchange={(v) => setSel("shadow", v)} options={strengths.map(([v, lbl]) => ({ value: v, label: lbl }))} />
         </label>
         {#if sel.type === "camera"}
           <span class="label">Efeitos</span>
@@ -433,12 +567,9 @@
         {/if}
         <span class="label">Animação de entrada</span>
         <div class="anim">
-          <select value={sel.enter} onchange={(e) => setSel("enter", e.currentTarget.value as Enter)}>
-            {#each enters as [v, lbl]}<option value={v}>{lbl}</option>{/each}
-          </select>
-          <select value={String(sel.enter_ms)} disabled={sel.enter === "none"} onchange={(e) => setSel("enter_ms", Number(e.currentTarget.value))}>
-            {#each [200, 400, 600, 800, 1200] as ms}<option value={String(ms)}>{ms} ms</option>{/each}
-          </select>
+          <Select value={sel.enter} onchange={(v) => setSel("enter", v)} options={enters.map(([v, lbl]) => ({ value: v, label: lbl }))} />
+          <Select value={String(sel.enter_ms)} disabled={sel.enter === "none"} onchange={(v) => setSel("enter_ms", Number(v))}
+            options={[200, 400, 600, 800, 1200].map((ms) => ({ value: String(ms), label: `${ms} ms` }))} />
         </div>
         <button class="danger-ghost" onclick={() => removeLayer(sel.id)}><Icon name="trash" size={15} /> Remover camada</button>
       {:else}
@@ -507,7 +638,7 @@
   .tx b { font-size: 13px; } .tx small { font-size: 11px; color: var(--mu); white-space: nowrap; overflow: hidden; text-overflow: ellipsis; }
   .eye { background: none; color: var(--mu); width: 30px; height: 30px; padding: 0; display: grid; place-items: center; }
   .field { display: flex; flex-direction: column; gap: 6px; font-size: 13px; font-weight: 600; }
-  .field select, .field input { height: 38px; }
+  .field :global(.ui-select), .field input { height: 38px; }
   .auto { display: flex; align-items: center; gap: 12px; justify-content: space-between; font-size: 13px; color: var(--mu); }
   .auto b { color: var(--tx); font-weight: 600; }
   .chead { display: flex; justify-content: space-between; align-items: center; font-size: 13px; }
@@ -522,6 +653,10 @@
   .box { position: absolute; cursor: move; box-sizing: border-box; }
   .box:hover { outline: 1px dashed rgba(160, 139, 255, 0.8); }
   .box.on { outline: 2px solid var(--pr); }
+  .box.grp { outline: 2px dashed var(--pr-l); }
+  /* Corte em verde, como no OBS (Alt segurado ou camada já cortada). */
+  .box.on.cut, .canvas.alt .box.on { outline-color: #3ecf8e; }
+  .canvas.alt .box.on .hd { border-color: #3ecf8e; background: #3ecf8e; }
   .hd { position: absolute; width: 10px; height: 10px; background: #fff; border: 1px solid var(--pr); border-radius: 2px; transform: translate(-50%, -50%); }
   .hd.nw { left: 0; top: 0; cursor: nwse-resize; } .hd.n { left: 50%; top: 0; cursor: ns-resize; } .hd.ne { left: 100%; top: 0; cursor: nesw-resize; }
   .hd.e { left: 100%; top: 50%; cursor: ew-resize; } .hd.se { left: 100%; top: 100%; cursor: nwse-resize; } .hd.s { left: 50%; top: 100%; cursor: ns-resize; }
@@ -531,23 +666,24 @@
   .guide { position: absolute; background: var(--live); pointer-events: none; }
   .guide.v { top: -30px; bottom: -30px; width: 1px; } .guide.h { left: -30px; right: -30px; height: 1px; }
   .hint { padding: 0 26px; }
+  .uncrop { align-self: flex-start; }
   .samples { display: grid; grid-template-columns: repeat(3, 1fr); gap: 18px; }
   .sample { display: flex; flex-direction: column; gap: 8px; }
   .sv { border-radius: 8px; overflow: hidden; }
   .ph { display: flex; flex-direction: column; gap: 2px; }
   .ph b { font-size: 17px; }
-  .xywh { display: grid; grid-template-columns: 1fr 1fr; gap: 8px; }
+  .xywh { display: grid; grid-template-columns: repeat(2, minmax(0, 1fr)); gap: 8px; }
   .num { display: flex; align-items: center; gap: 6px; background: var(--s2); border-radius: 8px; padding: 0 10px; font-size: 13px; }
   .num span { color: var(--dim); width: 14px; }
-  .num input { flex: 1; min-width: 0; background: none; border: 0; height: 38px; padding: 0; }
+  .num input { flex: 1; min-width: 0; width: 100%; background: none; border: 0; height: 38px; padding: 0; }
   .num i { font-style: normal; color: var(--mu); }
   .prop { display: flex; align-items: center; justify-content: space-between; gap: 10px; padding: 0 0 0 10px; background: var(--s2);
     border-radius: 8px; font-size: 13px; color: var(--mu); }
-  .prop select, .prop input { height: 38px; background: none; border: 0; text-align: right; font-weight: 700; color: var(--tx); width: auto; }
+  .prop :global(.ui-select), .prop input { height: 38px; background: none; border: 0; text-align: right; font-weight: 700; color: var(--tx); width: auto; }
   .prop input { width: 60px; }
   .prop > span { display: flex; align-items: center; gap: 4px; padding-right: 10px; font-weight: 700; color: var(--tx); }
-  .anim { display: grid; grid-template-columns: 1fr 100px; gap: 8px; }
-  .anim select { height: 38px; }
+  .anim { display: grid; grid-template-columns: 1fr 118px; gap: 8px; }
+  .anim :global(.ui-select) { height: 38px; padding: 0 8px 0 10px; }
   .danger-ghost { margin-top: 10px; background: none; color: var(--live); display: flex; align-items: center; gap: 6px; justify-content: center; }
   .models { margin-top: auto; display: flex; flex-direction: column; gap: 8px; padding: 14px; border-radius: 12px; background: var(--s2); }
   .models b { display: flex; align-items: center; gap: 8px; color: var(--tx); }

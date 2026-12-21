@@ -4,6 +4,7 @@
   import { api } from "../../api";
   import { forProfile, PROFILE_INFO, webglRenderer, type PerfSettings, type Profile, type Recommendation } from "../../perf";
   import Icon from "../Icon.svelte";
+  import Select from "../Select.svelte";
 
   let { perf = $bindable(), autoApply = false }: { perf: PerfSettings; autoApply?: boolean } = $props();
 
@@ -103,30 +104,19 @@
       {/each}
       <div class="selects">
         <label class="field">Resolução do telão
-          <select value={perf.output_resolution} onchange={(e) => tweak("output_resolution", e.currentTarget.value as PerfSettings["output_resolution"])}>
-            <option value="p720">720p (mais leve)</option>
-            <option value="p1080">1080p Full HD</option>
-            <option value="native">Do monitor (até 4K)</option>
-          </select>
+          <Select value={perf.output_resolution} onchange={(v) => tweak("output_resolution", v as PerfSettings["output_resolution"])}
+            options={[{ value: "p720", label: "720p (mais leve)" }, { value: "p1080", label: "1080p Full HD" }, { value: "native", label: "Do monitor (até 4K)" }]} />
         </label>
         <label class="field">Telas ao mesmo tempo
-          <select value={perf.max_outputs} onchange={(e) => tweak("max_outputs", Number(e.currentTarget.value))}>
-            {#each [1, 2, 3, 4, 6, 8] as n}<option value={n}>{n}</option>{/each}
-          </select>
+          <Select value={perf.max_outputs} onchange={(v) => tweak("max_outputs", v)} options={[1, 2, 3, 4, 6, 8].map((n) => ({ value: n, label: String(n) }))} />
         </label>
         <label class="field">Câmeras ao mesmo tempo
-          <select value={perf.max_cameras} onchange={(e) => tweak("max_cameras", Number(e.currentTarget.value))}>
-            {#each [0, 1, 2, 3, 4] as n}<option value={n}>{n === 0 ? "Nenhuma" : n}</option>{/each}
-          </select>
+          <Select value={perf.max_cameras} onchange={(v) => tweak("max_cameras", v)}
+            options={[0, 1, 2, 3, 4].map((n) => ({ value: n, label: n === 0 ? "Nenhuma" : String(n) }))} />
         </label>
         <label class="field">Prévia das câmeras
-          <select value={perf.camera_preview_fps} onchange={(e) => tweak("camera_preview_fps", Number(e.currentTarget.value))}>
-            <option value={0}>Desligada</option>
-            <option value={1}>1 quadro/s</option>
-            <option value={5}>5 quadros/s</option>
-            <option value={15}>15 quadros/s</option>
-            <option value={30}>30 quadros/s</option>
-          </select>
+          <Select value={perf.camera_preview_fps} onchange={(v) => tweak("camera_preview_fps", v)}
+            options={[{ value: 0, label: "Desligada" }, ...[1, 5, 15, 30].map((n) => ({ value: n, label: `${n} quadro${n > 1 ? "s" : ""}/s` }))]} />
         </label>
       </div>
     </div>

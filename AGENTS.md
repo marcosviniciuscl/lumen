@@ -5,8 +5,8 @@ transmissão), parecido com o Holyrics. Tem o programa do computador e um app An
 controle remoto e de tela extra. O repositório é público, com licença MIT:
 https://github.com/marcosviniciuscl/lumen
 
-> **Tem trabalho pedido e ainda não feito em [`docs/PROXIMAS-TAREFAS.md`](docs/PROXIMAS-TAREFAS.md).**
-> Comece por lá.
+> **O que falta conferir e o que ficou para depois está em
+> [`docs/PROXIMAS-TAREFAS.md`](docs/PROXIMAS-TAREFAS.md).** Comece por lá.
 
 ## Regras do projeto (leia antes de tudo)
 
@@ -43,8 +43,8 @@ https://github.com/marcosviniciuscl/lumen
 - Funções secundárias não ganham item próprio no menu. Exemplo: Importar PowerPoint/PDF ficou dentro
   da Mídia, como a aba Apresentações.
 - Atrás do texto: só o **papel de parede** (foto, vídeo, cor) e, na Bíblia, um fundo próprio que é
-  **só imagem ou nenhum**. Vídeo atrás do versículo tira a atenção de quem lê. O item "Fundos" do
-  menu sai (tarefa 1 de `docs/PROXIMAS-TAREFAS.md`).
+  **só imagem ou nenhum** (preto liso). Vídeo atrás do versículo tira a atenção de quem lê. Não
+  existe mais o item "Fundos" no menu; não o traga de volta.
 - O usuário roda o programa no Linux (Debian) em casa e também em outro PC; o celular é Android.
 
 ## Estrutura
@@ -81,6 +81,9 @@ scripts/vendor-libmpv.sh  Põe a libmpv em apps/desktop/src-tauri/vendor/ (vai d
   - Cada saída tem um `Bus` com prévia, no ar e transição.
   - Existem modelos prontos (`templates()`) e automações (Bíblia, música, vídeo, tela preta).
   - As cenas ficam salvas na chave `"scenes"` das configurações.
+  - `Layer.crop` (`Crop`: `left`, `top`, `right`, `bottom` em % da fonte) é o corte da fonte, como
+    no OBS. A caixa (`x`, `y`, `w`, `h`) é a parte que aparece; `sourceBox` em `scenes.ts` dá a
+    fonte inteira. Só vai no JSON se houver corte.
 - `interactive.rs`: contagem regressiva, quiz (pontos de 500 a 1000 por rapidez, aplicados ao
   revelar) e sorteio (aleatoriedade vinda dos bytes de um uuid v4).
 - `db.rs` e `settings.rs`: SQLite (rusqlite com `bundled`) e configurações.
@@ -107,8 +110,10 @@ scripts/vendor-libmpv.sh  Põe a libmpv em apps/desktop/src-tauri/vendor/ (vai d
   `apps/desktop/src/lib/perf.ts`.
 - `pairing.rs`: PIN, aparelhos autorizados e a função de cada um (`Role`: administrador, operador,
   músico, pregador, só tela). `Role::allows` diz que comandos cada função pode mandar.
-- `style.rs`: estilo do texto do telão (`TextStyle`, perfis prontos). `Slide::visible_footer` decide
-  se o rodapé aparece (referência do versículo, nome da música) conforme o estilo.
+- `style.rs`: estilo do texto do telão (`TextStyle`, perfis prontos). `TextStyle.bible_background`
+  é o fundo dos versículos (`None` = preto liso; senão o `file` de uma imagem da mídia). Fica fora
+  dos perfis prontos (`PRESET_FIELDS`). `Slide::visible_footer` decide se o rodapé aparece
+  (referência do versículo, nome da música) conforme o estilo.
 - Aprovação: comandos de celular que precisam do operador entram em `LiveState.pending`
   (`RequestApproval`); `ApprovePending` aplica e `RejectPending` descarta.
 
@@ -153,7 +158,8 @@ scripts/vendor-libmpv.sh  Põe a libmpv em apps/desktop/src-tauri/vendor/ (vai d
   | `SongsView` | música: abas Slides, Letra, Acordes (tom do culto) e Configurar; biblioteca embaixo | 01 |
   | `SongEditor` | editar letra e cifra (prévia do que vai ao telão) | — |
   | `BibleView` | Bíblia: Enter ou clique projeta o versículo (`show_bible`); marca o versículo no ar | 02 |
-  | `MediaView` | Mídia: abas Vídeos, Imagens, Áudios e Apresentações; também a tela Fundos | — |
+  | `MediaView` | Mídia: abas Vídeos, Imagens, Áudios e Apresentações ("Usar como fundo da Bíblia" no menu de uma imagem) | — |
+  | `QuickSearch` | busca geral do Ctrl+K: Bíblia, músicas, mídia, apresentações, cenas, ações, configurações, telas | — |
   | `PresentationsView`, `ImportView` | Mídia › Apresentações: lista e painel de importar | 09 |
   | `ScenesView`, `SceneEditor` | cenas | 14, 15 |
   | `InteractiveView` | interativos | 10 |
@@ -163,6 +169,9 @@ scripts/vendor-libmpv.sh  Põe a libmpv em apps/desktop/src-tauri/vendor/ (vai d
   | `settings/SettingsView` | Configurações: barra lateral, busca, gravação automática; uma `Page*.svelte` por página | 13a, 13b, 13c |
   | `setup/SetupWizard` | assistente inicial | — |
 
+- Listas de escolha: use `components/Select.svelte` (tema escuro, teclado, abre por cima de
+  diálogos com o `popover`), nunca `<select>`. Atalhos globais devem ignorar teclas vindas de
+  `[role=combobox]`, como já fazem `Operator.svelte` (`typing()`), `ScenesView` e `SceneEditor`.
 - Desenho das saídas:
   - **telão de apresentação em HDMI:** renderizador nativo (`src-tauri/src/native.rs` +
     `crates/lumen-render`), se `perf.native_render` (padrão ligado), houver placa de vídeo e libmpv.
@@ -170,10 +179,18 @@ scripts/vendor-libmpv.sh  Põe a libmpv em apps/desktop/src-tauri/vendor/ (vai d
   - `LiveOutput` desenha cada saída na versão web;
   - com `cfg.scenes`, usa `SceneRender` sobre o programa do bus;
   - sem cenas, usa `SlideView` + `InteractiveScreen`.
+  - **Bíblia no ar** (`slide.footer_kind === "reference"`): o fundo da Bíblia entra no lugar do
+    papel de parede, da mídia e da câmera (`SlideView.svelte` e `output.rs`, `bible_mode`).
   - **As duas versões têm que ficar iguais:** `crates/lumen-render/src/output.rs` repete as medidas
     de `SlideView` e `InteractiveScreen` no quadro 1920×1080. Mudou o visual de um, mude o outro.
 - `src-tauri/src`:
-  - `main.rs`: comandos e janelas;
+  - `main.rs`: comandos e janelas; fechar a janela sai do programa ou esconde na bandeja
+    (`general.close_to_tray`, só se o ícone tem onde aparecer);
+  - `tray.rs`: ícone e menu da bandeja (`tray-icon` do Tauri). `tray::visible` diz se o painel
+    mostra o ícone (no Linux, pergunta ao D-Bus se há `org.kde.StatusNotifierWatcher`; o GNOME só
+    tem com a extensão AppIndicator);
+  - `autostart.rs`: abrir ao ligar o computador, sem plugin: `~/.config/autostart/lumen.desktop`
+    no Linux (usa `APPIMAGE` se existir) e `reg.exe` na chave `Run` do usuário no Windows;
   - `screens.rs`: monitores e telas, mais `qr_svg`;
   - `capture.rs`: webcams e placas de captura via ffmpeg;
   - `media.rs`: biblioteca;

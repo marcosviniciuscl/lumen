@@ -114,13 +114,20 @@
   // Configurações › Vídeos e imagens: pode ficar no último quadro.
   const ended = $derived(watchEnd && !live.general?.video_end_hold && playbackPosition(playback!, now) >= media!.duration_ms);
 
-  const showCamera = $derived(L.media && (mode === "normal" || mode === "clear") && !!camera);
+  const showText = $derived(L.text && mode === "normal" && !!slide && slide.text.trim() !== "");
+  // Configurações › Bíblia: com um versículo no ar, o fundo da Bíblia (imagem ou
+  // preto liso) toma o lugar do papel de parede e da foto/vídeo. Nada se mexe
+  // atrás do texto. Mesma regra no telão nativo (lumen-render, output.rs).
+  const bibleMode = $derived(showText && slide?.footer_kind === "reference" && !transparent);
+  const bibleBg = $derived<Background>(
+    ts.bible_background ? { type: "image", file: ts.bible_background } : { type: "color", color: "#000000" },
+  );
+  const showCamera = $derived(L.media && (mode === "normal" || mode === "clear") && !!camera && !bibleMode);
   const visual = $derived(media && media.kind !== "audio" && !camera ? media : null);
-  const showMedia = $derived(L.media && (mode === "normal" || mode === "clear") && !!visual && !ended);
+  const showMedia = $derived(L.media && (mode === "normal" || mode === "clear") && !!visual && !ended && !bibleMode);
   $effect(() => {
     if (interactive?.quiz) quizLink.load();
   });
-  const showText = $derived(L.text && mode === "normal" && !!slide && slide.text.trim() !== "");
   // Fundo em loop sem som, no modo leve, fica parado (só a miniatura).
   const isLoopBg = $derived(!!visual && visual.kind === "video" && visual.looped && !!playback?.muted);
   const playVideo = $derived(!!visual && visual.kind === "video" && motion && !(isLoopBg && !videoBackground));
@@ -188,7 +195,7 @@
   <div class="stage" style:transform={`scale(${scale})`}>
     {#if mode !== "black"}
       <!-- nível 0 -->
-      {#if L.media && !transparent}<BgLayer background={wallpaper} motion={motion && videoBackground} />{/if}
+      {#if L.media && !transparent}<BgLayer background={bibleMode ? bibleBg : wallpaper} motion={motion && videoBackground} />{/if}
 
       <!-- nível 1 -->
       {#key camera}

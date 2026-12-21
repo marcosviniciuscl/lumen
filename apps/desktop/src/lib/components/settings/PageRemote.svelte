@@ -8,6 +8,7 @@
   import Card from "./Card.svelte";
   import PageHead from "./PageHead.svelte";
   import Row from "./Row.svelte";
+  import Select from "../Select.svelte";
 
   const g = $derived(live.general!);
   const r = $derived(g.remote);
@@ -80,13 +81,8 @@
       </Row>
       <Row label="Guardar mídia enviada por" hint="Depois disso, o que veio do celular sai da biblioteca (o que está em uso fica)."
         changed={ch("keep_days")}>
-        <select value={r.keep_days} onchange={(e) => (r.keep_days = Number(e.currentTarget.value))}>
-          <option value={1}>1 dia</option>
-          <option value={7}>7 dias</option>
-          <option value={30}>30 dias (padrão)</option>
-          <option value={90}>90 dias</option>
-          <option value={0}>Sempre</option>
-        </select>
+        <Select value={r.keep_days} onchange={(v) => (r.keep_days = v)}
+          options={[{ value: 1, label: "1 dia" }, { value: 7, label: "7 dias" }, { value: 30, label: "30 dias (padrão)" }, { value: 90, label: "90 dias" }, { value: 0, label: "Sempre" }]} />
       </Row>
     </Card>
 
@@ -99,9 +95,7 @@
           onchange={(e) => act(api.setPairingRequired(e.currentTarget.checked))} />
       </Row>
       <Row label="Função padrão para novos aparelhos" changed={ch("default_role")}>
-        <select value={r.default_role} onchange={(e) => (r.default_role = e.currentTarget.value as Role)}>
-          {#each ROLES as x}<option value={x.id}>{x.label}</option>{/each}
-        </select>
+        <Select value={r.default_role} onchange={(v) => (r.default_role = v)} options={ROLES.map((x) => ({ value: x.id, label: x.label }))} />
       </Row>
     </Card>
 
@@ -134,9 +128,7 @@
             {#if d.role && d.role !== r.default_role}<span class="bar" title="Diferente do padrão"></span>{/if}
             <Icon name={icon(d.name)} size={20} />
             <div class="dn"><strong>{d.name}</strong><small>{ago(d.last_ms)}</small></div>
-            <select value={d.role ?? r.default_role} onchange={(e) => setRole(d, e.currentTarget.value as Role)}>
-              {#each ROLES as x}<option value={x.id}>{x.label}</option>{/each}
-            </select>
+            <Select value={d.role ?? r.default_role} onchange={(v) => setRole(d, v)} options={ROLES.map((x) => ({ value: x.id, label: x.label }))} />
           </div>
         {:else}
           <p class="muted empty">Nenhum aparelho conectado ainda. Abra o app Lumen no celular e digite o PIN.</p>
@@ -167,7 +159,7 @@
   .bar { position: absolute; left: 0; top: 14px; bottom: 14px; width: 3px; border-radius: 2px; background: var(--warn); }
   .dn { flex: 1; min-width: 0; display: flex; flex-direction: column; gap: 2px; }
   .dn small { color: var(--mu); font-size: 12px; }
-  .dev select { width: 180px; height: 36px; background: transparent; border-color: transparent; }
+  .dev :global(.ui-select) { width: 180px; height: 36px; background: transparent; border-color: transparent; }
   .empty { font-size: 13px; margin: 4px 0; }
   .can-title { display: block; margin: 22px 0 10px; }
   .can { display: grid; grid-template-columns: 126px 1fr; gap: 14px 0; margin: 0; font-size: 13px; }

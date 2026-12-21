@@ -15,6 +15,7 @@
   import InteractiveView from "./InteractiveView.svelte";
   import TransmissionView from "./TransmissionView.svelte";
   import PluginsView from "./PluginsView.svelte";
+  import QuickSearch from "./QuickSearch.svelte";
   import { modules, type ModuleId } from "../modules.svelte";
   import { obs } from "../obs.svelte";
   import type { LiveState } from "../api";
@@ -27,7 +28,7 @@
   import { processMedia } from "../media";
   import { onMount } from "svelte";
 
-  type View = "songs" | "bible" | "media" | "backgrounds" | "scenes" | "screens" | "interactive" | "stream" | "plugins" | "settings";
+  type View = "songs" | "bible" | "media" | "scenes" | "screens" | "interactive" | "stream" | "plugins" | "settings";
   // Apresentações (PowerPoint/PDF) ficam dentro da Mídia, junto de vídeos e áudios.
   type MediaTab = "videos" | "images" | "audios" | "presentations";
   let view = $state<View>("songs");
@@ -37,7 +38,7 @@
   // Módulo de apresentações desligado (Plugins): a aba some e volta para Vídeos.
   const shownMediaTab = $derived<MediaTab>(mediaTab === "presentations" && !modules.on("import") ? "videos" : mediaTab);
   let selectedId = $state<string | null>(null);
-  let searchFocus = $state(0); // incrementa para pedir foco na busca
+  let searchOpen = $state(false); // Ctrl+K: busca em tudo
   let forceWizard = $state(false);
   function openSettings(page?: PageId) {
     if (page) sui.page = page;
@@ -85,7 +86,6 @@
     { id: "songs", icon: "music", label: "Músicas" },
     { id: "bible", icon: "book", label: "Bíblia" },
     { id: "media", icon: "video", label: "Mídia" },
-    { id: "backgrounds", icon: "layers", label: "Fundos" },
     { id: "scenes", icon: "camera", label: "Cenas" },
     { id: "interactive", icon: "clock", label: "Interativos" },
     { id: "stream", icon: "radio", label: "Transmissão" },
@@ -101,7 +101,11 @@
 
   function typing(e: KeyboardEvent) {
     const t = e.target as HTMLElement | null;
-    return !!t && (t.tagName === "INPUT" || t.tagName === "TEXTAREA" || t.tagName === "SELECT" || t.isContentEditable);
+    // A lista de escolha (Select.svelte) é um botão com role=combobox: as setas são dela.
+    return (
+      !!t &&
+      (t.tagName === "INPUT" || t.tagName === "TEXTAREA" || t.tagName === "SELECT" || t.isContentEditable || t.getAttribute("role") === "combobox")
+    );
   }
 
   // Controle do OBS: reconecta ao abrir e troca a cena do OBS conforme o que vai ao ar.
@@ -126,7 +130,7 @@
       case "go_live": return live.send({ type: "preview_to_live" });
       case "clear_live": return live.send({ type: "clear_live" });
       case "hide_alert": return live.send({ type: "hide_alert" });
-      case "search": view = "songs"; searchFocus++; return;
+      case "search": searchOpen = !searchOpen; return;
       case "bible": view = "bible"; return;
       case "play_pause": {
         // Com vídeo (com som) ou música no ar, toca/pausa; senão, próximo slide.
@@ -163,6 +167,11 @@
 
 <svelte:window onkeydown={onKey} />
 
+<QuickSearch bind:open={searchOpen}
+  onview={(v, tab) => { if (v === "settings") openSettings(); else view = v; if (tab) mediaTab = tab; }}
+  onsettings={(page, label) => { view = "settings"; sui.reveal(page, label); }}
+  onsong={(id) => { selectedId = id; view = "songs"; }} />
+
 <div class={["shell", { "no-service": !showService }]}>
   <header class="topbar">
     <div class="brand">
@@ -174,9 +183,9 @@
       {/if}
     </div>
 
-    <button class="search" onclick={() => { view = "songs"; searchFocus++; }}>
+    <button class="search" onclick={() => (searchOpen = true)}>
       <Icon name="search" size={16} />
-      <span>Buscar música…</span>
+      <span>Buscar versículo, música, mídia…</span>
       <kbd>Ctrl K</kbd>
     </button>
 
@@ -243,13 +252,11 @@
 
   <section class="center">
     {#if view === "songs"}
-      <SongsView bind:selectedId {searchFocus} />
+      <SongsView bind:selectedId />
     {:else if view === "bible"}
       <BibleView />
     {:else if view === "media"}
-      {#key shownMediaTab}<MediaView mode={shownMediaTab} bind:selectedId onmode={(m) => { if (m !== "backgrounds") mediaTab = m; }} />{/key}
-    {:else if view === "backgrounds"}
-      <MediaView mode="backgrounds" bind:selectedId />
+      {#key shownMediaTab}<MediaView mode={shownMediaTab} bind:selectedId onmode={(m) => (mediaTab = m)} />{/key}
     {/if}
   </section>
 

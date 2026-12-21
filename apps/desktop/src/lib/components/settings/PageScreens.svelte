@@ -9,6 +9,7 @@
   import PageHead from "./PageHead.svelte";
   import Row from "./Row.svelte";
   import { tweakPerf } from "./perf";
+  import Select from "../Select.svelte";
 
   let { onscreens }: { onscreens: () => void } = $props();
   const base = $derived(forProfile(live.perf.profile === "custom" ? "balanced" : live.perf.profile));
@@ -32,17 +33,11 @@
       <input type="checkbox" class="switch" checked={live.perf.native_render} onchange={(e) => tweakPerf({ native_render: e.currentTarget.checked })} />
     </Row>
     <Row label="Resolução do telão" changed={pc("output_resolution")}>
-      <select value={live.perf.output_resolution}
-        onchange={(e) => tweakPerf({ output_resolution: e.currentTarget.value as PerfSettings["output_resolution"] })}>
-        <option value="p720">720p (mais leve)</option>
-        <option value="p1080">1080p Full HD</option>
-        <option value="native">Do monitor (até 4K)</option>
-      </select>
+      <Select value={live.perf.output_resolution} onchange={(v) => tweakPerf({ output_resolution: v as PerfSettings["output_resolution"] })}
+        options={[{ value: "p720", label: "720p (mais leve)" }, { value: "p1080", label: "1080p Full HD" }, { value: "native", label: "Do monitor (até 4K)" }]} />
     </Row>
     <Row label="Telas ao mesmo tempo" hint="Telão, retornos e telas pela rede abertos juntos." changed={pc("max_outputs")}>
-      <select value={live.perf.max_outputs} onchange={(e) => tweakPerf({ max_outputs: Number(e.currentTarget.value) })}>
-        {#each [1, 2, 3, 4, 6, 8] as n}<option value={n}>{n}</option>{/each}
-      </select>
+      <Select value={live.perf.max_outputs} onchange={(v) => tweakPerf({ max_outputs: v })} options={[1, 2, 3, 4, 6, 8].map((n) => ({ value: n, label: String(n) }))} />
     </Row>
     <p class="muted small">Retornos do pregador e do técnico, telas pela rede (TV, outro computador) e a letra para o OBS
       ficam em <b>Telas e saídas</b>.</p>

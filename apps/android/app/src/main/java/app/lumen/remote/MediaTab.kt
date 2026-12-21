@@ -496,7 +496,7 @@ private fun ComputerMedia(client: LumenClient) {
     val scope = rememberCoroutineScope()
     val state by client.state.collectAsStateWithLifecycle()
     val filters = listOf(
-        "videos" to "Vídeos", "images" to "Imagens", "audios" to "Áudios", "presentations" to "Apresentações", "backgrounds" to "Fundos",
+        "videos" to "Vídeos", "images" to "Imagens", "audios" to "Áudios", "presentations" to "Apresentações",
     )
     var filter by rememberSaveable { mutableStateOf("videos") }
     var query by rememberSaveable { mutableStateOf("") }

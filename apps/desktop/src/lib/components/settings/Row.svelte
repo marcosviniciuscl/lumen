@@ -52,6 +52,6 @@
   .ctl { flex: none; display: flex; align-items: center; gap: 8px; max-width: 60%; }
   .stack .ctl { max-width: none; }
   /* Controles comuns dentro das linhas. */
-  .ctl :global(select), .ctl :global(input:not([type="checkbox"])) { height: 36px; min-width: 200px; background: var(--bg); border-color: transparent; }
+  .ctl :global(select), .ctl :global(.ui-select), .ctl :global(input:not([type="checkbox"])) { height: 36px; min-width: 200px; background: var(--bg); border-color: transparent; }
   .ctl :global(input.num) { min-width: 0; width: 120px; }
 </style>

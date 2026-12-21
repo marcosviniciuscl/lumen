@@ -16,7 +16,7 @@ use std::sync::Arc;
 use std::time::{Duration, Instant};
 
 use lumen_core::interactive::{Interactive, Showing};
-use lumen_core::model::{Background, LiveState, MediaRef, OutputMode, Playback, Slide, Transition};
+use lumen_core::model::{Background, FooterKind, LiveState, MediaRef, OutputMode, Playback, Slide, Transition};
 use lumen_core::style::{TextAlign, TextPosition, TextStyle};
 use lumen_core::MediaKind;
 use lumen_core::stage::{OutputConfig, OutputLayers};
@@ -511,22 +511,29 @@ impl Output {
         let phys = self.phys();
         let mut used_images = std::collections::HashSet::new();
 
+        // Texto no ar e, se for versículo, o fundo da Bíblia (imagem ou preto
+        // liso) no lugar do papel de parede e da foto/vídeo. Igual ao SlideView.
+        let slide = st.live_slide.clone();
+        let show_text = l.text && mode == OutputMode::Normal && slide.as_ref().is_some_and(|s| !s.text.trim().is_empty());
+        let bible_mode = show_text && !cfg.transparent && slide.as_ref().is_some_and(|s| s.footer_kind == FooterKind::Reference);
+
         // ----- nível 1: o que está no ar -----
         let normalish = matches!(mode, OutputMode::Normal | OutputMode::Clear);
-        let camera = st.live_camera.clone().filter(|_| l.media && normalish);
+        let camera = st.live_camera.clone().filter(|_| l.media && normalish && !bible_mode);
         let visual: Option<MediaRef> = st.live_media.clone().filter(|m| m.kind != MediaKind::Audio && st.live_camera.is_none());
         let pb = st.playback;
         let ended = !self.set.end_hold && visual.as_ref().is_some_and(|m| {
             m.kind == MediaKind::Video && !m.looped && m.duration_ms > 0 && pb.playing && pb.position_at(now_ms) >= m.duration_ms
         });
-        let show_media = l.media && normalish && visual.is_some() && !ended;
+        let show_media = l.media && normalish && visual.is_some() && !ended && !bible_mode;
         let is_loop_bg = visual.as_ref().is_some_and(|v| v.kind == MediaKind::Video && v.looped && pb.muted);
         let play_video = visual.as_ref().is_some_and(|v| v.kind == MediaKind::Video) && !(is_loop_bg && !self.set.video_backgrounds);
 
         if mode != OutputMode::Black {
             // nível 0
             if l.media && !cfg.transparent {
-                self.wallpaper(&st.wallpaper, &mut draws, &mut used_images, &mut wake, phys);
+                let bg = if bible_mode { bible_background(&self.set.text) } else { st.wallpaper.clone() };
+                self.wallpaper(&bg, &mut draws, &mut used_images, &mut wake, phys);
             }
             // câmera
             self.f_cam.set(camera.as_ref().map(|c| format!("cam:{c}")), now, dur);
@@ -626,7 +633,6 @@ impl Output {
         }
 
         // ----- slide em imagem (apresentação) -----
-        let slide = st.live_slide.clone();
         let slide_img = slide.as_ref().and_then(|s| s.image.clone()).filter(|_| mode == OutputMode::Normal && l.text);
         self.f_slideimg.set(slide_img.clone(), now, dur);
         for (file, op) in self.f_slideimg.items(now) {
@@ -640,7 +646,6 @@ impl Output {
         }
 
         // ----- nível 2: texto -----
-        let show_text = l.text && mode == OutputMode::Normal && slide.as_ref().is_some_and(|s| !s.text.trim().is_empty());
         let scrim = show_media || (camera.is_some() && mode != OutputMode::Black);
         let text_key = slide.as_ref().filter(|_| show_text).map(|s| self.text_key(s, scrim));
         self.f_text.set(text_key, now, dur);
@@ -831,6 +836,14 @@ fn phys_cover(p: (u32, u32)) -> (u32, u32) {
 /// tamanho automático (112 px até caber), rodapé (referência) embaixo.
 /// Mesmas medidas do `SlideView.svelte` (o telão web).
 #[allow(clippy::too_many_arguments)]
+/// Fundo atrás dos versículos (Configurações › Bíblia): imagem ou preto liso.
+fn bible_background(ts: &TextStyle) -> Background {
+    match &ts.bible_background {
+        Some(file) => Background::Image { file: file.clone() },
+        None => Background::Color { color: "#000000".into() },
+    }
+}
+
 fn draw_text(c: &mut Canvas, slide: &Slide, scrim: bool, sm: f32, scale: f32, effects: bool, ts: &TextStyle) {
     if scrim && !ts.contrast {
         c.rect(0.0, 0.0, W as f32, H as f32, rgba(0, 0, 0, 0.38));

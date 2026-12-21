@@ -19,6 +19,7 @@ const COMMENTS: Record<string, string> = {
   "text.align": "left | center | right",
   "text.position": "top | middle | bottom",
   "text.max_lines": "0 = livre",
+  "text.bible_background": "imagem da mídia atrás dos versículos; vazio = sem fundo",
   "remote.keep_days": "0 = sempre",
   "remote.default_role": "admin | operator | musician | preacher | display",
 };
@@ -57,9 +58,11 @@ export function toDoc(g: GeneralSettings, p: PerfSettings, requirePin: boolean):
       auto_open_output: g.auto_open_output,
       song_blank_end: g.song_blank_end,
       video_end_hold: g.video_end_hold,
+      close_to_tray: g.close_to_tray,
       log_level: g.log_level,
     },
-    text: { ...g.text },
+    // Fundo dos versículos: "" = sem fundo.
+    text: { ...g.text, bible_background: g.text.bible_background ?? "" },
     remote: { ...g.remote },
     backup: { auto: g.backup.auto, dir: g.backup.dir ?? "padrão", keep: g.backup.keep, include_media: g.backup.include_media },
   };
@@ -159,8 +162,9 @@ export function apply(doc: Doc, g: GeneralSettings, p: PerfSettings, requirePin:
   const text = { ...g.text };
   for (const k of Object.keys(text) as (keyof TextStyle)[]) {
     const v = val("text", k);
-    if (v !== undefined) (text as Record<string, Value>)[k] = v;
+    if (v !== undefined) (text as Record<string, Value | null>)[k] = v;
   }
+  if (!text.bible_background) text.bible_background = null;
   const remote = { ...g.remote };
   for (const k of Object.keys(remote) as (keyof typeof remote)[]) {
     const v = val("remote", k);
@@ -176,6 +180,7 @@ export function apply(doc: Doc, g: GeneralSettings, p: PerfSettings, requirePin:
     auto_open_output: (gen("auto_open_output") as boolean) ?? g.auto_open_output,
     song_blank_end: (gen("song_blank_end") as boolean) ?? g.song_blank_end,
     video_end_hold: (gen("video_end_hold") as boolean) ?? g.video_end_hold,
+    close_to_tray: (gen("close_to_tray") as boolean) ?? g.close_to_tray,
     log_level: (gen("log_level") as LogLevel) ?? g.log_level,
     remote_enabled: (n("remote_enabled") as boolean) ?? g.remote_enabled,
     network: {

@@ -160,7 +160,13 @@ data class SceneLayer(
     val mirror: Boolean = false,
     val enter: String = "none",
     val enterMs: Int = 400,
+    /** Corte da fonte (feito no computador); o celular só preserva ao salvar. */
+    val crop: SceneCrop = SceneCrop(),
 )
+
+/** Corte de cada lado, em % da fonte (igual ao `Crop` do Rust). */
+@Serializable
+data class SceneCrop(val left: Float = 0f, val top: Float = 0f, val right: Float = 0f, val bottom: Float = 0f)
 
 @Serializable
 data class SceneDef(

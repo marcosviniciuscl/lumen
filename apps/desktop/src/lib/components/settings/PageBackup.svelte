@@ -10,6 +10,7 @@
   import Card from "./Card.svelte";
   import PageHead from "./PageHead.svelte";
   import Row from "./Row.svelte";
+  import Select from "../Select.svelte";
 
   const g = $derived(live.general!);
   const b = $derived(g.backup);
@@ -82,9 +83,7 @@
       <button onclick={chooseDir}><Icon name="folder" size={15} /> Escolher</button>
     </Row>
     <Row label="Guardar as últimas" hint="As mais antigas são apagadas." changed={b.keep !== DEFAULT_BACKUP.keep}>
-      <select value={b.keep} onchange={(e) => (g.backup = { ...b, keep: Number(e.currentTarget.value) })}>
-        {#each [3, 5, 10, 30, 90] as n}<option value={n}>{n} cópias</option>{/each}
-      </select>
+      <Select value={b.keep} onchange={(v) => (g.backup = { ...b, keep: v })} options={[3, 5, 10, 30, 90].map((n) => ({ value: n, label: `${n} cópias` }))} />
     </Row>
     <Row label="Levar também fotos, vídeos e músicas" hint="Copiados para a pasta “media” ao lado. Só os novos são copiados de novo."
       changed={b.include_media}>

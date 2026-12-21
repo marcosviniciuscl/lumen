@@ -10,6 +10,7 @@
   import SceneRender from "./SceneRender.svelte";
   import CameraFeed from "./CameraFeed.svelte";
   import SceneEditor from "./SceneEditor.svelte";
+  import Select from "./Select.svelte";
 
   const s = $derived(live.state);
   $effect(() => screens.init());
@@ -117,7 +118,7 @@
   function onKey(e: KeyboardEvent) {
     if (editing || e.ctrlKey || e.metaKey) return;
     const t = e.target as HTMLElement;
-    if (t.closest("input, textarea, select, [contenteditable]") || document.querySelector("dialog[open]")) return;
+    if (t.closest("input, textarea, select, [contenteditable], [role=combobox]") || document.querySelector("dialog[open]")) return;
     const n = Number(e.key);
     const sc = Number.isInteger(n) && n >= 1 ? s?.scene_set.scenes[n - 1] : null;
     if (!sc) return;
@@ -247,15 +248,12 @@
               <span class="small"><span class="dot ok"></span> conectada</span>
             </div>
           </div>
-          <select value={slot >= 0 ? String(slot) : ""} aria-label="Vaga da câmera"
-            onchange={(e) => {
-              const v = e.currentTarget.value;
+          <Select value={slot >= 0 ? String(slot) : ""} label="Vaga da câmera"
+            onchange={(v) => {
               if (slot >= 0) send({ type: "set_camera_slot", slot, camera: null });
               if (v !== "") send({ type: "set_camera_slot", slot: Number(v), camera: c.id });
-            }}>
-            <option value="">Sem vaga (não aparece nas cenas)</option>
-            {#each s.scene_set.slots as _, i}<option value={String(i)}>{slotLabel(i)}</option>{/each}
-          </select>
+            }}
+            options={[{ value: "", label: "Sem vaga (não aparece nas cenas)" }, ...s.scene_set.slots.map((_, i) => ({ value: String(i), label: slotLabel(i) }))]} />
           <span class="muted small">{slot >= 0 ? usedIn(usesSlot(slot)) : "Escolha uma vaga para usar nas cenas"}</span>
         </div>
       {/each}
@@ -356,6 +354,6 @@
   .feed.empty { display: grid; place-items: center; color: var(--dim); }
   .info { display: flex; flex-direction: column; gap: 4px; min-width: 0; }
   .info b { font-size: 14px; }
-  select { height: 32px; font-size: 12px; }
+  .src :global(.ui-select) { height: 32px; font-size: 12px; }
   .sm { height: 32px; padding: 0 12px; font-size: 12px; display: inline-flex; align-items: center; gap: 6px; }
 </style>

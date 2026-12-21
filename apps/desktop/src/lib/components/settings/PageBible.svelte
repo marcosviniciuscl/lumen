@@ -1,12 +1,53 @@
 <script lang="ts">
-  // Bíblia: versões instaladas e como a referência aparece.
+  // Bíblia: versões instaladas e como os versículos aparecem no telão.
+  import { onMount } from "svelte";
+  import { api, onMedia, type MediaItem, type Slide } from "../../api";
   import { live } from "../../live.svelte";
+  import { mediaUrl, pickAndImport } from "../../media";
+  import Icon from "../Icon.svelte";
+  import SlideView from "../SlideView.svelte";
   import StepBible from "../setup/StepBible.svelte";
   import Card from "./Card.svelte";
   import PageHead from "./PageHead.svelte";
   import Row from "./Row.svelte";
+  import Seg from "./Seg.svelte";
 
   const t = $derived(live.general!.text);
+  const setText = (patch: Partial<typeof t>) => (live.general!.text = { ...t, ...patch });
+
+  // Fundo atrás dos versículos: só imagem (vídeo tira a atenção de quem lê).
+  let images = $state<MediaItem[]>([]);
+  const loadImages = () => api.listMedia("images", "").then((l) => (images = l)).catch(() => {});
+  onMount(() => {
+    loadImages();
+    onMedia(loadImages);
+  });
+  // "Imagem" escolhido e nenhuma imagem ainda: a grade aparece para escolher.
+  let wantImage = $state(false);
+  const choice = $derived(t.bible_background || wantImage ? "image" : "none");
+  function pick(v: "none" | "image") {
+    wantImage = v === "image";
+    if (v === "none") setText({ bible_background: null });
+    else if (!t.bible_background && images.length) setText({ bible_background: images[0].file });
+  }
+  async function importImage() {
+    try {
+      const r = await pickAndImport("image", false);
+      const first = r?.added[0];
+      if (first) setText({ bible_background: first.file });
+      await loadImages();
+    } catch (e) {
+      live.showError(String(e));
+    }
+  }
+
+  const SAMPLE: Slide = {
+    label: "3:16",
+    text: "Porque Deus amou o mundo de tal maneira que deu o seu Filho unigênito.",
+    footer: "JOÃO 3:16",
+    footer_kind: "reference",
+  };
+  const wallpaper = $derived(live.state?.wallpaper ?? { type: "gradient" as const, from: "#141B3A", to: "#3B1F52" });
 </script>
 
 <PageHead title="Bíblia" sub="Versões instaladas e como os versículos aparecem no telão." />
@@ -17,9 +58,31 @@
   </Card>
   <Card title="No telão">
     <Row label="Mostrar referência do versículo" hint="Ex.: SALMOS 23:1 · NVI, embaixo do texto." changed={!t.show_reference}>
-      <input type="checkbox" class="switch" checked={t.show_reference} onchange={(e) => (live.general!.text = { ...t, show_reference: e.currentTarget.checked })} />
+      <input type="checkbox" class="switch" checked={t.show_reference} onchange={(e) => setText({ show_reference: e.currentTarget.checked })} />
     </Row>
-    <p class="muted small">Fonte, tamanho e posição ficam em <b>Texto e slides</b> e valem para letras e versículos.</p>
+    <Row label="Fundo dos versículos" hint="Fica atrás do texto enquanto um versículo está no ar. Só imagem: vídeo tira a atenção de quem lê."
+      changed={!!t.bible_background}>
+      <Seg value={choice} onchange={pick} options={[{ value: "none", label: "Sem fundo" }, { value: "image", label: "Imagem" }]} />
+    </Row>
+    {#if choice === "image"}
+      <div class="bbg">
+        {#each images as m (m.id)}
+          <button class={["bbg-item", { on: t.bible_background === m.file }]} title={m.name} onclick={() => setText({ bible_background: m.file })}>
+            <img src={mediaUrl(m.thumb ?? m.file)} alt="" loading="lazy" />
+            {#if t.bible_background === m.file}<span class="bbg-ok"><Icon name="check" size={12} /></span>{/if}
+          </button>
+        {/each}
+        <button class="bbg-item bbg-add" title="Importar uma imagem" onclick={importImage}>
+          <Icon name="upload" size={16} /><span>Importar</span>
+        </button>
+      </div>
+      {#if !images.length}<p class="muted small">Nenhuma imagem na Mídia ainda. Importe uma aqui ou em Mídia › Imagens.</p>{/if}
+    {/if}
+    <div class="bprev"><SlideView slide={SAMPLE} {wallpaper} effects={live.perf.text_effects} /></div>
+    <p class="muted small">
+      Sem fundo: texto sobre preto liso. O papel de parede volta quando o versículo sai do telão. Fonte, tamanho e posição
+      ficam em <b>Texto e slides</b> e valem para letras e versículos.
+    </p>
   </Card>
 </div>
 
@@ -27,5 +90,15 @@
   .grid { display: grid; grid-template-columns: minmax(0, 1.4fr) minmax(320px, 1fr); gap: 22px; align-items: start; }
   .body { padding-top: 6px; }
   .small { font-size: 12px; line-height: 1.5; margin: 8px 0 4px; }
+  .bbg { display: grid; grid-template-columns: repeat(auto-fill, minmax(92px, 1fr)); gap: 8px; margin: 4px 0 10px; }
+  .bbg-item { position: relative; aspect-ratio: 16 / 9; padding: 0; overflow: hidden; border-radius: 8px; background: #000;
+    border: 0; box-shadow: inset 0 0 0 1px var(--bd); }
+  .bbg-item img { width: 100%; height: 100%; object-fit: cover; display: block; }
+  .bbg-item.on { box-shadow: 0 0 0 2px var(--pr); }
+  .bbg-ok { position: absolute; top: 4px; right: 4px; width: 18px; height: 18px; border-radius: 50%; background: var(--pr); color: #fff;
+    display: grid; place-items: center; }
+  .bbg-add { display: flex; flex-direction: column; align-items: center; justify-content: center; gap: 2px; background: var(--s2);
+    color: var(--mu); font-size: 11px; }
+  .bprev { border-radius: 10px; overflow: hidden; margin-top: 6px; }
   @media (max-width: 1250px) { .grid { grid-template-columns: minmax(0, 1fr); } }
 </style>

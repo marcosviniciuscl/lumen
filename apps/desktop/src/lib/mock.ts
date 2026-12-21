@@ -565,6 +565,9 @@ export const mock = {
       }
       case "delete_song": songs.splice(songs.findIndex((x) => x.id === args.id), 1); return null;
       // A demonstração só traz trechos da BPM (o programa instalado traz as três versões inteiras).
+      case "autostart_enabled": return false;
+      case "tray_visible": return false;
+      case "set_autostart": throw new Error("Só no programa instalado (Linux ou Windows).");
       case "bible_versions": return [
         { abbrev: "BPM", name: "Bíblia Portuguesa Mundial", copyright: "Bíblia Portuguesa Mundial, domínio público.", builtin: true },
       ];

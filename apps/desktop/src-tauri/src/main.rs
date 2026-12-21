@@ -1,6 +1,7 @@
 // Sem janela de terminal no Windows em produção.
 #![cfg_attr(not(debug_assertions), windows_subsystem = "windows")]
 
+mod autostart;
 mod capture;
 mod config;
 mod hardware;
@@ -10,6 +11,7 @@ mod native;
 mod present;
 mod stream;
 mod screens;
+mod tray;
 
 use lumen_core::perf::{self, PerfSettings, Recommendation};
 use lumen_core::{
@@ -444,6 +446,13 @@ fn seed(db: &Db) {
     }
 }
 
+/// Para câmeras e transmissão e fecha o programa.
+pub(crate) fn quit(app: &AppHandle) {
+    capture::stop_all(app);
+    stream::stop_all(app);
+    app.exit(0);
+}
+
 fn main() {
     // Linux sem placa de vídeo: a WebView fica com tela branca se tentar usar
     // aceleração. Desliga antes de abrir qualquer janela.
@@ -457,12 +466,7 @@ fn main() {
 
     tauri::Builder::default()
         // Só um Lumen aberto por vez: abrir de novo só traz a janela para frente.
-        .plugin(tauri_plugin_single_instance::init(|app, _args, _cwd| {
-            if let Some(w) = app.get_webview_window("main") {
-                let _ = w.unminimize();
-                let _ = w.set_focus();
-            }
-        }))
+        .plugin(tauri_plugin_single_instance::init(|app, _args, _cwd| tray::show_main(app)))
         .plugin(tauri_plugin_dialog::init())
         .setup(|app| {
             let dir = app.path().app_data_dir()?;
@@ -483,6 +487,7 @@ fn main() {
             app.manage(stream::Streaming::default());
             app.manage(native::Native::default());
             native::forward_states(app.handle());
+            tray::create(app.handle());
 
             // Repassa cada mudança de estado para todas as janelas.
             let handle = app.handle().clone();
@@ -534,12 +539,20 @@ fn main() {
             Ok(())
         })
         .on_window_event(|window, event| {
-            // Fechar a janela do operador fecha o programa inteiro.
+            // Fechar a janela do operador fecha o programa inteiro, ou só a
+            // esconde se a pessoa escolheu continuar na bandeja (Configurações ›
+            // Geral) e o ícone da bandeja apareceu.
             if window.label() == "main" {
-                if let tauri::WindowEvent::CloseRequested { .. } = event {
-                    capture::stop_all(window.app_handle());
-                    stream::stop_all(window.app_handle());
-                    window.app_handle().exit(0);
+                if let tauri::WindowEvent::CloseRequested { api, .. } = event {
+                    let app = window.app_handle();
+                    let to_tray =
+                        GeneralSettings::load(&app.state::<AppState>().engine.db()).is_ok_and(|g| g.close_to_tray) && tray::visible(app);
+                    if to_tray {
+                        api.prevent_close();
+                        let _ = window.hide();
+                    } else {
+                        quit(app);
+                    }
                 }
             }
             // Avisa o operador quando uma tela fecha (para atualizar a lista).
@@ -616,6 +629,9 @@ fn main() {
             config::backup_now,
             config::restore_backup,
             midi::midi_devices,
+            autostart::autostart_enabled,
+            autostart::set_autostart,
+            tray::tray_visible,
         ])
         .run(tauri::generate_context!())
         .expect("erro ao iniciar o Lumen");

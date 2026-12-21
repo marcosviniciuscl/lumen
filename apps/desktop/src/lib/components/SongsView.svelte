@@ -6,6 +6,7 @@
   import Icon from "./Icon.svelte";
   import SlideView from "./SlideView.svelte";
   import SongEditor from "./SongEditor.svelte";
+  import Select from "./Select.svelte";
 
   let { selectedId = $bindable(), searchFocus = 0 }: { selectedId: string | null; searchFocus?: number } = $props();
 
@@ -239,11 +240,9 @@
               <label class="sfield"><div class="slbl"><strong>Artista / ministério</strong></div>
                 <input value={songData.artist} onchange={(e) => saveData({ artist: e.currentTarget.value })} /></label>
               <label class="sfield"><div class="slbl"><strong>Tom da cifra</strong><small>O tom em que os acordes estão escritos.</small></div>
-                <select value={songData.key} onchange={(e) => saveData({ key: e.currentTarget.value })}>
-                  <option value="">Não informado</option>
-                  {#each keysLike(songData.key || meta?.key || "C") as k}<option value={k}>{k}</option>{/each}
-                  {#if songData.key && !keysLike(songData.key).includes(songData.key)}<option value={songData.key}>{songData.key}</option>{/if}
-                </select></label>
+                <Select value={songData.key} onchange={(v) => saveData({ key: v })}
+                  options={[{ value: "", label: "Não informado" }, ...keysLike(songData.key || meta?.key || "C").map((k) => ({ value: k, label: k })),
+                    ...(songData.key && !keysLike(songData.key).includes(songData.key) ? [{ value: songData.key, label: songData.key }] : [])]} /></label>
               <label class="sfield"><div class="slbl"><strong>Andamento</strong><small>Batidas por minuto.</small></div>
                 <input class="num" type="number" min="0" max="300" value={songData.bpm || ""} placeholder="—"
                   onchange={(e) => saveData({ bpm: Math.max(0, Math.round(Number(e.currentTarget.value) || 0)) })} /></label>
@@ -307,9 +306,8 @@
   {#if meta && keyRoot(meta.key) !== null}
     <div class="keyctl">
       <button class="sm" title="Meio tom abaixo" onclick={() => setKey(stepKey(curKey, -1))}>−½</button>
-      <select value={stepKey(curKey, 0)} onchange={(e) => setKey(e.currentTarget.value)} aria-label="Tom no culto">
-        {#each keysLike(meta.key) as k}<option value={k}>{k}{keyRoot(k) === keyRoot(meta.key) ? " (original)" : ""}</option>{/each}
-      </select>
+      <Select value={stepKey(curKey, 0)} onchange={(v) => setKey(v)} label="Tom no culto"
+        options={keysLike(meta.key).map((k) => ({ value: k, label: k + (keyRoot(k) === keyRoot(meta.key) ? " (original)" : "") }))} />
       <button class="sm" title="Meio tom acima" onclick={() => setKey(stepKey(curKey, 1))}>+½</button>
       {#if meta.play_key}<button class="ghost sm" onclick={() => setKey("")}>Voltar ao original</button>{/if}
     </div>
@@ -372,7 +370,7 @@
   .tx { color: var(--tx); }
   .keybar { display: flex; align-items: center; gap: 14px; margin: -4px 0 14px; }
   .keyctl { display: flex; align-items: center; gap: 6px; }
-  .keyctl select { width: 130px; height: 34px; }
+  .keyctl :global(.ui-select) { width: 130px; height: 34px; }
   .sm { height: 34px; padding: 0 12px; font-size: 13px; }
   .small { font-size: 12px; }
   .nochords { max-width: 560px; padding: 22px 24px; border-radius: 14px; background: var(--s1); display: flex; flex-direction: column; gap: 8px; align-items: flex-start; }
@@ -383,7 +381,7 @@
   .sfield { display: flex; flex-direction: row; flex-wrap: wrap; align-items: center; justify-content: space-between; gap: 10px 16px; font-size: 14px; color: var(--tx); }
   .slbl { flex: 1 1 180px; display: flex; flex-direction: column; gap: 2px; }
   .slbl small { color: var(--mu); font-size: 12px; font-weight: 400; }
-  .sfield input, .sfield select { width: 200px; height: 38px; }
+  .sfield input, .sfield :global(.ui-select) { width: 200px; height: 38px; }
   .sfield .num { width: 100px; }
 
   .library {

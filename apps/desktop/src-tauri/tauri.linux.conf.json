@@ -8,7 +8,7 @@
         }
       },
       "deb": {
-        "depends": ["libmpv2 | libmpv1"]
+        "depends": ["libmpv2 | libmpv1", "libayatana-appindicator3-1 | libappindicator3-1"]
       }
     }
   }

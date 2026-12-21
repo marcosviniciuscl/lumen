@@ -2613,6 +2613,7 @@ name = "lumen-desktop"
 version = "0.1.0"
 dependencies = [
  "chrono",
+ "dbus",
  "lumen-core",
  "lumen-render",
  "lumen-server",

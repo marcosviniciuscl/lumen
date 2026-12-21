@@ -1,6 +1,6 @@
 # Lumen
 
-Projeção para igrejas: músicas, Bíblia, vídeos, imagens, fundos, avisos, telas e (em breve) câmeras, cenas e app Android.
+Projeção para igrejas: músicas, Bíblia, vídeos, imagens, papel de parede, avisos, telas, câmeras, cenas e app Android.
 Leve, rápido e feito para Linux e Windows (Mac no futuro).
 
 ## Estrutura
@@ -23,6 +23,11 @@ sudo apt update && sudo apt install -y pkg-config libwebkit2gtk-4.1-dev libxdo-d
 curl --proto '=https' --tlsv1.2 -sSf https://sh.rustup.rs | sh -s -- -y --component rustfmt,clippy
 source ~/.cargo/env
 ```
+
+Para usar o programa (fora da compilação), o ícone da bandeja precisa da `libayatana-appindicator3-1`
+(o `.deb` já a pede). **No GNOME** a bandeja só aparece com a extensão AppIndicator:
+`sudo apt install gnome-shell-extension-appindicator` e entrar de novo na sessão. KDE, XFCE e
+Cinnamon já mostram.
 
 Também é preciso ter o Node.js 20 ou mais novo. Para o vídeo no telão nativo durante o
 desenvolvimento, rode uma vez `scripts/vendor-libmpv.sh linux` (põe a libmpv na pasta `vendor/`,
@@ -83,7 +88,7 @@ Como a placa de vídeo é detectada:
 - **As duas:** também pelo nome que a própria interface (WebView) usa para desenhar. Se ela estiver desenhando
   por software, o modo Leve é recomendado mesmo que exista uma placa.
 
-## Vídeos, imagens e fundos
+## Vídeos, imagens e papel de parede
 
 - **Importar:** botão *Importar* ou arrastar arquivos para a janela. Os arquivos são **copiados**
   para a pasta de mídia do Lumen (`~/.local/share/app.lumen.desktop/media` no Linux,
@@ -95,24 +100,25 @@ Como a placa de vídeo é detectada:
 - **Projetar:** duplo clique, Enter ou *Projetar*. Vídeo entra tocando; o player (tocar/pausar,
   parar, barra de tempo, volume, repetir) aparece embaixo do *Ao vivo*. **Espaço** toca/pausa.
 - **Um player para vídeo e música:** vídeo com som e música nunca tocam juntos: o que começa
-  para o outro. Fundo mudo em loop pode ficar junto com a música.
+  para o outro.
 - **Texto tira o vídeo do culto:** projetar Bíblia ou letra tira a foto/vídeo do culto do ar
-  (fundo em loop fica por baixo).
+  (o papel de parede fica por baixo).
 - **Sincronia:** o núcleo guarda só "tocando desde tal hora, na posição tal". Cada telão calcula
   a posição sozinho e acerta quando chega um comando (tocar, pausar, pular); tocando, só corrige
   deriva grande (mais de 3 s no telão), para o vídeo não engasgar com saltos.
 - **Níveis do telão (de baixo para cima):**
   - **0 · Papel de parede:** configuração (Configurações › Vídeos e imagens, ou "Usar como papel de parede" no menu
     de uma mídia). Aparece quando nada está por cima, no F2 e quando um vídeo sem repetição termina.
-  - **1 · Mídia:** foto ou vídeo (inclui fundos em loop). Projetar uma foto/vídeo tira o texto.
+  - **1 · Mídia:** foto ou vídeo. Projetar uma foto/vídeo tira o texto.
   - **2 · Texto:** letra, Bíblia, textos. Entra por cima da mídia que já está no ar.
   - Aviso, logo e tela preta ficam por cima de tudo.
   - **Música (áudio)** não aparece no telão: só toca, pela saída de som do computador do operador.
   - O painel *Ao vivo* mostra o que está em cada nível, com ✕ para tirar só aquele nível, e
     *Tirar tudo* volta ao papel de parede.
-- **Fundos:** imagens ou vídeos marcados como fundo aparecem na tela *Fundos* e no painel da
-  direita; clicar põe no nível 1. Vídeo de fundo entra sem som e em loop; no **modo leve** fica
-  parado (só a miniatura).
+- **Fundo da Bíblia:** Configurações › Bíblia › *Fundo dos versículos*: **Sem fundo** (preto liso)
+  ou uma **imagem** da Mídia (vídeo não, para não tirar a atenção de quem lê). Enquanto um versículo
+  está no ar, ele fica no lugar do papel de parede e da mídia; ao sair da Bíblia, tudo volta. O menu
+  de uma imagem na Mídia tem *Usar como fundo da Bíblia*.
 - **Áudios:** MP3, M4A, OGG, WAV, FLAC. Controles (tocar, volume, repetir) no painel da direita.
 
 ## Telas e saídas
@@ -185,6 +191,11 @@ navegador, sem instalar nada:
   Louvor e Logo. *Editar* abre o editor: camadas (câmera, projeção, legenda, nome do pregador, logo,
   fundo) arrastando no quadro 1920×1080, com guias, cantos arredondados, borda, sombra, espelhar,
   animação de entrada, Ctrl+Z, "Salvar como novo modelo" e "Restaurar modelo".
+- **Mouse e teclado como no OBS:** cantos redimensionam sem deformar, **Shift** estica livre,
+  **Alt + arrastar a borda corta a fonte** (a borda fica verde; para fora devolve o corte),
+  **Ctrl** desliga as guias enquanto arrasta, **Ctrl + clique** seleciona mais de uma camada.
+  **Ctrl+R** tira o corte, **Ctrl+F** cabe na tela, **Ctrl+S** estica na tela, **Ctrl+D** centraliza.
+  O corte também pode ser digitado no painel da direita.
 - **Fontes:** as câmeras ocupam vagas (Câmera 1, 2, 3); câmera nova entra na primeira vaga livre.
   Trocar a câmera da vaga muda todas as cenas que a usam.
 - **Automação:** cada cena pode entrar sozinha ao projetar Bíblia, música, vídeo ou tela preta.
@@ -240,7 +251,8 @@ barra laranja marca o que está diferente do padrão e cada cartão tem **Restau
   contraste), fonte, tamanho, peso, sombra, alinhamento, posição (topo, meio, rodapé), máximo de
   linhas por slide (as músicas que já estão no culto são divididas de novo), referência do versículo
   e nome e autor da música. Vale igual no telão HDMI, nas telas pela rede e no app.
-- **Geral, Aparência, Bíblia, Músicas** (slide vazio no fim), **Vídeos e imagens** (ao terminar o
+- **Geral** (abrir ao ligar o computador, ao fechar a janela), **Aparência**, **Bíblia** (fundo dos
+  versículos: sem fundo ou imagem), **Músicas** (slide vazio no fim), **Vídeos e imagens** (ao terminar o
   vídeo: sumir ou ficar no último quadro) e **Telas e saídas**.
 - **Controle remoto:** a função de cada aparelho (Administrador, Operador, Músico, Pregador, Só
   tela), conferida no computador a cada comando; mídia enviada do celular (enviar, mexer na de outros,
@@ -284,8 +296,8 @@ o aviso de licença fica embaixo da tela da Bíblia.
 | → / Espaço / PageDown | próximo slide |
 | ← / PageUp | slide anterior |
 | Enter | manda a prévia para o ao vivo |
-| F1 / F2 / F3 / F4 | limpar texto / só fundo / logo / tela preta (aperte de novo para voltar) |
-| Ctrl K | buscar música |
+| F1 / F2 / F3 / F4 | limpar texto / só o papel de parede / logo / tela preta (aperte de novo para voltar) |
+| Ctrl K | buscar tudo: versículo, música, mídia, apresentação, cena, ação, configuração |
 | Ctrl B | Bíblia |
 
 - **Músicas:** `[Verso 1]`, `[Coro]`… marcam seções. Uma linha em branco começa um novo slide.
@@ -302,7 +314,17 @@ o aviso de licença fica embaixo da tela da Bíblia.
   para o versículo seguinte**, e no fim do capítulo seguem para o próximo. Na tela, o versículo no ar
   fica em vermelho e o próximo em roxo. Para preparar o culto, *Adicionar ao culto* (ou Shift + Enter)
   guarda só o trecho digitado. Versões: veja [Bíblias](#bíblias).
+- **Busca (Ctrl K):** digite `jo 3 16` e Enter projeta o versículo; o nome de uma música, vídeo,
+  imagem ou apresentação projeta na hora (**Ctrl + Enter** só põe na prévia). Também acha cenas,
+  ações (Limpar, Preto, Próximo…), configurações (abre a página e marca a opção) e telas do menu.
+  Tudo pelo teclado: ↑ ↓, Enter, Esc. Sem acento e sem maiúscula ("joao" acha João).
 - **Telas:** botão *Telas* → escolha o monitor do telão. Ele abre em tela cheia.
+- **Bandeja do sistema:** o ícone do Lumen fica perto do relógio, com Abrir, Anterior, Próximo,
+  Limpar o telão, Tela preta, Abrir ao ligar o computador e Sair. Em Configurações › Geral, *Ao
+  fechar a janela* escolhe entre sair ou continuar na bandeja (com os telões ligados).
+- **Abrir ao ligar o computador:** Configurações › Geral (ou o menu da bandeja). No Linux cria
+  `~/.config/autostart/lumen.desktop` (no AppImage, aponta para o arquivo `.AppImage`); no Windows,
+  a entrada "Lumen" em `HKEY_CURRENT_USER\Software\Microsoft\Windows\CurrentVersion\Run`.
 
 ## Roteiro
 

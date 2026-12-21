@@ -104,6 +104,11 @@ pub struct TextStyle {
     pub show_song_info: bool,
     /// Faixa escura atrás do texto (alto contraste).
     pub contrast: bool,
+    /// Atrás dos versículos: imagem da biblioteca (`file` na pasta de mídia)
+    /// ou nenhuma (`None`: fundo preto liso). Enquanto um versículo está no
+    /// ar, ocupa o lugar do papel de parede e da foto/vídeo: nada se mexe atrás
+    /// do texto. Vídeo não é aceito (tira a atenção de quem lê).
+    pub bible_background: Option<String>,
 }
 
 impl Default for TextStyle {
@@ -126,6 +131,7 @@ impl TextStyle {
             show_reference: true,
             show_song_info: false,
             contrast: false,
+            bible_background: None,
         };
         match p {
             TextPreset::Standard | TextPreset::Custom => base,
@@ -145,6 +151,17 @@ impl TextStyle {
 #[cfg(test)]
 mod tests {
     use super::*;
+
+    #[test]
+    fn bible_background_is_optional_and_kept_out_of_presets() {
+        // Configuração antiga, sem o campo: sem fundo.
+        let old: TextStyle = serde_json::from_str(r#"{"preset":"big_room","show_reference":false}"#).unwrap();
+        assert_eq!(old.bible_background, None);
+        assert!(!old.show_reference);
+        let with: TextStyle = serde_json::from_str(r#"{"bible_background":"ceu.jpg"}"#).unwrap();
+        assert_eq!(with.bible_background.as_deref(), Some("ceu.jpg"));
+        assert_eq!(TextStyle::preset(TextPreset::HighContrast).bible_background, None);
+    }
 
     #[test]
     fn presets_and_json() {

@@ -208,3 +208,60 @@ fn text_style_moves_text_to_the_bottom_with_band() {
     let band = px(&img, 960, 20, 420);
     assert!(band[0] < 30 && band[2] < 40, "faixa escura: {band:?}");
 }
+
+#[test]
+fn bible_background_replaces_the_wallpaper_only_for_verses() {
+    use lumen_core::model::FooterKind;
+    use lumen_core::style::TextStyle;
+    let Some(g) = gpu() else { return };
+    let verse = |st: &mut LiveState| {
+        st.live_slide = Some(Slide {
+            footer: Some("JOÃO 3:16 · BPM".into()),
+            footer_kind: FooterKind::Reference,
+            ..Slide::new("3:16", "Porque Deus amou o mundo")
+        })
+    };
+    // Sem fundo: preto liso atrás do versículo, não o degradê.
+    let mut o = output(g.clone());
+    let mut st = state();
+    verse(&mut st);
+    o.set_state(st);
+    let img = o.render_rgba();
+    save("biblia-sem-fundo", &img, 960, 540);
+    let c = px(&img, 960, 2, 2);
+    assert!(c[0] < 8 && c[1] < 8 && c[2] < 8, "preto liso: {c:?}");
+
+    // Música continua com o papel de parede.
+    o.set_state(state());
+    let c = px(&o.render_rgba(), 960, 2, 2);
+    assert!((c[2] as i32 - 0x3a).abs() < 12, "degradê na música: {c:?}");
+
+    // Imagem escolhida em Configurações › Bíblia.
+    // Pasta própria: tempdir() é a mesma para os testes que rodam juntos.
+    let dir = tempdir().join("biblia");
+    std::fs::create_dir_all(&dir).unwrap();
+    image::RgbaImage::from_pixel(64, 36, image::Rgba([200, 30, 30, 255])).save(dir.join("fundo.png")).unwrap();
+    let set = Settings {
+        media_dir: dir.clone(),
+        text: TextStyle { bible_background: Some("fundo.png".into()), ..TextStyle::default() },
+        ..Default::default()
+    };
+    let mut o = Output::new(g, set, Box::new(|_| None));
+    o.resize(960, 540);
+    let mut st = state();
+    verse(&mut st);
+    o.set_state(st);
+    // A imagem carrega em outra thread: espera alguns quadros.
+    let mut img = o.render_rgba();
+    for _ in 0..50 {
+        if px(&img, 960, 2, 2)[0] > 180 {
+            break;
+        }
+        std::thread::sleep(std::time::Duration::from_millis(20));
+        img = o.render_rgba();
+    }
+    save("biblia-imagem", &img, 960, 540);
+    let c = px(&img, 960, 2, 2);
+    assert!(c[0] > 180 && c[1] < 60, "imagem atrás do versículo: {c:?}");
+    let _ = std::fs::remove_dir_all(dir);
+}

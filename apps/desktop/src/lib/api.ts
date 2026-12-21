@@ -43,6 +43,8 @@ export type GeneralSettings = {
   song_blank_end: boolean;
   /** Vídeo que não repete fica no último quadro ao terminar. */
   video_end_hold: boolean;
+  /** Fechar a janela deixa o Lumen na bandeja (perto do relógio) em vez de sair. */
+  close_to_tray: boolean;
   remote: RemoteSettings;
   network: NetworkSettings;
   backup: BackupSettings;
@@ -69,6 +71,8 @@ export type TextStyle = {
   show_reference: boolean;
   show_song_info: boolean;
   contrast: boolean;
+  /** Imagem atrás dos versículos (arquivo da mídia); null = fundo preto liso. */
+  bible_background: string | null;
 };
 export type Role = "admin" | "operator" | "musician" | "preacher" | "display";
 export type RemoteSettings = {
@@ -89,6 +93,11 @@ export type Pending = { id: string; device: string; label: string; command: Comm
 
 /** Recebe mudanças nas configurações gerais. */
 /** Lista de Bíblias mudou (instalação inicial, importação, remoção). */
+/** "Abrir ao ligar o computador" mudou (pelo menu da bandeja). */
+export async function onAutostart(cb: (on: boolean) => void) {
+  if (inTauri) await listen<boolean>("autostart", (e) => cb(e.payload));
+}
+
 export async function onBibles(cb: () => void) {
   if (inTauri) await listen("bibles", () => cb());
 }
@@ -389,6 +398,11 @@ export const api = {
   saveSong: (song: Song) => invoke<number>("save_song", { song }),
   deleteSong: (id: number) => invoke<void>("delete_song", { id }),
   bibleVersions: () => invoke<BibleVersion[]>("bible_versions"),
+  /** Abrir ao ligar o computador (Linux e Windows): o estado vem do sistema. */
+  autostartEnabled: () => invoke<boolean>("autostart_enabled"),
+  setAutostart: (on: boolean) => invoke<boolean>("set_autostart", { on }),
+  /** O ícone da bandeja tem onde aparecer (no GNOME, só com a extensão AppIndicator). */
+  trayVisible: () => invoke<boolean>("tray_visible"),
   bibleBooks: () => invoke<[number, string][]>("bible_books"),
   bibleLookup: (reference: string, version: string) => invoke<BibleLookup>("bible_lookup", { reference, version }),
   /** JSON (uma versão: precisa de sigla e nome) ou SQL (todas as versões do arquivo). */

@@ -13,6 +13,7 @@
   import Row from "./Row.svelte";
   import Seg from "./Seg.svelte";
   import { tweakPerf } from "./perf";
+  import Select from "../Select.svelte";
 
   const g = $derived(live.general!);
   const p = $derived(live.perf);
@@ -167,12 +168,8 @@
     <Card title="Renderização e vídeo" onrestore={restoreRender}>
       <Row label="Motor gráfico" hint="Automático escolhe o melhor para sua placa. Vale ao abrir o Lumen de novo." advanced
         changed={p.render_backend !== "auto"}>
-        <select value={p.render_backend} onchange={(e) => (live.perf = { ...p, render_backend: e.currentTarget.value as PerfSettings["render_backend"] })}>
-          <option value="auto">Automático</option>
-          <option value="vulkan">Vulkan</option>
-          <option value="gl">OpenGL</option>
-          <option value="dx12">DirectX 12 (Windows)</option>
-        </select>
+        <Select value={p.render_backend} onchange={(v) => (live.perf = { ...p, render_backend: v as PerfSettings["render_backend"] })}
+          options={[{ value: "auto", label: "Automático" }, { value: "vulkan", label: "Vulkan" }, { value: "gl", label: "OpenGL" }, { value: "dx12", label: "DirectX 12 (Windows)" }]} />
       </Row>
       <Row label="Taxa de quadros das saídas" hint="Telões HDMI. Menos quadros, menos uso da placa." advanced changed={p.output_fps !== 0}>
         <Seg value={p.output_fps} onchange={(v) => (live.perf = { ...p, output_fps: v })}
@@ -188,15 +185,12 @@
         <input type="checkbox" class="switch" checked={p.text_effects} onchange={(e) => tweakPerf({ text_effects: e.currentTarget.checked })} />
       </Row>
       <Row label="Câmeras ao mesmo tempo" advanced changed={pc("max_cameras")}>
-        <select value={p.max_cameras} onchange={(e) => tweakPerf({ max_cameras: Number(e.currentTarget.value) })}>
-          {#each [0, 1, 2, 3, 4] as n}<option value={n}>{n === 0 ? "Nenhuma" : n}</option>{/each}
-        </select>
+        <Select value={p.max_cameras} onchange={(v) => tweakPerf({ max_cameras: v })}
+          options={[0, 1, 2, 3, 4].map((n) => ({ value: n, label: n === 0 ? "Nenhuma" : String(n) }))} />
       </Row>
       <Row label="Prévia das câmeras" hint="Quadros por segundo no operador e no celular." advanced changed={pc("camera_preview_fps")}>
-        <select value={p.camera_preview_fps} onchange={(e) => tweakPerf({ camera_preview_fps: Number(e.currentTarget.value) })}>
-          <option value={0}>Desligada</option>
-          {#each [1, 5, 15, 30] as n}<option value={n}>{n} por segundo</option>{/each}
-        </select>
+        <Select value={p.camera_preview_fps} onchange={(v) => tweakPerf({ camera_preview_fps: v })}
+          options={[{ value: 0, label: "Desligada" }, ...[1, 5, 15, 30].map((n) => ({ value: n, label: `${n} por segundo` }))]} />
       </Row>
     </Card>
 
@@ -212,11 +206,9 @@
           onchange={(e) => act(api.setPairingRequired(e.currentTarget.checked))} />
       </Row>
       <Row label="Interface de rede" hint="O endereço que vai nos QR codes. Automático serve para quase todos." advanced changed={!!g.network.interface}>
-        <select value={g.network.interface ?? ""} onchange={(e) => (g.network = { ...g.network, interface: e.currentTarget.value || null })}>
-          <option value="">Automático</option>
-          {#each ifaces as i}<option value={i.ip}>{i.name} · {i.ip}</option>{/each}
-          {#if g.network.interface && !ifaces.some((i) => i.ip === g.network.interface)}<option value={g.network.interface}>{g.network.interface} (desligada)</option>{/if}
-        </select>
+        <Select value={g.network.interface ?? ""} onchange={(v) => (g.network = { ...g.network, interface: v || null })}
+          options={[{ value: "", label: "Automático" }, ...ifaces.map((i) => ({ value: i.ip, label: `${i.name} · ${i.ip}` })),
+            ...(g.network.interface && !ifaces.some((i) => i.ip === g.network.interface) ? [{ value: g.network.interface, label: `${g.network.interface} (desligada)` }] : [])]} />
       </Row>
     </Card>
     <Card title="Perfil de desempenho">

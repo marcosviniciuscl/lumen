@@ -14,6 +14,18 @@ export type LayerKind =
 export type Fit = "fill" | "fit" | "crop";
 export type Strength = "none" | "soft" | "strong";
 export type Enter = "none" | "fade" | "slide_left" | "slide_up";
+/** Corte da fonte (Alt + arrastar a borda, como no OBS), em % da fonte de cada lado. */
+export type Crop = { left: number; top: number; right: number; bottom: number };
+export const NO_CROP: Crop = { left: 0, top: 0, right: 0, bottom: 0 };
+export const hasCrop = (c: Crop | undefined) => !!c && (c.left || c.top || c.right || c.bottom) > 0;
+/** Caixa da fonte inteira (sem corte), em % do quadro. */
+export function sourceBox(l: Pick<Layer, "x" | "y" | "w" | "h" | "crop">) {
+  const c = l.crop ?? NO_CROP;
+  const w = l.w / Math.max(0.01, 1 - (c.left + c.right) / 100);
+  const h = l.h / Math.max(0.01, 1 - (c.top + c.bottom) / 100);
+  return { x: l.x - (w * c.left) / 100, y: l.y - (h * c.top) / 100, w, h };
+}
+
 export type Layer = LayerKind & {
   id: string;
   x: number;
@@ -28,6 +40,7 @@ export type Layer = LayerKind & {
   mirror: boolean;
   enter: Enter;
   enter_ms: number;
+  crop?: Crop;
 };
 export type Trigger = "bible" | "song" | "video" | "black";
 export type Auto = { on: Trigger; output: string };
