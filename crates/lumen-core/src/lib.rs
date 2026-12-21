@@ -16,6 +16,7 @@ pub mod media;
 pub mod model;
 pub mod pairing;
 pub mod perf;
+pub mod present;
 pub mod reference;
 pub mod scenes;
 pub mod settings;

@@ -133,6 +133,15 @@ mod tests {
     }
 
     #[test]
+    fn display_reads_back() {
+        // O núcleo guarda "João 3|ARC" nos itens e lê de volta para continuar a leitura.
+        for b in 1..=66u8 {
+            let r = Reference { book: b, chapter: 2, verse_start: None, verse_end: None };
+            assert_eq!(parse(&r.display()).map(|x| (x.book, x.chapter)).ok(), Some((b, 2)), "{}", r.display());
+        }
+    }
+
+    #[test]
     fn common_forms() {
         assert_eq!(r("sl 23 1"), (19, 23, Some(1), None));
         assert_eq!(r("jo 3:16"), (43, 3, Some(16), None));

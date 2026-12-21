@@ -18,9 +18,27 @@ use uuid::Uuid;
 pub enum Command {
     AddSong { song_id: i64 },
     AddBible { reference: String, version: String },
+    /// Projeta a Bíblia na hora: o capítulo inteiro entra no culto (ou o que já está lá é
+    /// reaproveitado) e o versículo pedido vai ao ar. Próximo segue para o versículo seguinte.
+    /// `preview` = só deixa na prévia.
+    ShowBible {
+        reference: String,
+        version: String,
+        #[serde(default)]
+        preview: bool,
+    },
     AddText { title: String, text: String },
     /// Apresentação importada (PowerPoint/PDF): slides prontos, com imagem ou texto.
     AddPresentation { title: String, slides: Vec<Slide> },
+    /// Apresentação da mídia no telão: entra no culto (ou a que já está lá é reaproveitada) e
+    /// o slide vai ao ar (`preview` = só na prévia).
+    ShowPresentation {
+        id: i64,
+        #[serde(default)]
+        slide: usize,
+        #[serde(default)]
+        preview: bool,
+    },
     /// Imagem ou vídeo da biblioteca.
     AddMedia { media_id: i64 },
     /// Recarrega uma música do banco (depois de editar a letra).
@@ -227,6 +245,8 @@ impl Engine {
             return self.apply(*p.command);
         }
         // Itens que precisam do banco são montados antes de travar o estado.
+        // `at`: slide que vai ao ar quando o item é montado aqui (Bíblia).
+        let mut at = 0;
         let new_item = match &cmd {
             Command::AddSong { song_id } | Command::RefreshSong { song_id } => Some(self.song_item(*song_id)?),
             Command::SetSongKey { item, key } => {
@@ -240,6 +260,54 @@ impl Engine {
                 Some(self.song_item(id)?)
             }
             Command::AddBible { reference, version } => Some(self.bible_item(reference, version)?),
+            Command::ShowBible { reference, version, .. } => {
+                let r = reference::parse(reference)?;
+                let chap = Reference { verse_start: None, verse_end: None, ..r };
+                let item = self
+                    .bible_chapter(version, r.book, r.chapter)?
+                    .ok_or_else(|| Error::NotFound(format!("{} ({})", chap.display(), version.to_uppercase())))?;
+                let label = format!("{}:{}", r.chapter, r.verse_start.unwrap_or(1));
+                at = item
+                    .slides
+                    .iter()
+                    .position(|sl| sl.label == label)
+                    .ok_or_else(|| Error::NotFound(format!("{} ({})", r.display(), version.to_uppercase())))?;
+                Some(item)
+            }
+            // Bíblia no último (ou primeiro) versículo do item: a leitura continua no vizinho.
+            Command::Next | Command::Prev => {
+                let forward = matches!(cmd, Command::Next);
+                let snap = self.snapshot();
+                let edge = snap.live.and_then(|c| {
+                    let it = snap.service.items.iter().find(|i| i.id == c.item)?;
+                    let end = if forward { c.slide + 1 >= it.slides.len() } else { c.slide == 0 };
+                    (it.kind == ItemKind::Bible && end).then_some(it)
+                });
+                match edge.map(|it| (it.id, self.bible_continue(it, forward))) {
+                    Some((id, Ok(Some((item, slide))))) => {
+                        at = slide;
+                        Some(ServiceItem { id, ..item })
+                    }
+                    _ => None,
+                }
+            }
+            Command::ShowPresentation { id, slide, .. } => {
+                let p = self.db().get_presentation(*id)?;
+                if p.slides.is_empty() {
+                    return Err(Error::Invalid("a apresentação está sem slides".into()));
+                }
+                at = (*slide).min(p.slides.len() - 1);
+                Some(ServiceItem {
+                    id: Uuid::new_v4(),
+                    kind: ItemKind::Presentation,
+                    title: p.title,
+                    subtitle: format!("{} slides", p.slides.len()),
+                    source: Some(format!("presentation:{id}")),
+                    slides: p.slides,
+                    media: None,
+                    song: None,
+                })
+            }
             Command::AddPresentation { title, slides } => Some(ServiceItem {
                 id: Uuid::new_v4(),
                 kind: ItemKind::Presentation,
@@ -274,7 +342,7 @@ impl Engine {
         let mut scenes_changed = false;
         self.tx.send_modify(|s| {
             let before = s.clone();
-            result = apply_to_state(s, cmd, new_item);
+            result = apply_to_state(s, cmd, new_item, at);
             if result.is_ok() {
                 resolve_slides(s);
                 track_worship(s, now_ms());
@@ -451,6 +519,63 @@ impl Engine {
             media: None,
             song: None,
         })
+    }
+
+    /// Capítulo inteiro como item do culto, um versículo por slide. `None` se a versão não tem.
+    fn bible_chapter(&self, version: &str, book: u8, chapter: u16) -> Result<Option<ServiceItem>> {
+        let r = Reference { book, chapter, verse_start: None, verse_end: None };
+        if self.db().verses(version, &r)?.is_empty() {
+            return Ok(None);
+        }
+        let mut item = self.bible_item(&r.display(), version)?;
+        // Título e origem do capítulo ("João 3"), não do intervalo de versículos.
+        item.title = r.display();
+        item.source = Some(format!("{}|{}", r.display(), version.to_uppercase()));
+        Ok(Some(item))
+    }
+
+    /// Onde a leitura continua depois (ou antes) de um item da Bíblia: o capítulo do versículo
+    /// vizinho e o slide dele. Passa de capítulo e de livro; `None` no fim (ou começo) da Bíblia.
+    fn bible_continue(&self, item: &ServiceItem, forward: bool) -> Result<Option<(ServiceItem, usize)>> {
+        let bad = || Error::Invalid("item da Bíblia sem referência".into());
+        let (refs, version) = item.source.as_deref().and_then(|s| s.rsplit_once('|')).ok_or_else(bad)?;
+        let book = reference::parse(refs)?.book;
+        let edge = if forward { item.slides.last() } else { item.slides.first() };
+        let (chapter, verse) = edge
+            .and_then(|sl| sl.label.split_once(':'))
+            .and_then(|(c, v)| Some((c.parse::<u16>().ok()?, v.parse::<u16>().ok()?)))
+            .ok_or_else(bad)?;
+        // Mesmo capítulo.
+        if let Some(chap) = self.bible_chapter(version, book, chapter)? {
+            if let Some(p) = chap.slides.iter().position(|sl| sl.label == format!("{chapter}:{verse}")) {
+                if forward && p + 1 < chap.slides.len() {
+                    return Ok(Some((chap, p + 1)));
+                }
+                if !forward && p > 0 {
+                    return Ok(Some((chap, p - 1)));
+                }
+            }
+        }
+        // Capítulo (ou livro) vizinho.
+        let (b, c) = if forward {
+            if chapter < self.db().chapter_count(version, book)? {
+                (book, chapter + 1)
+            } else if book < 66 {
+                (book + 1, 1)
+            } else {
+                return Ok(None);
+            }
+        } else if chapter > 1 {
+            (book, chapter - 1)
+        } else if book > 1 {
+            (book - 1, self.db().chapter_count(version, book - 1)?)
+        } else {
+            return Ok(None);
+        };
+        Ok(self.bible_chapter(version, b, c)?.map(|chap| {
+            let slide = if forward { 0 } else { chap.slides.len() - 1 };
+            (chap, slide)
+        }))
     }
 }
 
@@ -686,7 +811,7 @@ fn pb(s: &mut LiveState, audio: bool) -> &mut Playback {
     }
 }
 
-fn apply_to_state(s: &mut LiveState, cmd: Command, new_item: Option<ServiceItem>) -> Result<()> {
+fn apply_to_state(s: &mut LiveState, cmd: Command, new_item: Option<ServiceItem>, at: usize) -> Result<()> {
     match cmd {
         Command::AddSong { .. }
         | Command::AddBible { .. }
@@ -694,6 +819,9 @@ fn apply_to_state(s: &mut LiveState, cmd: Command, new_item: Option<ServiceItem>
         | Command::AddMedia { .. }
         | Command::AddPresentation { .. } => {
             s.service.items.push(new_item.expect("item montado antes"));
+        }
+        Command::ShowBible { preview, .. } | Command::ShowPresentation { preview, .. } => {
+            show_now(s, new_item.expect("item montado antes"), at, preview);
         }
         Command::RefreshSong { song_id } => {
             let fresh = new_item.expect("item montado antes");
@@ -753,8 +881,8 @@ fn apply_to_state(s: &mut LiveState, cmd: Command, new_item: Option<ServiceItem>
                 go_live(s, idx, p.slide);
             }
         }
-        Command::Next => step(s, true)?,
-        Command::Prev => step(s, false)?,
+        Command::Next => continue_or_step(s, new_item, at, true)?,
+        Command::Prev => continue_or_step(s, new_item, at, false)?,
 
         Command::SetMode { mode } => s.mode = mode,
         Command::ToggleMode { mode } => s.mode = if s.mode == mode { OutputMode::Normal } else { mode },
@@ -975,6 +1103,41 @@ fn apply_to_state(s: &mut LiveState, cmd: Command, new_item: Option<ServiceItem>
     Ok(())
 }
 
+/// Projeta na hora (Bíblia, apresentação da mídia). O mesmo conteúdo já no culto (mesma
+/// `source`) é reaproveitado: clicar em outros versículos ou slides não enche a lista.
+fn show_now(s: &mut LiveState, fresh: ServiceItem, at: usize, preview: bool) {
+    let idx = match s.service.items.iter().position(|i| i.kind == fresh.kind && i.source == fresh.source) {
+        Some(i) => {
+            let id = s.service.items[i].id;
+            s.service.items[i] = ServiceItem { id, ..fresh };
+            i
+        }
+        None => {
+            s.service.items.push(fresh);
+            s.service.items.len() - 1
+        }
+    };
+    if preview {
+        s.preview = Some(Cursor { item: s.service.items[idx].id, slide: at });
+    } else {
+        go_live(s, idx, at);
+    }
+}
+
+/// Próximo/Anterior. Com `fresh`, a Bíblia chegou na ponta do item: ele vira o capítulo do
+/// versículo vizinho (mesmo id) e esse versículo vai ao ar.
+fn continue_or_step(s: &mut LiveState, fresh: Option<ServiceItem>, at: usize, forward: bool) -> Result<()> {
+    match fresh {
+        Some(fresh) if s.live.is_some_and(|c| c.item == fresh.id) => {
+            let idx = find(s, fresh.id)?;
+            s.service.items[idx] = fresh;
+            go_live(s, idx, at);
+            Ok(())
+        }
+        _ => step(s, forward),
+    }
+}
+
 fn step(s: &mut LiveState, forward: bool) -> Result<()> {
     match s.live {
         Some(c) => {
@@ -1042,6 +1205,90 @@ mod tests {
         e.apply(Command::AddSong { song_id: id }).unwrap();
         let item = e.snapshot().service.items[0].id;
         (e, item)
+    }
+
+    /// Bíblia de teste: Gênesis 1 (3 versículos), Gênesis 2 (2) e Êxodo 1 (2).
+    fn engine_with_bible() -> Arc<Engine> {
+        let mut db = Db::open_in_memory().unwrap();
+        let v = |b: u8, c: u16, n: u16| (1..=n).map(move |i| (b, c, i, format!("{b}.{c}.{i}")));
+        let verses: Vec<_> = v(1, 1, 3).chain(v(1, 2, 2)).chain(v(2, 1, 2)).collect();
+        db.import_verses("TST", "Teste", "", false, &verses).unwrap();
+        Engine::new(db)
+    }
+
+    #[test]
+    fn bible_next_always_goes_to_the_next_verse() {
+        let e = engine_with_bible();
+        let label = |e: &Engine| e.snapshot().live_slide.map(|s| s.label).unwrap_or_default();
+        let title = |e: &Engine, i: usize| e.snapshot().service.items[i].title.clone();
+        let show = |r: &str, preview: bool| Command::ShowBible { reference: r.into(), version: "tst".into(), preview };
+
+        // Um versículo: o capítulo inteiro entra, o versículo vai ao ar e a prévia já é o seguinte.
+        e.apply(show("gn 1 2", false)).unwrap();
+        assert_eq!(e.snapshot().service.items.len(), 1);
+        assert_eq!(title(&e, 0), "Gênesis 1");
+        assert_eq!(label(&e), "1:2");
+        assert_eq!(e.snapshot().preview_slide.map(|s| s.label).as_deref(), Some("1:3"));
+        e.apply(Command::Next).unwrap();
+        assert_eq!(label(&e), "1:3");
+
+        // Fim do capítulo: segue no próximo, no mesmo item. Depois passa de livro.
+        e.apply(Command::Next).unwrap();
+        assert_eq!((label(&e), title(&e, 0)), ("2:1".into(), "Gênesis 2".into()));
+        e.apply(Command::Next).unwrap();
+        e.apply(Command::Next).unwrap();
+        assert_eq!((label(&e), title(&e, 0)), ("1:1".into(), "Êxodo 1".into()));
+        assert_eq!(e.snapshot().service.items.len(), 1);
+
+        // Anterior volta de livro e de capítulo.
+        e.apply(Command::Prev).unwrap();
+        assert_eq!((label(&e), title(&e, 0)), ("2:2".into(), "Gênesis 2".into()));
+
+        // Outro versículo do mesmo capítulo reaproveita o item (a lista não enche).
+        e.apply(show("gn 2 1", false)).unwrap();
+        assert_eq!(e.snapshot().service.items.len(), 1);
+        assert_eq!(label(&e), "2:1");
+
+        // Intervalo planejado (Adicionar ao culto) também continua depois do último versículo.
+        e.apply(Command::AddBible { reference: "gn 1 1-2".into(), version: "tst".into() }).unwrap();
+        let planned = e.snapshot().service.items[1].id;
+        e.apply(Command::GoLive { item: planned, slide: 1 }).unwrap();
+        e.apply(Command::Next).unwrap();
+        assert_eq!(label(&e), "1:3");
+        assert_eq!(e.snapshot().live.map(|c| c.item), Some(planned));
+
+        // Só na prévia: o ar não muda.
+        e.apply(show("ex 1 2", true)).unwrap();
+        assert_eq!(label(&e), "1:3");
+        assert_eq!(e.snapshot().preview_slide.map(|s| s.label).as_deref(), Some("1:2"));
+
+        // Fim desta Bíblia: Próximo fica onde está.
+        e.apply(show("ex 1 2", false)).unwrap();
+        e.apply(Command::Next).unwrap();
+        assert_eq!((label(&e), title(&e, 2)), ("1:2".into(), "Êxodo 1".into()));
+
+        // Versículo que não existe.
+        assert!(e.apply(show("gn 1 9", false)).is_err());
+    }
+
+    #[test]
+    fn presentations_from_the_library_go_live_without_duplicates() {
+        let db = Db::open_in_memory().unwrap();
+        let slides: Vec<Slide> = (1..=3).map(|i| Slide::new(format!("Slide {i}"), format!("texto {i}"))).collect();
+        let p = db.add_presentation("Pregação", &slides, 10, false).unwrap();
+        let e = Engine::new(db);
+        e.apply(Command::ShowPresentation { id: p.id, slide: 0, preview: false }).unwrap();
+        let st = e.snapshot();
+        assert_eq!(st.service.items.len(), 1);
+        assert_eq!(st.service.items[0].kind, ItemKind::Presentation);
+        assert_eq!(st.live_slide.map(|s| s.text).as_deref(), Some("texto 1"));
+        e.apply(Command::Next).unwrap();
+        assert_eq!(e.snapshot().live_slide.map(|s| s.text).as_deref(), Some("texto 2"));
+        // De novo (outro slide, fora do intervalo): reaproveita o item.
+        e.apply(Command::ShowPresentation { id: p.id, slide: 99, preview: false }).unwrap();
+        assert_eq!(e.snapshot().service.items.len(), 1);
+        assert_eq!(e.snapshot().live_slide.map(|s| s.text).as_deref(), Some("texto 3"));
+        assert!(e.apply(Command::ShowPresentation { id: 999, slide: 0, preview: false }).is_err());
     }
 
     #[test]

@@ -14,3 +14,4 @@ uuid.workspace = true
 rusqlite.workspace = true
 tracing.workspace = true
 flate2 = "1"
+tempfile = "3"

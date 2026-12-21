@@ -161,6 +161,7 @@ fn request(engine: &Engine, method: &str, params: serde_json::Value) -> Result<s
             json(serde_json::to_value(found))
         }
         "list_media" => json(serde_json::to_value(db.list_media(p.filter, &p.query).map_err(|e| e.to_string())?)),
+        "list_presentations" => json(serde_json::to_value(db.list_presentations(&p.query).map_err(|e| e.to_string())?)),
         _ => Err(format!("consulta desconhecida: {method}")),
     }
 }
@@ -177,6 +178,8 @@ pub type AssetFn = Arc<dyn Fn(&str) -> Option<Asset> + Send + Sync>;
 /// Avisa quem usa o servidor que chegou um arquivo do celular (o computador
 /// gera a miniatura e descobre a duração).
 pub type UploadFn = Arc<dyn Fn(&MediaItem) + Send + Sync>;
+/// Chamado quando um celular manda uma apresentação (já convertida e guardada).
+pub type PresentationFn = Arc<dyn Fn(&lumen_core::present::Presentation) + Send + Sync>;
 
 /// Tamanho máximo de um arquivo enviado pelo celular.
 pub const MAX_UPLOAD: u64 = 4 * 1024 * 1024 * 1024;
@@ -228,13 +231,14 @@ pub struct Config {
     /// A interface web; sem ela, só o WebSocket funciona.
     pub assets: Option<AssetFn>,
     pub on_upload: Option<UploadFn>,
+    pub on_presentation: Option<PresentationFn>,
     /// Pasta com o APK do app (veja [`android_release`]).
     pub android: Option<PathBuf>,
 }
 
 impl Config {
     pub fn new(name: &str, port: u16) -> Self {
-        Self { name: name.into(), port, bind: std::net::Ipv4Addr::UNSPECIFIED.into(), announce: false, media_dir: None, assets: None, on_upload: None, android: None }
+        Self { name: name.into(), port, bind: std::net::Ipv4Addr::UNSPECIFIED.into(), announce: false, media_dir: None, assets: None, on_upload: None, on_presentation: None, android: None }
     }
 }
 
@@ -323,6 +327,7 @@ struct AppState {
     fails: Arc<Mutex<(u32, u64)>>,
     media_dir: Option<PathBuf>,
     on_upload: Option<UploadFn>,
+    on_presentation: Option<PresentationFn>,
     cameras: Cameras,
     android: Option<PathBuf>,
     /// Quem pôs cada mídia no ar: arquivo → (token, nome do aparelho).
@@ -382,7 +387,7 @@ impl AppState {
                 role.label()
             ));
         }
-        let sends = matches!(cmd, Command::SetMediaLayer { .. } | Command::ShowCamera { .. });
+        let sends = matches!(cmd, Command::SetMediaLayer { .. } | Command::ShowCamera { .. } | Command::ShowPresentation { .. });
         if sends && !role.can_send_media() {
             return Gate::Deny(format!("Sua função ({}) não projeta mídia.", role.label()));
         }
@@ -435,6 +440,10 @@ impl AppState {
                 let name = self.cameras.lock().ok().and_then(|m| m.get(id).map(|f| f.name.clone()));
                 format!("Câmera: {}", name.unwrap_or_else(|| id.clone()))
             }
+            Command::ShowPresentation { id, .. } => match self.engine.db().get_presentation(*id) {
+                Ok(p) => format!("Apresentação: {}", p.title),
+                Err(_) => "Apresentação".into(),
+            },
             _ => "Pedido".into(),
         }
     }
@@ -498,6 +507,7 @@ fn router(st: AppState) -> Router {
         .route("/health", get(|| async { "ok" }))
         .route("/info", get(info))
         .route("/upload", post(upload).layer(DefaultBodyLimit::disable()))
+        .route("/upload/presentation", post(upload_presentation).layer(DefaultBodyLimit::disable()))
         .route("/camera/publish", get(camera_publish))
         .route("/camera/watch", get(camera_watch))
         .route("/quiz", get(|| async { ([(header::CONTENT_TYPE, "text/html; charset=utf-8")], include_str!("quiz.html")) }))
@@ -528,6 +538,7 @@ pub async fn start(engine: Arc<Engine>, cfg: Config) -> anyhow::Result<ServerHan
         fails: Arc::default(),
         media_dir: cfg.media_dir,
         on_upload: cfg.on_upload,
+        on_presentation: cfg.on_presentation,
         cameras: Arc::default(),
         android: cfg.android,
         owners: Arc::default(),
@@ -726,49 +737,66 @@ fn fail(code: StatusCode, msg: impl Into<String>) -> Response {
     (code, Json(serde_json::json!({ "error": msg.into() }))).into_response()
 }
 
-/// Recebe um arquivo do celular, gravando aos pedaços (vídeo pode ter GBs).
-async fn upload(State(st): State<AppState>, Query(q): Query<UploadQuery>, body: Body) -> Response {
-    use tokio::io::AsyncWriteExt;
-    if !st.authorized(q.token.as_deref()) {
-        return fail(StatusCode::UNAUTHORIZED, NOT_PAIRED);
+/// Quem manda arquivo precisa estar pareado, com envio ligado e função que envia mídia.
+/// Devolve a pasta de mídia.
+fn may_upload(st: &AppState, token: Option<&str>) -> Result<PathBuf, Response> {
+    if !st.authorized(token) {
+        return Err(fail(StatusCode::UNAUTHORIZED, NOT_PAIRED));
     }
     let g = st.general();
     if !g.remote.allow_upload {
-        return fail(StatusCode::FORBIDDEN, "O envio de mídia pelo celular está desligado no computador (Configurações › Controle remoto).");
+        return Err(fail(
+            StatusCode::FORBIDDEN,
+            "O envio de mídia pelo celular está desligado no computador (Configurações › Controle remoto).",
+        ));
     }
-    let (role, _) = st.who(q.token.as_deref(), &g);
+    let (role, _) = st.who(token, &g);
     if !role.can_send_media() {
-        return fail(StatusCode::FORBIDDEN, format!("Sua função ({}) não envia mídia.", role.label()));
+        return Err(fail(StatusCode::FORBIDDEN, format!("Sua função ({}) não envia mídia.", role.label())));
     }
-    let Some(dir) = st.media_dir.clone() else {
-        return fail(StatusCode::SERVICE_UNAVAILABLE, "este computador não recebe arquivos");
+    st.media_dir.clone().ok_or_else(|| fail(StatusCode::SERVICE_UNAVAILABLE, "este computador não recebe arquivos"))
+}
+
+/// Grava o corpo do pedido em `path`, aos pedaços (vídeo pode ter GBs). Devolve o tamanho.
+async fn receive(body: Body, path: &std::path::Path, max: u64) -> Result<u64, (StatusCode, String)> {
+    use tokio::io::AsyncWriteExt;
+    let io = |e: std::io::Error| (StatusCode::INTERNAL_SERVER_ERROR, format!("não consegui gravar: {e}"));
+    let mut f = tokio::fs::File::create(path).await.map_err(io)?;
+    let mut stream = body.into_data_stream();
+    let mut size = 0u64;
+    while let Some(chunk) = stream.next().await {
+        let chunk = chunk.map_err(|e| (StatusCode::BAD_REQUEST, format!("envio interrompido: {e}")))?;
+        size += chunk.len() as u64;
+        if size > max {
+            return Err((StatusCode::PAYLOAD_TOO_LARGE, format!("arquivo grande demais (máximo {} MB)", max / 1024 / 1024)));
+        }
+        f.write_all(&chunk).await.map_err(io)?;
+    }
+    f.flush().await.map_err(io)?;
+    if size == 0 {
+        return Err((StatusCode::BAD_REQUEST, "arquivo vazio".into()));
+    }
+    Ok(size)
+}
+
+/// Recebe uma foto, vídeo ou música do celular.
+async fn upload(State(st): State<AppState>, Query(q): Query<UploadQuery>, body: Body) -> Response {
+    let dir = match may_upload(&st, q.token.as_deref()) {
+        Ok(d) => d,
+        Err(r) => return r,
     };
     let Some(kind) = MediaKind::from_path(&q.name) else {
-        return fail(StatusCode::UNSUPPORTED_MEDIA_TYPE, "formato não suportado (use foto, vídeo ou música)");
+        let msg = if lumen_core::present::is_presentation(&q.name) {
+            "PowerPoint e PDF vão por Apresentação (atualize o app do celular)"
+        } else {
+            "formato não suportado (use foto, vídeo ou música)"
+        };
+        return fail(StatusCode::UNSUPPORTED_MEDIA_TYPE, msg);
     };
     let ext = q.name.rsplit('.').next().unwrap_or("bin").to_lowercase();
     let file = format!("{}.{ext}", uuid::Uuid::new_v4().simple());
     let path = dir.join(&file);
-    let result: Result<u64, (StatusCode, String)> = async {
-        let io = |e: std::io::Error| (StatusCode::INTERNAL_SERVER_ERROR, format!("não consegui gravar: {e}"));
-        let mut f = tokio::fs::File::create(&path).await.map_err(io)?;
-        let mut stream = body.into_data_stream();
-        let mut size = 0u64;
-        while let Some(chunk) = stream.next().await {
-            let chunk = chunk.map_err(|e| (StatusCode::BAD_REQUEST, format!("envio interrompido: {e}")))?;
-            size += chunk.len() as u64;
-            if size > MAX_UPLOAD {
-                return Err((StatusCode::PAYLOAD_TOO_LARGE, "arquivo grande demais (máximo 4 GB)".into()));
-            }
-            f.write_all(&chunk).await.map_err(io)?;
-        }
-        f.flush().await.map_err(io)?;
-        if size == 0 {
-            return Err((StatusCode::BAD_REQUEST, "arquivo vazio".into()));
-        }
-        Ok(size)
-    }
-    .await;
+    let result = receive(body, &path, MAX_UPLOAD).await;
     let size = match result {
         Ok(s) => s,
         Err((code, msg)) => {
@@ -802,6 +830,51 @@ async fn upload(State(st): State<AppState>, Query(q): Query<UploadQuery>, body: 
             let _ = tokio::fs::remove_file(&path).await;
             fail(StatusCode::INTERNAL_SERVER_ERROR, e.to_string())
         }
+    }
+}
+
+#[derive(Deserialize)]
+struct PresentationQuery {
+    token: Option<String>,
+    /// Nome original do arquivo (vira o título; a extensão diz o formato).
+    name: String,
+}
+
+/// Recebe um PowerPoint ou PDF do celular, converte em imagens (fiel ao original) e guarda na
+/// mídia. Responde com a apresentação pronta; o celular manda `show_presentation` para projetar.
+async fn upload_presentation(State(st): State<AppState>, Query(q): Query<PresentationQuery>, body: Body) -> Response {
+    let dir = match may_upload(&st, q.token.as_deref()) {
+        Ok(d) => d,
+        Err(r) => return r,
+    };
+    if !lumen_core::present::is_presentation(&q.name) {
+        return fail(StatusCode::UNSUPPORTED_MEDIA_TYPE, "formato não suportado (use PowerPoint ou PDF)");
+    }
+    let ext = q.name.rsplit('.').next().unwrap_or("pdf").to_lowercase();
+    let tmp = match tempfile::Builder::new().prefix(".recebendo-").suffix(&format!(".{ext}")).tempfile_in(&dir) {
+        Ok(t) => t.into_temp_path(),
+        Err(e) => return fail(StatusCode::INTERNAL_SERVER_ERROR, format!("não consegui gravar: {e}")),
+    };
+    if let Err((code, msg)) = receive(body, &tmp, lumen_core::present::MAX_BYTES).await {
+        return fail(code, msg);
+    }
+    // Converter leva alguns segundos. Termina e guarda mesmo se o celular desistir de esperar.
+    let engine = st.engine.clone();
+    let name = q.name.clone();
+    let done = tokio::task::spawn_blocking(move || {
+        let c = lumen_core::present::convert(&tmp, &name, &dir, false)?;
+        engine.db().add_presentation(&c.title, &c.slides, c.size, true)
+    })
+    .await;
+    match done {
+        Ok(Ok(p)) => {
+            if let Some(cb) = &st.on_presentation {
+                cb(&p);
+            }
+            Json(p).into_response()
+        }
+        Ok(Err(e)) => fail(StatusCode::UNPROCESSABLE_ENTITY, format!("não consegui converter: {e}")),
+        Err(e) => fail(StatusCode::INTERNAL_SERVER_ERROR, e.to_string()),
     }
 }
 
@@ -1307,6 +1380,48 @@ mod tests {
         let known = request(&engine, "known_media", files).unwrap();
         assert_eq!(known[0]["id"], items[0].id);
         assert!(known[1].is_null() && known[2].is_null(), "{known}");
+    }
+
+    #[tokio::test]
+    async fn phone_sends_presentations() {
+        let dir = tempfile::tempdir().unwrap();
+        let engine = Engine::new(Db::open_in_memory().unwrap());
+        let got = Arc::new(Mutex::new(0));
+        let g = got.clone();
+        let cfg = Config {
+            media_dir: Some(dir.path().into()),
+            on_presentation: Some(Arc::new(move |_| *g.lock().unwrap() += 1)),
+            ..Config::new("T", 0)
+        };
+        let server = start(engine.clone(), cfg).await.unwrap();
+        let no = http(server.addr, "POST /upload/presentation?name=a.pdf HTTP/1.1", b"pdf").await;
+        assert!(no.starts_with("HTTP/1.1 401"), "{no}");
+        let token = paired_token(&engine);
+        let bad = http(server.addr, &format!("POST /upload/presentation?token={token}&name=foto.jpg HTTP/1.1"), b"x").await;
+        assert!(bad.starts_with("HTTP/1.1 415"), "{bad}");
+        // PowerPoint ou PDF pelo envio de fotos: avisa que é pelo outro caminho.
+        let old = http(server.addr, &format!("POST /upload?token={token}&name=a.pdf HTTP/1.1"), b"x").await;
+        assert!(old.starts_with("HTTP/1.1 415") && old.contains("Apresenta"), "{old}");
+        // Arquivo quebrado: não guarda nada e não deixa sobra na pasta.
+        let broken = http(server.addr, &format!("POST /upload/presentation?token={token}&name=a.pdf HTTP/1.1"), b"nada").await;
+        assert!(broken.starts_with("HTTP/1.1 422"), "{broken}");
+        assert!(std::fs::read_dir(dir.path()).unwrap().all(|e| !e.unwrap().file_name().to_string_lossy().starts_with(".recebendo")));
+        assert!(engine.db().list_presentations("").unwrap().is_empty());
+
+        // PDF de verdade (precisa do pdftoppm, que vem no poppler-utils).
+        if std::process::Command::new("pdftoppm").arg("-v").output().is_err() {
+            return;
+        }
+        let pdf = b"%PDF-1.4\n1 0 obj<</Type/Catalog/Pages 2 0 R>>endobj\n2 0 obj<</Type/Pages/Kids[3 0 R]/Count 1>>endobj\n\
+3 0 obj<</Type/Page/Parent 2 0 R/MediaBox[0 0 320 180]>>endobj\ntrailer<</Root 1 0 R>>\n%%EOF\n";
+        let ok = http(server.addr, &format!("POST /upload/presentation?token={token}&name=Prega%C3%A7%C3%A3o.pdf HTTP/1.1"), pdf).await;
+        assert!(ok.starts_with("HTTP/1.1 200"), "{ok}");
+        let list = engine.db().list_presentations("").unwrap();
+        assert_eq!((list[0].title.as_str(), list[0].slides.len(), list[0].from_phone), ("Pregação", 1, true));
+        assert!(dir.path().join(list[0].slides[0].image.as_deref().unwrap()).exists());
+        assert_eq!(*got.lock().unwrap(), 1);
+        // O celular vê a lista em Do computador › Apresentações.
+        assert_eq!(request(&engine, "list_presentations", serde_json::json!({})).unwrap()[0]["id"], list[0].id);
     }
 
     #[tokio::test]

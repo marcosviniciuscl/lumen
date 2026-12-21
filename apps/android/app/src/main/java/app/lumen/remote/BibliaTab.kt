@@ -36,7 +36,6 @@ import androidx.compose.runtime.LaunchedEffect
 import androidx.compose.runtime.getValue
 import androidx.compose.runtime.mutableStateOf
 import androidx.compose.runtime.remember
-import androidx.compose.runtime.rememberCoroutineScope
 import androidx.compose.runtime.saveable.rememberSaveable
 import androidx.compose.runtime.setValue
 import androidx.compose.ui.Alignment
@@ -49,6 +48,7 @@ import androidx.compose.ui.text.font.FontWeight
 import androidx.compose.ui.text.input.ImeAction
 import androidx.compose.ui.unit.dp
 import androidx.compose.ui.unit.sp
+import androidx.lifecycle.compose.collectAsStateWithLifecycle
 import kotlinx.coroutines.delay
 import kotlinx.serialization.json.buildJsonObject
 import kotlinx.serialization.json.put
@@ -69,15 +69,15 @@ private object Recents {
 @Composable
 fun BibleTab(client: LumenClient) {
     val ctx = LocalContext.current
-    val scope = rememberCoroutineScope()
     var versions by remember { mutableStateOf<List<BibleVersion>>(emptyList()) }
     var version by rememberSaveable { mutableStateOf("") }
     var ref by rememberSaveable { mutableStateOf("") }
     var result by remember { mutableStateOf<BibleLookup?>(null) }
     var error by remember { mutableStateOf<String?>(null) }
+    // Versículo escolhido: Projetar começa nele e o Próximo segue para os seguintes.
     var from by remember { mutableStateOf<Int?>(null) }
-    var to by remember { mutableStateOf<Int?>(null) }
     var recents by remember { mutableStateOf(Recents.load(ctx)) }
+    val live by client.state.collectAsStateWithLifecycle()
     val listState = rememberLazyListState()
 
     LaunchedEffect(Unit) {
@@ -95,20 +95,25 @@ fun BibleTab(client: LumenClient) {
         }.onSuccess {
             result = it; error = null
             from = it.verseStart ?: it.verses.firstOrNull()?.verse
-            to = it.verseEnd ?: it.verseStart ?: from
             val i = it.verses.indexOfFirst { v -> v.verse == from }
             if (i >= 0) listState.scrollToItem(i)
         }.onFailure { error = it.message; result = null }
     }
-    val selRef = result?.let { r ->
-        val a = from ?: return@let null
-        val b = to ?: a
-        "${r.bookName} ${r.chapter}:" + if (b > a) "$a-$b" else "$a"
-    }
+    val selRef = result?.let { r -> from?.let { "${r.bookName} ${r.chapter}:$it" } }
     fun project(preview: Boolean) {
         val r = selRef ?: return
         recents = Recents.add(ctx, r)
-        client.act(scope) { addAndProject(cmd("add_bible", "reference" to r, "version" to version), preview = preview) }
+        // O computador põe o capítulo inteiro no culto: o Próximo (ou o volume) passa os versículos.
+        client.send(cmd("show_bible", "reference" to r, "version" to version, "preview" to preview))
+    }
+    // Versículo deste capítulo que está no ar agora.
+    val liveVerse = live?.let { s ->
+        val c = s.live ?: return@let null
+        val it = s.item(c.item)?.takeIf { it.kind == "bible" } ?: return@let null
+        val (refs, ver) = it.source?.split('|')?.takeIf { p -> p.size == 2 } ?: return@let null
+        val r = result ?: return@let null
+        val (ch, v) = it.slides.getOrNull(c.slide)?.label?.split(':')?.mapNotNull { n -> n.toIntOrNull() }?.takeIf { n -> n.size == 2 } ?: return@let null
+        v.takeIf { refs.substringBeforeLast(' ') == r.bookName && ch == r.chapter && ver.equals(version, ignoreCase = true) }
     }
 
     Column(Modifier.fillMaxSize()) {
@@ -148,28 +153,28 @@ fun BibleTab(client: LumenClient) {
             if (r == null) {
                 item {
                     Text(
-                        error ?: "Digite livro, capítulo e versículo. Toque num versículo para escolher; toque em outro para fazer um trecho.",
+                        error ?: "Digite livro, capítulo e versículo e toque em Projetar. Depois, Próximo (ou o volume) passa para o versículo seguinte.",
                         color = if (error != null) C.live else C.mu, fontSize = 14.sp, modifier = Modifier.padding(vertical = 8.dp),
                     )
                 }
             } else {
                 items(r.verses, key = { it.verse }) { v ->
-                    val a = from
-                    val b = to ?: a
-                    val sel = a != null && b != null && v.verse in minOf(a, b)..maxOf(a, b)
+                    val sel = v.verse == from
+                    val onAir = v.verse == liveVerse
+                    val edge = if (onAir) C.live else C.pr
                     Row(
-                        Modifier.fillMaxWidth().clip(RoundedCornerShape(16.dp)).background(if (sel) C.s2 else C.s1)
-                            .then(if (sel) Modifier.border(2.dp, C.pr, RoundedCornerShape(16.dp)) else Modifier)
-                            .clickable {
-                                // 1º toque escolhe; 2º faz o trecho; 3º recomeça.
-                                if (from == null || from != to) { from = v.verse; to = v.verse }
-                                else { val x = from!!; from = minOf(x, v.verse); to = maxOf(x, v.verse) }
-                            }
+                        Modifier.fillMaxWidth().clip(RoundedCornerShape(16.dp)).background(if (sel || onAir) C.s2 else C.s1)
+                            .then(if (sel || onAir) Modifier.border(2.dp, edge, RoundedCornerShape(16.dp)) else Modifier)
+                            .clickable { from = v.verse }
                             .padding(16.dp, 14.dp),
                         horizontalArrangement = Arrangement.spacedBy(14.dp),
                     ) {
-                        Text("${v.verse}", color = if (sel) C.prL else C.dim, fontWeight = FontWeight.Bold, fontSize = 14.sp, modifier = Modifier.padding(top = 2.dp))
-                        Text(v.text, fontSize = 16.sp, lineHeight = 22.sp)
+                        Text(
+                            "${v.verse}", color = if (onAir) C.live else if (sel) C.prL else C.dim,
+                            fontWeight = FontWeight.Bold, fontSize = 14.sp, modifier = Modifier.padding(top = 2.dp),
+                        )
+                        Text(v.text, fontSize = 16.sp, lineHeight = 22.sp, modifier = Modifier.weight(1f))
+                        if (onAir) Text("NO AR", color = C.live, fontSize = 11.sp, fontWeight = FontWeight.ExtraBold)
                     }
                 }
             }

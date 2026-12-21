@@ -95,6 +95,7 @@ impl Db {
         let conn = Connection::open(path)?;
         conn.execute_batch(SCHEMA)?;
         conn.execute_batch(crate::media::SCHEMA)?;
+        conn.execute_batch(crate::present::SCHEMA)?;
         migrate(&conn)?;
         Ok(Self { conn })
     }
@@ -103,6 +104,7 @@ impl Db {
         let conn = Connection::open_in_memory()?;
         conn.execute_batch(SCHEMA)?;
         conn.execute_batch(crate::media::SCHEMA)?;
+        conn.execute_batch(crate::present::SCHEMA)?;
         Ok(Self { conn })
     }
 

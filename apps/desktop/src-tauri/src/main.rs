@@ -358,6 +358,12 @@ async fn restart_server(app: AppHandle) {
                 let _ = app.emit("media", ());
             })
         }),
+        on_presentation: Some({
+            let app = app.clone();
+            std::sync::Arc::new(move |_: &lumen_core::present::Presentation| {
+                let _ = app.emit("presentations", ());
+            })
+        }),
         ..lumen_server::Config::new(&general.computer_name, if general.network.port == 0 { lumen_server::DEFAULT_PORT } else { general.network.port })
     };
     match lumen_server::start(st.engine.clone(), cfg).await {
@@ -590,6 +596,11 @@ fn main() {
             get_general,
             set_general,
             present::import_presentation,
+            present::save_presentation,
+            present::discard_presentation,
+            present::list_presentations,
+            present::rename_presentation,
+            present::delete_presentation,
             present::quiz_link,
             stream::audio_inputs,
             stream::stream_start,

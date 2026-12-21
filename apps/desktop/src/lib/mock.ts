@@ -1,13 +1,14 @@
 // Núcleo simulado para abrir a interface no navegador comum (npm run dev),
 // sem o Tauri. Serve só para desenvolver e revisar telas: o comportamento
 // de verdade está em crates/lumen-core (Rust).
-import type { Command, GeneralSettings, LiveState, MediaFilter, MediaItem, MediaKind, OutputConfig, ServiceItem, Slide, Song, SongSummary } from "./api";
+import type { Command, GeneralSettings, LiveState, MediaFilter, MediaItem, MediaKind, OutputConfig, Presentation, ServiceItem, Slide, Song, SongSummary } from "./api";
 import { DEFAULT_GENERAL, normalizeGeneral } from "./settings";
 import { applySceneCommand, defaultSceneSet, fillSlots, runAutos } from "./scenes";
 import { applyInteractive, emptyInteractive } from "./interactive";
 import { timerElapsed } from "./api";
 import { classifyGpu, recommend, type PerfSettings } from "./perf";
 import { guessKey, keyRoot, semitones, songSlides, transposeRows, usesFlats } from "./chords";
+import { DEMO_BIBLE_VERSION, DEMO_CHAPTERS } from "./demoBible";
 
 const songs: Song[] = [
   {
@@ -168,6 +169,20 @@ function songItem(id: number): ServiceItem {
 const mediaLib: MediaItem[] = [];
 const mediaListeners = new Set<() => void>();
 const mediaChanged = () => mediaListeners.forEach((l) => l());
+
+// ----- Apresentações (demonstração: uma de exemplo, em texto; importar só no programa instalado) -----
+const presentations: Presentation[] = [
+  {
+    id: 1, title: "Avisos da semana", size_bytes: 48_000, from_phone: false, added_at: Math.floor(Date.now() / 1000) - 86_400,
+    slides: [
+      { label: "Bem-vindos", text: "Bem-vindos!\nQue bom ter você aqui hoje" },
+      { label: "Reunião de oração", text: "Reunião de oração\nQuarta-feira, 19h30" },
+      { label: "Escola bíblica", text: "Escola bíblica\nDomingo, 9h" },
+    ],
+  },
+];
+const presListeners = new Set<() => void>();
+const presChanged = () => presListeners.forEach((l) => l());
 const fmt = (ms: number) => `${Math.floor(ms / 60000)}:${String(Math.floor(ms / 1000) % 60).padStart(2, "0")}`;
 
 function mediaItem(id: number): ServiceItem {
@@ -200,6 +215,72 @@ function pauseOther(audio: boolean) {
     const p = state.audio_playback, now = Date.now();
     state.audio_playback = { ...p, position_ms: p.position_ms + now - p.at_ms, at_ms: now, playing: false };
   }
+}
+
+// ----- Bíblia (demonstração: só alguns capítulos da BPM; o núcleo faz o mesmo em engine.rs) -----
+const DEMO_BOOKS = [
+  { n: 19, name: "Salmos", chapters: 150, keys: ["sl", "sal", "salmo", "salmos"] },
+  { n: 43, name: "João", chapters: 21, keys: ["jo", "joao", "joão"] },
+];
+type BibleRef = { book: number; name: string; chapter: number; start: number | null; end: number | null };
+const DEMO_HINT = "No modo demonstração só há Salmos 23 e 24 e João 3 (BPM).";
+
+function parseRef(input: string): BibleRef {
+  const m = input.trim().toLowerCase().match(/^(\D+?)\s*(\d+)(?:[\s:.]+(\d+))?(?:\s*-\s*(\d+))?\s*$/);
+  const b = m && DEMO_BOOKS.find((x) => x.keys.includes(m[1].replace(/[\s.]/g, "")));
+  if (!m || !b) throw new Error(DEMO_HINT);
+  const start = m[3] ? Number(m[3]) || null : null;
+  return { book: b.n, name: b.name, chapter: Number(m[2]), start, end: start && m[4] ? Number(m[4]) : null };
+}
+const refDisplay = (r: BibleRef) =>
+  `${r.name} ${r.chapter}` + (r.start ? `:${r.start}` + (r.end && r.end > r.start ? `-${r.end}` : "") : "");
+const demoVerses = (r: BibleRef, version: string) =>
+  version.toUpperCase() === DEMO_BIBLE_VERSION ? (DEMO_CHAPTERS[`${r.book}:${r.chapter}`] ?? []) : [];
+
+/** Item da Bíblia: os versículos pedidos, ou o capítulo inteiro (`whole`). */
+function bibleItem(r: BibleRef, version: string, whole: boolean): ServiceItem | null {
+  const all = demoVerses(r, version);
+  const a = whole ? 1 : (r.start ?? 1);
+  const b = whole || r.start === null ? all.length : (r.end ?? r.start);
+  const verses = all.map((text, i) => ({ verse: i + 1, text })).filter((v) => v.verse >= a && v.verse <= b);
+  if (!verses.length) return null;
+  const V = version.toUpperCase();
+  const shown = whole ? refDisplay({ ...r, start: null }) : refDisplay({ ...r, start: verses[0].verse, end: verses[verses.length - 1].verse });
+  return {
+    id: uid(), kind: "bible", title: shown, subtitle: `${V} · ${verses.length} versículos`, source: `${shown}|${V}`,
+    slides: verses.map((v) => ({
+      label: `${r.chapter}:${v.verse}`, text: v.text, footer: `${r.name.toUpperCase()} ${r.chapter}:${v.verse} · ${V}`, footer_kind: "reference" as const,
+    })),
+  };
+}
+
+/** Onde a leitura continua depois (ou antes) de um item da Bíblia. */
+function bibleContinue(it: ServiceItem, forward: boolean): { item: ServiceItem; at: number } | null {
+  const cut = it.source?.lastIndexOf("|") ?? -1;
+  if (cut < 0) return null;
+  const r = parseRef(it.source!.slice(0, cut));
+  const version = it.source!.slice(cut + 1);
+  const edge = forward ? it.slides[it.slides.length - 1] : it.slides[0];
+  const [chapter, verse] = (edge?.label ?? "").split(":").map(Number);
+  const chap = bibleItem({ ...r, chapter }, version, true);
+  const p = chap ? chap.slides.findIndex((s) => s.label === `${chapter}:${verse}`) : -1;
+  if (chap && p >= 0 && (forward ? p + 1 < chap.slides.length : p > 0)) return { item: chap, at: forward ? p + 1 : p - 1 };
+  // Capítulo vizinho (a demonstração não passa de livro).
+  const book = DEMO_BOOKS.find((b) => b.n === r.book)!;
+  const next = forward ? chapter + 1 : chapter - 1;
+  if (next < 1 || next > book.chapters) return null;
+  const other = bibleItem({ ...r, chapter: next }, version, true);
+  return other && { item: other, at: forward ? 0 : other.slides.length - 1 };
+}
+
+/** Projeta na hora (Bíblia, apresentação), reaproveitando o mesmo conteúdo já no culto. */
+function showNow(fresh: ServiceItem, at: number, preview: boolean) {
+  const items = state.service.items;
+  let it = items.find((i) => i.kind === fresh.kind && i.source === fresh.source);
+  if (it) Object.assign(it, { ...fresh, id: it.id });
+  else items.push((it = fresh));
+  if (preview) state.preview = { item: it.id, slide: at };
+  else goLive(it, at);
 }
 
 function goLive(item: ServiceItem, slide: number) {
@@ -267,7 +348,31 @@ function applyOther(cmd: Command) {
     case "add_song": items.push(songItem(cmd.song_id)); break;
     case "add_text": items.push({ id: uid(), kind: "text", title: cmd.title, subtitle: "", slides: toSlides(cmd.text, false) }); break;
     case "add_presentation": items.push({ id: uid(), kind: "presentation", title: cmd.title, subtitle: `${cmd.slides.length} slides`, slides: cmd.slides }); break;
-    case "add_bible": throw new Error("Bíblia não disponível no modo demonstração");
+    case "add_bible": {
+      const r = parseRef(cmd.reference);
+      const it = bibleItem(r, cmd.version, false);
+      if (!it) throw new Error(`${refDisplay(r)} (${cmd.version.toUpperCase()}) não encontrado. ${DEMO_HINT}`);
+      items.push(it);
+      break;
+    }
+    case "show_bible": {
+      const r = parseRef(cmd.reference);
+      const fresh = bibleItem(r, cmd.version, true);
+      const at = fresh ? fresh.slides.findIndex((s) => s.label === `${r.chapter}:${r.start ?? 1}`) : -1;
+      if (!fresh || at < 0) throw new Error(`${refDisplay(r)} (${cmd.version.toUpperCase()}) não encontrado. ${DEMO_HINT}`);
+      showNow(fresh, at, !!cmd.preview);
+      break;
+    }
+    case "show_presentation": {
+      const p = presentations.find((x) => x.id === cmd.id);
+      if (!p || !p.slides.length) throw new Error(`apresentação ${cmd.id} não encontrada`);
+      const fresh: ServiceItem = {
+        id: uid(), kind: "presentation", title: p.title, subtitle: `${p.slides.length} slides`,
+        source: `presentation:${p.id}`, slides: p.slides.map((x) => ({ ...x })),
+      };
+      showNow(fresh, Math.min(cmd.slide ?? 0, p.slides.length - 1), !!cmd.preview);
+      break;
+    }
     case "refresh_song":
       for (const it of items.filter((i) => i.kind === "song" && i.source === String(cmd.song_id))) {
         const f = songItem(cmd.song_id);
@@ -302,7 +407,13 @@ function applyOther(cmd: Command) {
       const c = state.live;
       if (!c) { if (cmd.type === "next" && state.preview) goLive(get(state.preview.item), state.preview.slide); break; }
       const it = get(c.item);
-      const n = cmd.type === "next" ? Math.min(c.slide + 1, it.slides.length - 1) : Math.max(c.slide - 1, 0);
+      const fwd = cmd.type === "next";
+      // Bíblia na ponta do item: continua no versículo vizinho (mesmo item).
+      if (it.kind === "bible" && (fwd ? c.slide + 1 >= it.slides.length : c.slide === 0)) {
+        const more = bibleContinue(it, fwd);
+        if (more) { Object.assign(it, { ...more.item, id: it.id }); goLive(it, more.at); break; }
+      }
+      const n = fwd ? Math.min(c.slide + 1, it.slides.length - 1) : Math.max(c.slide - 1, 0);
       goLive(it, n);
       break;
     }
@@ -398,6 +509,9 @@ export const mock = {
   onMedia(cb: () => void) {
     mediaListeners.add(cb);
   },
+  onPresentations(cb: () => void) {
+    presListeners.add(cb);
+  },
   onOutputs(cb: (l: OutputConfig[]) => void) {
     outputListeners.add(cb);
   },
@@ -450,14 +564,35 @@ export const mock = {
         return id;
       }
       case "delete_song": songs.splice(songs.findIndex((x) => x.id === args.id), 1); return null;
+      // A demonstração só traz trechos da BPM (o programa instalado traz as três versões inteiras).
       case "bible_versions": return [
-        { abbrev: "BLIVRE", name: "Bíblia Livre", copyright: "Bíblia Livre (BLIVRE), © 2018 Diego Santos, Mario Sérgio e Marco Teles. Licença CC BY 4.0 Brasil.", builtin: true },
-        { abbrev: "NBV", name: "Nova Bíblia Viva", copyright: "Biblica® Open Nova Bíblia Viva 2007, © 2007, 2010 Biblica, Inc. Licença CC BY-SA 4.0.", builtin: true },
         { abbrev: "BPM", name: "Bíblia Portuguesa Mundial", copyright: "Bíblia Portuguesa Mundial, domínio público.", builtin: true },
       ];
+      case "bible_lookup": {
+        const r = parseRef(String(args.reference));
+        const book = DEMO_BOOKS.find((b) => b.n === r.book)!;
+        return {
+          display: refDisplay(r), book: r.book, book_name: r.name, chapter: r.chapter, chapters: book.chapters,
+          verse_start: r.start, verse_end: r.end,
+          verses: demoVerses(r, String(args.version)).map((text, i) => ({ book: r.book, chapter: r.chapter, verse: i + 1, text })),
+        };
+      }
       case "bible_books": return [];
       case "media_folder": return "";
       case "media_extensions": return [["jpg", "jpeg", "png", "webp", "gif"], ["mp4", "webm"], ["mp3", "ogg", "wav", "m4a"]];
+      case "list_presentations": {
+        const q = norm(String(args.query ?? ""));
+        return presentations.filter((p) => norm(p.title).includes(q)).map((p) => structuredClone(p));
+      }
+      case "rename_presentation": {
+        const p = presentations.find((x) => x.id === args.id);
+        if (p) p.title = String(args.title).trim() || p.title;
+        presChanged();
+        return null;
+      }
+      case "delete_presentation": presentations.splice(presentations.findIndex((x) => x.id === args.id), 1); presChanged(); return null;
+      case "import_presentation": throw new Error("Importar PowerPoint e PDF funciona no programa instalado (não na demonstração).");
+      case "discard_presentation": return null;
       case "list_media": {
         const f = args.filter as MediaFilter;
         const q = norm(String(args.query ?? ""));

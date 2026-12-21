@@ -7,28 +7,37 @@
   import { fmtSize, fmtTime, importBrowserFiles, importPaths, mediaUrl, pickAndImport } from "../media";
   import Icon from "./Icon.svelte";
   import CameraFeed from "./CameraFeed.svelte";
+  import PresentationsView from "./PresentationsView.svelte";
+  import { modules } from "../modules.svelte";
+  import { isPresentation, presInbox } from "../presentations.svelte";
 
-  type Mode = "videos" | "images" | "audios" | "backgrounds";
+  type Mode = "videos" | "images" | "audios" | "presentations" | "backgrounds";
   // `onmode`: mostra as abas Vídeos / Imagens / Áudios (tela "Mídia").
   let {
     mode,
     selectedId = $bindable(),
     onmode,
   }: { mode: Mode; selectedId?: string | null; onmode?: (m: Mode) => void } = $props();
-  const tabs: { id: Mode; label: string; icon: string }[] = [
+  const allTabs: { id: Mode; label: string; icon: string }[] = [
     { id: "videos", label: "Vídeos", icon: "video" },
     { id: "images", label: "Imagens", icon: "image" },
     { id: "audios", label: "Áudios", icon: "volume" },
+    { id: "presentations", label: "Apresentações", icon: "file" },
   ];
+  // Apresentações some se o módulo "Importar apresentações" estiver desligado (Plugins).
+  const tabs = $derived(allTabs.filter((tb) => tb.id !== "presentations" || modules.on("import")));
+  const isPres = $derived(mode === "presentations");
+  let pres: PresentationsView | undefined = $state();
 
   const TEXT = {
     videos: { title: "Vídeos", empty: "Nenhum vídeo ainda", kind: "video", one: "vídeo", many: "vídeos" },
     images: { title: "Imagens", empty: "Nenhuma imagem ainda", kind: "image", one: "imagem", many: "imagens" },
     audios: { title: "Áudios", empty: "Nenhum áudio ainda", kind: "audio", one: "áudio", many: "áudios" },
+    presentations: { title: "Apresentações", empty: "Nenhuma apresentação ainda", kind: "any", one: "apresentação", many: "apresentações" },
     backgrounds: { title: "Fundos", empty: "Nenhum fundo ainda", kind: "any", one: "fundo", many: "fundos" },
   } as const;
   const t = $derived(TEXT[mode]);
-  const filter = $derived<MediaFilter>(mode);
+  const filter = $derived<MediaFilter>(mode === "presentations" ? "all" : mode);
   const isBg = $derived(mode === "backgrounds");
 
   let items = $state<MediaItem[]>([]);
@@ -40,6 +49,7 @@
   let renaming = $state<{ id: number; name: string } | null>(null);
 
   async function load() {
+    if (isPres) return; // a lista de apresentações é da PresentationsView
     try {
       items = await api.listMedia(filter, query);
       if (!items.some((m) => m.id === picked)) picked = items[0]?.id ?? null;
@@ -71,14 +81,22 @@
 
     // Arrastar arquivos do computador para a janela.
     let unlisten: (() => void) | undefined;
-    if (inTauri) {
+    if (inTauri && !isPres) {
       import("@tauri-apps/api/webview").then(async ({ getCurrentWebview }) => {
         unlisten = await getCurrentWebview().onDragDropEvent((ev) => {
           if (ev.payload.type === "over" || ev.payload.type === "enter") dragOver = true;
           else if (ev.payload.type === "leave") dragOver = false;
           else if (ev.payload.type === "drop") {
             dragOver = false;
-            run(() => importPaths(ev.payload.type === "drop" ? ev.payload.paths : [], isBg));
+            const paths = ev.payload.type === "drop" ? ev.payload.paths : [];
+            // PowerPoint e PDF vão para a aba Apresentações (que converte).
+            const pres = paths.find(isPresentation);
+            if (pres && onmode && modules.on("import")) {
+              presInbox.path = pres;
+              onmode("presentations");
+              return;
+            }
+            run(() => importPaths(paths, isBg));
           }
         });
       });
@@ -217,6 +235,8 @@
           Clique num fundo para pôr no telão (nível 1): a letra e a Bíblia aparecem por cima. Vídeos de fundo entram sem som e em loop.
         {:else if mode === "audios"}
           Música só toca: o telão continua mostrando o que já está. Duplo clique ou Enter toca.
+        {:else if isPres}
+          PowerPoint e PDF viram slides. Projetar põe no telão; → ou Próximo passa os slides. Arraste o arquivo para cá.
         {:else}
           Duplo clique ou Enter projeta. Arraste arquivos do computador para cá.
         {/if}
@@ -227,7 +247,7 @@
         <Icon name="search" size={16} />
         <input bind:value={query} placeholder={`Buscar ${t.many}…`} />
       </div>
-      <button class="primary" disabled={busy} onclick={() => run(() => pickAndImport(t.kind, isBg))}>
+      <button class="primary" disabled={busy} onclick={() => (isPres ? pres?.importFile() : run(() => pickAndImport(t.kind, isBg)))}>
         <Icon name="upload" size={16} /> {busy ? "Importando…" : "Importar"}
       </button>
     </div>
@@ -251,6 +271,9 @@
     </section>
   {/if}
 
+  {#if isPres}
+    <PresentationsView bind:this={pres} {query} />
+  {:else}
   {#if isBg && live.state && !live.perf.video_backgrounds}
     <p class="note"><Icon name="video" size={14} /> Modo leve: fundos em vídeo aparecem parados no telão (só a imagem).</p>
   {/if}
@@ -348,6 +371,7 @@
         </div>
       {/each}
     </div>
+  {/if}
   {/if}
 
   {#if dragOver}

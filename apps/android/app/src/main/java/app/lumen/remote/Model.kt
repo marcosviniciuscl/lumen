@@ -217,6 +217,17 @@ fun roleLabel(role: String?): String? = when (role) {
 @Serializable
 data class SlideStyle(val showReference: Boolean = true, val showSongInfo: Boolean = false)
 
+/** Apresentação (PowerPoint/PDF) guardada na mídia do computador. */
+@Serializable
+data class Presentation(
+    val id: Long,
+    val title: String = "",
+    val slides: List<Slide> = emptyList(),
+    val sizeBytes: Long = 0,
+    val fromPhone: Boolean = false,
+    val addedAt: Long = 0,
+)
+
 @Serializable
 data class SongSummary(val id: Long, val title: String, val artist: String = "", val key: String = "")
 

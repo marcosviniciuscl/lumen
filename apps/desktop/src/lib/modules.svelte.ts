@@ -13,7 +13,7 @@ export type ModuleInfo = {
 export const MODULES: ModuleInfo[] = [
   { id: "scenes", name: "Cenas e câmeras", desc: "Monta telas com câmera, letra e logo; troca sozinho conforme o que vai ao ar", icon: "camera", color: "#7c5cff", perms: "câmeras · saída" },
   { id: "stream", name: "Transmissão e OBS", desc: "Letra por cima da câmera no OBS, controle do OBS e transmissão direta", icon: "radio", color: "#ff5c5c", perms: "rede · saída" },
-  { id: "import", name: "Importar apresentações", desc: "PowerPoint, Keynote, Impress e PDF viram slides do culto", icon: "file", color: "#ff8a65", perms: "arquivos" },
+  { id: "import", name: "Importar apresentações", desc: "PowerPoint, Keynote, Impress e PDF viram slides (em Mídia › Apresentações)", icon: "file", color: "#ff8a65", perms: "arquivos" },
   { id: "interactive", name: "Interativos", desc: "Contagem regressiva, quiz com votação pelo celular e sorteios", icon: "clock", color: "#ffb547", perms: "saída · rede local" },
   { id: "remote", name: "Controle pelo celular", desc: "App Android e página web para passar slides e enviar mídia", icon: "monitor", color: "#3ddc97", perms: "rede local" },
 ];

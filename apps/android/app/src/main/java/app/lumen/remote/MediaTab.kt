@@ -34,10 +34,12 @@ import androidx.compose.material.icons.filled.Check
 import androidx.compose.material.icons.filled.FolderOpen
 import androidx.compose.material.icons.filled.MusicNote
 import androidx.compose.material.icons.filled.PlayArrow
+import androidx.compose.material.icons.filled.Slideshow
 import androidx.compose.material.icons.filled.Videocam
 import androidx.compose.material3.Button
 import androidx.compose.material3.ButtonDefaults
 import androidx.compose.material3.CircularProgressIndicator
+import androidx.compose.material3.LinearProgressIndicator
 import androidx.compose.material3.FilterChip
 import androidx.compose.material3.FilterChipDefaults
 import androidx.compose.material3.Icon
@@ -58,6 +60,7 @@ import androidx.compose.ui.draw.clip
 import androidx.compose.ui.graphics.Color
 import androidx.compose.ui.platform.LocalContext
 import androidx.lifecycle.compose.LocalLifecycleOwner
+import androidx.compose.ui.layout.ContentScale
 import androidx.compose.ui.text.font.FontWeight
 import androidx.compose.ui.text.style.TextOverflow
 import androidx.compose.ui.unit.dp
@@ -127,15 +130,21 @@ private fun PhoneGallery(client: LumenClient, onPlaying: () -> Unit) {
     var selected by remember(kind) { mutableStateOf<List<PhoneMedia>>(emptyList()) }
     val known by client.uploads.known.collectAsStateWithLifecycle()
     val jobs by client.uploads.jobs.collectAsStateWithLifecycle()
+    val pres by client.uploads.presentation.collectAsStateWithLifecycle()
     val status by client.status.collectAsStateWithLifecycle()
 
     val askPermission = rememberLauncherForActivityResult(ActivityResultContracts.RequestMultiplePermissions()) {
         granted = canReadGallery(ctx, kind)
         reload++
     }
+    // PowerPoint ou PDF: o computador converte, guarda na mídia e projeta.
+    val pickPresentation = rememberLauncherForActivityResult(ActivityResultContracts.OpenDocument()) { uri ->
+        if (uri != null) sendPresentation(ctx, client, uri)
+    }
     // Arquivos fora da galeria (pasta Download, Drive...).
     val pickFiles = rememberLauncherForActivityResult(ActivityResultContracts.GetMultipleContents()) { uris ->
-        val files = uris.mapNotNull { describe(ctx, it) }
+        // PowerPoint/PDF escolhido aqui também vai (como apresentação).
+        val files = uris.mapNotNull { u -> describe(ctx, u).also { if (it == null) sendPresentation(ctx, client, u, quiet = true) } }
         if (files.isNotEmpty()) {
             client.uploads.add(resolver, files, if (files.size == 1) Uploads.Then.Project else Uploads.Then.AddAndProject)
             onPlaying()
@@ -178,6 +187,7 @@ private fun PhoneGallery(client: LumenClient, onPlaying: () -> Unit) {
             PhoneKind.entries.forEach { k ->
                 Chip(kind == k, k.label) { kind = k }
             }
+            Chip(false, "Apresentação", Icons.Filled.Slideshow) { pickPresentation.launch(PRESENTATION_MIMES) }
             Chip(false, "Arquivos", Icons.Filled.FolderOpen) { pickFiles.launch("*/*") }
         }
 
@@ -235,6 +245,8 @@ private fun PhoneGallery(client: LumenClient, onPlaying: () -> Unit) {
                 }
             }
         }
+
+        pres?.let { PresentationCard(it) { client.uploads.clearPresentation() } }
 
         if (selected.isNotEmpty()) {
             val already = selected.count { known.containsKey(it.key) }
@@ -364,6 +376,76 @@ private fun AudioRow(m: PhoneMedia, known: Boolean, selected: Boolean, job: Uplo
     }
 }
 
+private val PRESENTATION_EXTS = setOf("pptx", "ppt", "pps", "ppsx", "odp", "key", "pdf")
+private val PRESENTATION_MIMES = arrayOf(
+    "application/pdf",
+    "application/vnd.openxmlformats-officedocument.presentationml.presentation",
+    "application/vnd.openxmlformats-officedocument.presentationml.slideshow",
+    "application/vnd.ms-powerpoint",
+    "application/vnd.oasis.opendocument.presentation",
+)
+
+/** Nome (com extensão) e tamanho de um arquivo escolhido. */
+private fun nameAndSize(ctx: android.content.Context, uri: Uri): Pair<String, Long> {
+    var name = "arquivo"
+    var size = -1L
+    ctx.contentResolver.query(uri, null, null, null, null)?.use { c ->
+        if (c.moveToFirst()) {
+            val n = c.getColumnIndex(android.provider.OpenableColumns.DISPLAY_NAME)
+            val sz = c.getColumnIndex(android.provider.OpenableColumns.SIZE)
+            if (n >= 0) c.getString(n)?.let { name = it }
+            if (sz >= 0 && !c.isNull(sz)) size = c.getLong(sz)
+        }
+    }
+    if (!name.contains('.')) {
+        val mime = ctx.contentResolver.getType(uri).orEmpty()
+        android.webkit.MimeTypeMap.getSingleton().getExtensionFromMimeType(mime)?.let { name = "$name.$it" }
+    }
+    return name to size
+}
+
+/** Manda um PowerPoint/PDF. `quiet`: arquivo de outro tipo é ignorado sem aviso. */
+private fun sendPresentation(ctx: android.content.Context, client: LumenClient, uri: Uri, quiet: Boolean = false) {
+    val (name, size) = nameAndSize(ctx, uri)
+    if (name.substringAfterLast('.').lowercase() !in PRESENTATION_EXTS) {
+        if (!quiet) client.reportError("Use PowerPoint (.pptx, .ppt, .odp) ou PDF.")
+        return
+    }
+    client.uploads.sendPresentation(ctx.contentResolver, uri, name, size)
+}
+
+/** Andamento do envio de uma apresentação (fica até tocar em OK). */
+@Composable
+private fun PresentationCard(j: Uploads.PresJob, onClose: () -> Unit) {
+    Column(
+        Modifier.padding(12.dp, 0.dp, 12.dp, 12.dp).fillMaxWidth().clip(RoundedCornerShape(18.dp)).background(C.s1).padding(16.dp),
+        verticalArrangement = Arrangement.spacedBy(8.dp),
+    ) {
+        Row(verticalAlignment = Alignment.CenterVertically) {
+            Icon(Icons.Filled.Slideshow, null, tint = C.prL, modifier = Modifier.size(20.dp))
+            Text("  ${j.name}", fontWeight = FontWeight.Bold, maxLines = 1, overflow = TextOverflow.Ellipsis, modifier = Modifier.weight(1f))
+            if (j.done != null || j.error != null) TextButton(onClick = onClose) { Text("OK") }
+        }
+        val done = j.done
+        when {
+            j.error != null -> Text(j.error, color = C.live, fontSize = 13.sp)
+            done != null -> Text(
+                "Pronta: ${done.slides.size} slides, indo para o telão (se o computador pedir, o operador aprova). " +
+                    "Próximo ou o volume passam os slides. Fica guardada em Do computador › Apresentações.",
+                color = C.mu, fontSize = 13.sp,
+            )
+            j.converting -> {
+                Text("Convertendo no computador… pode levar alguns segundos.", color = C.mu, fontSize = 13.sp)
+                LinearProgressIndicator(Modifier.fillMaxWidth())
+            }
+            else -> {
+                Text("Enviando… ${(j.progress * 100).toInt()}%", color = C.mu, fontSize = 13.sp)
+                LinearProgressIndicator(progress = { j.progress }, modifier = Modifier.fillMaxWidth())
+            }
+        }
+    }
+}
+
 /** Nome, tamanho e tipo de um arquivo escolhido fora da galeria. */
 private fun describe(ctx: android.content.Context, uri: Uri): PhoneMedia? {
     var name = "arquivo"
@@ -413,15 +495,24 @@ private fun describe(ctx: android.content.Context, uri: Uri): PhoneMedia? {
 private fun ComputerMedia(client: LumenClient) {
     val scope = rememberCoroutineScope()
     val state by client.state.collectAsStateWithLifecycle()
-    val filters = listOf("videos" to "Vídeos", "images" to "Imagens", "audios" to "Áudios", "backgrounds" to "Fundos")
+    val filters = listOf(
+        "videos" to "Vídeos", "images" to "Imagens", "audios" to "Áudios", "presentations" to "Apresentações", "backgrounds" to "Fundos",
+    )
     var filter by rememberSaveable { mutableStateOf("videos") }
     var query by rememberSaveable { mutableStateOf("") }
     var list by remember { mutableStateOf<List<MediaItem>>(emptyList()) }
+    var presentations by remember { mutableStateOf<List<Presentation>>(emptyList()) }
+    val isPres = filter == "presentations"
     LaunchedEffect(filter, query) {
         delay(200)
         while (true) {
-            runCatching { client.query<List<MediaItem>>("list_media", buildJsonObject { put("filter", filter); put("query", query) }) }
-                .onSuccess { list = it }
+            if (isPres) {
+                runCatching { client.query<List<Presentation>>("list_presentations", buildJsonObject { put("query", query) }) }
+                    .onSuccess { presentations = it }
+            } else {
+                runCatching { client.query<List<MediaItem>>("list_media", buildJsonObject { put("filter", filter); put("query", query) }) }
+                    .onSuccess { list = it }
+            }
             // Miniaturas novas (geradas no computador) aparecem sozinhas.
             delay(8000)
         }
@@ -445,14 +536,36 @@ private fun ComputerMedia(client: LumenClient) {
                 }
             }
         }
-        Row(Modifier.padding(16.dp, 12.dp, 16.dp, 0.dp), horizontalArrangement = Arrangement.spacedBy(6.dp)) {
+        Row(
+            Modifier.fillMaxWidth().horizontalScroll(rememberScrollState()).padding(16.dp, 12.dp, 16.dp, 0.dp),
+            horizontalArrangement = Arrangement.spacedBy(6.dp),
+        ) {
             filters.forEach { (id, label) ->
                 FilterChip(selected = filter == id, onClick = { filter = id }, label = { Text(label, fontSize = 12.sp) })
             }
         }
         SearchField(query, { query = it }, "Buscar pelo nome")
-        if (list.isEmpty()) Empty("Nada aqui ainda. Projete algo do celular ou importe no Lumen do computador.")
-        LazyVerticalGrid(
+        if (isPres && presentations.isEmpty()) Empty("Nenhuma apresentação ainda. Envie um PowerPoint ou PDF em Do celular › Apresentação.")
+        else if (!isPres && list.isEmpty()) Empty("Nada aqui ainda. Projete algo do celular ou importe no Lumen do computador.")
+        if (isPres) LazyVerticalGrid(
+            GridCells.Adaptive(150.dp),
+            contentPadding = PaddingValues(16.dp, 0.dp, 16.dp, 16.dp),
+            horizontalArrangement = Arrangement.spacedBy(10.dp),
+            verticalArrangement = Arrangement.spacedBy(10.dp),
+        ) {
+            items(presentations, key = { it.id }) { p ->
+                val first = p.slides.firstOrNull()
+                Column(Modifier.clip(RoundedCornerShape(12.dp)).background(C.s1).clickable { client.send(cmd("show_presentation", "id" to p.id)) }) {
+                    Box(Modifier.fillMaxWidth().aspectRatio(16f / 9f).background(Color.Black), contentAlignment = Alignment.Center) {
+                        val img = first?.image
+                        if (img != null) NetImage(mediaUrl(client.host, img), Modifier.fillMaxSize(), ContentScale.Fit)
+                        else Text(first?.text.orEmpty(), color = Color.White, fontSize = 10.sp, maxLines = 4, modifier = Modifier.padding(8.dp))
+                    }
+                    Text(p.title, fontSize = 13.sp, maxLines = 1, overflow = TextOverflow.Ellipsis, modifier = Modifier.padding(8.dp, 8.dp, 8.dp, 0.dp))
+                    Text("${p.slides.size} slides", color = C.mu, fontSize = 11.sp, modifier = Modifier.padding(8.dp, 0.dp, 8.dp, 8.dp))
+                }
+            }
+        } else LazyVerticalGrid(
             GridCells.Adaptive(150.dp),
             contentPadding = PaddingValues(16.dp, 0.dp, 16.dp, 16.dp),
             horizontalArrangement = Arrangement.spacedBy(10.dp),

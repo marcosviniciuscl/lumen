@@ -212,12 +212,18 @@ navegador, sem instalar nada:
 - **Sorteio** de nomes ou números (sem repetir, se quiser).
 - No app Android, *Mais › Interativos*: contagem rápida e controle do quiz/sorteio.
 
-### Importar apresentações (prancha 09)
+### Apresentações: PowerPoint e PDF (prancha 09)
 
-- PowerPoint (.pptx/.ppt), Keynote, Impress (.odp) e PDF. Cada slide vira **imagem** (fiel ao
-  original) ou **texto** (usa as cores e fontes do Lumen). Precisa do **LibreOffice** e do
-  **poppler-utils** (`sudo apt install libreoffice-impress poppler-utils`). Clique num slide para
-  deixá-lo de fora; *Adicionar ao culto*.
+- Ficam em **Mídia › Apresentações**, junto de vídeos e áudios (não têm item próprio no menu).
+  *Importar* (ou arrastar o arquivo para a Mídia) converte PowerPoint (.pptx/.ppt), Keynote
+  exportado, Impress (.odp) e PDF: cada slide vira **imagem** (fiel ao original) ou **texto** (usa as
+  cores e fontes do Lumen). Clique num slide para deixá-lo de fora; *Salvar na mídia* ou *Salvar e
+  projetar*. Depois é só *Projetar*; Próximo (→, botão, celular) passa os slides.
+- **Pelo celular:** Mídia › Do celular › **Apresentação** (ou *Arquivos*) manda um PowerPoint ou PDF;
+  o computador converte, guarda e projeta. Em Do computador › Apresentações o celular projeta as
+  que já estão guardadas.
+- Precisa do **LibreOffice** e do **poppler-utils** no computador
+  (`sudo apt install libreoffice-impress poppler-utils`).
 
 ### Plugins (prancha 04)
 
@@ -291,9 +297,11 @@ o aviso de licença fica embaixo da tela da Bíblia.
   *Acordes* (a cifra, com **−½ / +½** e escolha do tom deste culto, sem mudar a música da
   biblioteca); *Configurar* (tom do culto, artista, tom da cifra, andamento e CCLI). No celular, quem
   tem a função **Músico** vê a cifra do slide no ar.
-- **Bíblia:** digite como fala: `sl 23 1`, `jo 3:16-18`, `1co 13`, `jó 1 21`.
-  As traduções têm direitos autorais, por isso nenhuma vem junto. Importe um JSON com os 66 livros
-  no formato `[{"name": "Gênesis", "chapters": [["v1", "v2", …], …]}, …]`.
+- **Bíblia:** digite como fala (`sl 23 1`, `jo 3:16`, `1co 13`, `jó 1 21`) e aperte **Enter**, ou
+  clique no versículo. O capítulo inteiro vai junto: **→, Próximo, o celular ou o volume passam
+  para o versículo seguinte**, e no fim do capítulo seguem para o próximo. Na tela, o versículo no ar
+  fica em vermelho e o próximo em roxo. Para preparar o culto, *Adicionar ao culto* (ou Shift + Enter)
+  guarda só o trecho digitado. Versões: veja [Bíblias](#bíblias).
 - **Telas:** botão *Telas* → escolha o monitor do telão. Ele abre em tela cheia.
 
 ## Roteiro
@@ -319,6 +327,8 @@ o aviso de licença fica embaixo da tela da Bíblia.
   computador, atalhos e MIDI, backup, porta e log
 - [x] Cifras: acordes na letra, tom por culto (transpor), abas Letra, Acordes e Configurar; cifra no
   celular do músico
+- [x] Bíblia: Próximo passa sempre para o versículo seguinte (e para o próximo capítulo)
+- [x] Apresentações (PowerPoint/PDF) guardadas na Mídia; envio pelo celular
 - [ ] Plugins de terceiros (WebAssembly), NDI, chroma key e desfoque de fundo nas cenas
 
 O design de todas as telas está no Penpot.

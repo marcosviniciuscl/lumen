@@ -72,6 +72,14 @@ scripts/vendor-libmpv.sh  Põe a libmpv em apps/desktop/src-tauri/vendor/ (vai d
   `ServiceItem::song` (`SongMeta.play_key`); `SetSongKey` e `RefreshSong` sempre transpõem a partir
   da música do banco (subir e descer não desalinha). O espelho em TypeScript é
   `apps/desktop/src/lib/chords.ts` (modo demonstração e prévia do editor): mudou um, mude o outro.
+- Bíblia projetada na hora (`ShowBible`): o capítulo inteiro vira o item (um versículo por slide,
+  rótulo `"3:16"`, `source` `"João 3|ARC"`), reaproveitado se já está no culto. `Next`/`Prev` na
+  ponta de um item da Bíblia (`bible_continue`) trocam o item pelo capítulo vizinho, passando de
+  capítulo e de livro: Próximo sempre vai ao versículo seguinte. `AddBible` continua guardando só o
+  trecho digitado (para preparar o culto).
+- `present.rs`: apresentações (PowerPoint/PDF) guardadas na mídia (tabela `presentations`, imagens em
+  `<mídia>/apresentacoes/<uuid>/`). `convert` chama LibreOffice e poppler; usado pelo app e pelo
+  servidor. `ShowPresentation` projeta (item com `source` `"presentation:<id>"`, reaproveitado).
 - `perf.rs`: perfis de desempenho (leve, equilibrado, completo). O espelho em TypeScript é
   `apps/desktop/src/lib/perf.ts`.
 - `pairing.rs`: PIN, aparelhos autorizados e a função de cada um (`Role`: administrador, operador,
@@ -87,7 +95,8 @@ scripts/vendor-libmpv.sh  Põe a libmpv em apps/desktop/src-tauri/vendor/ (vai d
 - Câmeras:
   - `/camera/...`: o celular envia JPEG;
   - `/camera/watch`: as janelas assistem.
-- Mídia: envio de arquivos do celular e miniaturas.
+- Mídia: envio de arquivos do celular e miniaturas. `POST /upload/presentation` recebe PowerPoint/PDF,
+  converte (imagens), guarda e responde com a apresentação; consulta `list_presentations`.
 - Quiz:
   - `/quiz`: página de votação (`quiz.html`);
   - `/quiz/state`: estado sem a resposta certa até a revelação;
@@ -120,10 +129,11 @@ scripts/vendor-libmpv.sh  Põe a libmpv em apps/desktop/src-tauri/vendor/ (vai d
   |---|---|---|
   | `SongsView` | música: abas Slides, Letra, Acordes (tom do culto) e Configurar; biblioteca embaixo | 01 |
   | `SongEditor` | editar letra e cifra (prévia do que vai ao telão) | — |
-  | `BibleView`, `MediaView` | bibliotecas | — |
+  | `BibleView` | Bíblia: Enter ou clique projeta o versículo (`show_bible`); marca o versículo no ar | 02 |
+  | `MediaView` | Mídia: abas Vídeos, Imagens, Áudios e Apresentações; também a tela Fundos | — |
+  | `PresentationsView`, `ImportView` | Mídia › Apresentações: lista e painel de importar | 09 |
   | `ScenesView`, `SceneEditor` | cenas | 14, 15 |
   | `InteractiveView` | interativos | 10 |
-  | `ImportView` | importar | 09 |
   | `TransmissionView` | transmissão | 08 |
   | `PluginsView` | plugins | 04 |
   | `ScreensView` | telas e saídas | — |
@@ -145,7 +155,7 @@ scripts/vendor-libmpv.sh  Põe a libmpv em apps/desktop/src-tauri/vendor/ (vai d
   - `capture.rs`: webcams e placas de captura via ffmpeg;
   - `media.rs`: biblioteca;
   - `hardware.rs`: detecção de placa de vídeo;
-  - `present.rs`: PowerPoint/PDF, via LibreOffice headless e `pdftoppm`/`pdftotext`;
+  - `present.rs`: comandos das apresentações (a conversão fica em `lumen_core::present`);
   - `stream.rs`: transmissão RTMP direta via ffmpeg, entradas de áudio e detecção do NDI;
   - `config.rs`: log (`lumen.log`, nível em Desempenho e rede; `RUST_LOG` manda mais), pastas,
     placas de rede, função dos aparelhos, backup e restauração (troca o banco ao abrir de novo),
@@ -199,10 +209,10 @@ Rust (o `cargo` pode não estar no PATH; use `~/.cargo/bin/cargo`):
 ~/.cargo/bin/cargo run -p lumen-server --example demo
 ```
 
-Teste real de importação (precisa do LibreOffice instalado):
+Teste real de importação de apresentação (precisa do LibreOffice e do poppler-utils):
 
 ```bash
-~/.cargo/bin/cargo test -p lumen-desktop -- --include-ignored
+~/.cargo/bin/cargo test -p lumen-core present -- --include-ignored
 ```
 
 Interface do computador:
@@ -273,7 +283,8 @@ dependências, HTTP na rede local, um recurso sem uso). Não crie avisos novos.
 ## Dependências externas (em tempo de execução)
 
 - **ffmpeg:** câmeras do computador e transmissão RTMP. Pode ser trocado pela variável `LUMEN_FFMPEG`.
-- **LibreOffice** (`libreoffice-impress`) e **poppler-utils:** importar PowerPoint/PDF.
+- **LibreOffice** (`libreoffice-impress`) e **poppler-utils:** apresentações PowerPoint/PDF (no
+  computador e as enviadas pelo celular).
 - **libmpv:** vídeo no telão nativo. Vem dentro do AppImage (`usr/lib`) e do instalador do Windows
   (`libmpv-2.dll` junto do .exe); no .deb, o apt instala. Ordem de busca em `crates/lumen-render/src/mpv.rs`.
   Sem ela, o telão usa a versão web. É GPL: os pacotes que a levam seguem a GPL (o código é MIT).
@@ -309,6 +320,8 @@ dependências, HTTP na rede local, um recurso sem uso). Não crie avisos novos.
   - o assistente inicial cobre a tela enquanto `lumen-demo-general.setup_done` e `lumen-demo-perf`
     não existem no `localStorage`;
   - um papel de parede salvo como blob fica inválido depois de recarregar a página.
+  - a Bíblia da demonstração só tem Salmos 23 e 24 e João 3 da BPM (`src/lib/demoBible.ts`, gerado do
+    `bpm.tsv.gz`); importar PowerPoint/PDF não funciona (a apresentação de exemplo é em texto).
 - **libmpv:** `mpv_create` falha se `LC_NUMERIC` não for "C" (o GTK põe o do português). `mpv::api()`
   ajusta isso ao carregar; não chame `setlocale(LC_ALL, ...)` depois.
 - **Testes do renderizador:** o primeiro quadro de um fade tem opacidade 0. Use `Transition::Cut`.
@@ -317,6 +330,8 @@ dependências, HTTP na rede local, um recurso sem uso). Não crie avisos novos.
 - **Android, mensagens novas:** o servidor manda `notice` (aviso que não é erro) e `auth` com `role`.
   O estilo do texto chega em `settings.general.text`; use `Slide.visibleFooter(style)` para o rodapé.
   Quem tem a função `musician` vê a cifra do slide no ar (`Slide.chords`, `ChordCard` em `LiveTab`).
+  A aba Bíblia projeta com `show_bible`; a Mídia manda PowerPoint/PDF por `uploadPresentation`
+  (`Uploads.sendPresentation`) e projeta com `show_presentation`.
 - **Android lint:** use `onKeyDown`/`onKeyUp` e não `dispatchKeyEvent` (RestrictedApi). Coloque
   `modifier` como primeiro parâmetro opcional dos composables.
 

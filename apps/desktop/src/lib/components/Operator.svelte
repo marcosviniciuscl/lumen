@@ -13,7 +13,6 @@
   import ScreensView from "./ScreensView.svelte";
   import ScenesView from "./ScenesView.svelte";
   import InteractiveView from "./InteractiveView.svelte";
-  import ImportView from "./ImportView.svelte";
   import TransmissionView from "./TransmissionView.svelte";
   import PluginsView from "./PluginsView.svelte";
   import { modules, type ModuleId } from "../modules.svelte";
@@ -28,12 +27,15 @@
   import { processMedia } from "../media";
   import { onMount } from "svelte";
 
-  type View = "songs" | "bible" | "media" | "backgrounds" | "scenes" | "screens" | "interactive" | "import" | "stream" | "plugins" | "settings";
-  type MediaTab = "videos" | "images" | "audios";
+  type View = "songs" | "bible" | "media" | "backgrounds" | "scenes" | "screens" | "interactive" | "stream" | "plugins" | "settings";
+  // Apresentações (PowerPoint/PDF) ficam dentro da Mídia, junto de vídeos e áudios.
+  type MediaTab = "videos" | "images" | "audios" | "presentations";
   let view = $state<View>("songs");
   // Aba aberta dentro de "Mídia" (lembrada entre aberturas).
   let mediaTab = $state<MediaTab>((localStorage.getItem("lumen-media-tab") as MediaTab) || "videos");
   $effect(() => localStorage.setItem("lumen-media-tab", mediaTab));
+  // Módulo de apresentações desligado (Plugins): a aba some e volta para Vídeos.
+  const shownMediaTab = $derived<MediaTab>(mediaTab === "presentations" && !modules.on("import") ? "videos" : mediaTab);
   let selectedId = $state<string | null>(null);
   let searchFocus = $state(0); // incrementa para pedir foco na busca
   let forceWizard = $state(false);
@@ -78,14 +80,13 @@
   });
 
   // Itens do menu que pertencem a um módulo (Plugins pode desligar).
-  const MODULE_OF: Partial<Record<string, ModuleId>> = { scenes: "scenes", import: "import", interactive: "interactive", stream: "stream" };
+  const MODULE_OF: Partial<Record<string, ModuleId>> = { scenes: "scenes", interactive: "interactive", stream: "stream" };
   const nav: { id: View | null; icon: string; label: string }[] = [
     { id: "songs", icon: "music", label: "Músicas" },
     { id: "bible", icon: "book", label: "Bíblia" },
     { id: "media", icon: "video", label: "Mídia" },
     { id: "backgrounds", icon: "layers", label: "Fundos" },
     { id: "scenes", icon: "camera", label: "Cenas" },
-    { id: "import", icon: "file", label: "Importar" },
     { id: "interactive", icon: "clock", label: "Interativos" },
     { id: "stream", icon: "radio", label: "Transmissão" },
     { id: null, icon: "bell", label: "Avisos" },
@@ -230,8 +231,6 @@
     <section class="wide"><ScenesView /></section>
   {:else if view === "interactive"}
     <section class="wide"><InteractiveView /></section>
-  {:else if view === "import"}
-    <section class="wide"><ImportView /></section>
   {:else if view === "plugins"}
     <section class="wide"><PluginsView /></section>
   {:else if view === "stream"}
@@ -248,7 +247,7 @@
     {:else if view === "bible"}
       <BibleView />
     {:else if view === "media"}
-      {#key mediaTab}<MediaView mode={mediaTab} bind:selectedId onmode={(m) => { if (m !== "backgrounds") mediaTab = m; }} />{/key}
+      {#key shownMediaTab}<MediaView mode={shownMediaTab} bind:selectedId onmode={(m) => { if (m !== "backgrounds") mediaTab = m; }} />{/key}
     {:else if view === "backgrounds"}
       <MediaView mode="backgrounds" bind:selectedId />
     {/if}

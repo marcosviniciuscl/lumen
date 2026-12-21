@@ -1,6 +1,7 @@
 package app.lumen.remote
 
 import android.content.ContentResolver
+import android.net.Uri
 import kotlinx.coroutines.CoroutineScope
 import kotlinx.coroutines.Dispatchers
 import kotlinx.coroutines.SupervisorJob
@@ -108,6 +109,38 @@ class Uploads(private val client: LumenClient) {
                 queue.trySend(job.id to resolver)
             }
         }
+    }
+
+    /** Envio de PowerPoint/PDF: o computador converte, guarda na mídia e projeta. */
+    data class PresJob(
+        val name: String,
+        val progress: Float = 0f,
+        /** Já chegou; o computador está convertendo. */
+        val converting: Boolean = false,
+        val done: Presentation? = null,
+        val error: String? = null,
+    )
+
+    private val _presentation = MutableStateFlow<PresJob?>(null)
+    val presentation: StateFlow<PresJob?> = _presentation.asStateFlow()
+
+    fun sendPresentation(resolver: ContentResolver, uri: Uri, name: String, size: Long) {
+        _presentation.value = PresJob(name)
+        scope.launch {
+            try {
+                val p = client.uploadPresentation(resolver, uri, name, size) { prog ->
+                    _presentation.update { it?.copy(progress = prog, converting = prog >= 1f) }
+                }
+                _presentation.value = PresJob(name, 1f, done = p)
+                client.send(cmd("show_presentation", "id" to p.id))
+            } catch (e: Exception) {
+                _presentation.value = PresJob(name, error = e.message ?: "não consegui enviar")
+            }
+        }
+    }
+
+    fun clearPresentation() {
+        _presentation.value = null
     }
 
     fun close() = scope.cancel()

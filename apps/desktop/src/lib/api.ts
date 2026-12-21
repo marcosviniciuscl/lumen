@@ -119,7 +119,10 @@ export type ChordRow = { chords: string; text: string };
 export type Slide = { label: string; text: string; footer?: string; image?: string; footer_kind?: FooterKind; chords?: ChordRow[] };
 /** Tom e andamento de uma música no culto. `play_key` vazio = tom original. */
 export type SongMeta = { key: string; play_key: string; bpm: number; ccli: string };
-export type Presentation = { title: string; slides: Slide[]; ms: number; size: number; tools: string };
+/** Arquivo convertido, antes de guardar (dá para deixar slides de fora). */
+export type Converted = { title: string; slides: Slide[]; ms: number; size: number; tools: string };
+/** Apresentação guardada na mídia (PowerPoint/PDF importado aqui ou enviado pelo celular). */
+export type Presentation = { id: number; title: string; slides: Slide[]; size_bytes: number; from_phone: boolean; added_at: number };
 export type ItemKind = "song" | "bible" | "text" | "image" | "video" | "audio" | "presentation";
 export type ServiceItem = {
   id: string;
@@ -274,6 +277,10 @@ export type MonitorInfo = { index: number; name: string; width: number; height: 
 export type Command =
   | { type: "add_song"; song_id: number }
   | { type: "add_bible"; reference: string; version: string }
+  /** Apresentação da mídia no telão (entra no culto ou reaproveita a que já está lá). */
+  | { type: "show_presentation"; id: number; slide?: number; preview?: boolean }
+  /** Projeta na hora: o capítulo entra no culto (ou é reaproveitado) e o versículo vai ao ar. */
+  | { type: "show_bible"; reference: string; version: string; preview?: boolean }
   | { type: "add_text"; title: string; text: string }
   | { type: "refresh_song"; song_id: number }
   | { type: "set_song_key"; item: string; key: string }
@@ -325,6 +332,12 @@ export async function onMedia(cb: () => void) {
   else if (!inNet) mock.onMedia(cb);
 }
 
+/** A lista de apresentações mudou (importou, apagou, chegou do celular). */
+export async function onPresentations(cb: () => void) {
+  if (inTauri) await listen("presentations", () => cb());
+  else if (!inNet) mock.onPresentations(cb);
+}
+
 /** Chegou um arquivo enviado pelo celular (falta a miniatura). */
 export async function onMediaUploaded(cb: (m: MediaItem) => void) {
   if (inTauri) await listen<MediaItem>("media_uploaded", (e) => cb(e.payload));
@@ -355,7 +368,14 @@ export const api = {
     invoke<void>("set_media_flags", { id, background, looped }),
   deleteMedia: (id: number) => invoke<void>("delete_media", { id }),
   getState: () => invoke<LiveState>("get_state"),
-  importPresentation: (path: string, mode: "image" | "text") => invoke<Presentation>("import_presentation", { path, mode }),
+  importPresentation: (path: string, mode: "image" | "text") => invoke<Converted>("import_presentation", { path, mode }),
+  /** `all`: o que a conversão gerou; `slides`: o que fica (as imagens do resto são apagadas). */
+  savePresentation: (title: string, all: Slide[], slides: Slide[], size: number) =>
+    invoke<Presentation>("save_presentation", { title, all, slides, size }),
+  discardPresentation: (slides: Slide[]) => invoke<void>("discard_presentation", { slides }),
+  listPresentations: (query: string) => invoke<Presentation[]>("list_presentations", { query }),
+  renamePresentation: (id: number, title: string) => invoke<void>("rename_presentation", { id, title }),
+  deletePresentation: (id: number) => invoke<void>("delete_presentation", { id }),
   audioInputs: () => invoke<{ id: string; name: string; default: boolean }[]>("audio_inputs"),
   streamStart: (cfg: { url: string; key: string; monitor: number; audio: string | null; bitrate: number }) =>
     invoke<void>("stream_start", { cfg }),

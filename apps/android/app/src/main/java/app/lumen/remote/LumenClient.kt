@@ -312,24 +312,7 @@ class LumenClient(
             val ext = resolver.getType(uri)?.let { android.webkit.MimeTypeMap.getSingleton().getExtensionFromMimeType(it) }
             if (ext != null) name = "$name.$ext"
         }
-        val body = object : okhttp3.RequestBody() {
-            override fun contentType() = "application/octet-stream".toMediaType()
-            override fun contentLength() = size
-            override fun writeTo(sink: okio.BufferedSink) {
-                val input = resolver.openInputStream(uri) ?: throw LumenException("Não consegui abrir o arquivo")
-                input.use {
-                    val buf = ByteArray(256 * 1024)
-                    var sent = 0L
-                    while (true) {
-                        val n = it.read(buf)
-                        if (n < 0) break
-                        sink.write(buf, 0, n)
-                        sent += n
-                        if (size > 0) progress((sent.toFloat() / size).coerceIn(0f, 1f))
-                    }
-                }
-            }
-        }
+        val body = fileBody(resolver, uri, size, progress)
         val url = "${host.base}/upload?token=${enc(token ?: "")}&name=${enc(name)}&background=$background" +
             (file?.let { "&duration_ms=${it.durationMs}&width=${it.width}&height=${it.height}" } ?: "")
         val client = http.newBuilder().writeTimeout(0, TimeUnit.SECONDS).readTimeout(60, TimeUnit.SECONDS).build()
@@ -347,6 +330,56 @@ class LumenClient(
             LumenJson.decodeFromString<MediaItem>(text)
         }
     }
+
+    /**
+     * Manda um PowerPoint ou PDF. O computador converte (leva alguns segundos) e guarda na
+     * mídia; a resposta já é a apresentação pronta. `progress` recebe 0..1 do envio.
+     */
+    suspend fun uploadPresentation(
+        resolver: android.content.ContentResolver,
+        uri: android.net.Uri,
+        name: String,
+        size: Long,
+        progress: (Float) -> Unit,
+    ): Presentation = kotlinx.coroutines.withContext(Dispatchers.IO) {
+        val url = "${host.base}/upload/presentation?token=${enc(token ?: "")}&name=${enc(name)}"
+        // Converter um PowerPoint grande pode levar mais de um minuto.
+        val client = http.newBuilder().writeTimeout(0, TimeUnit.SECONDS).readTimeout(5, TimeUnit.MINUTES).build()
+        val res = try {
+            client.newCall(Request.Builder().url(url).post(fileBody(resolver, uri, size, progress)).build()).execute()
+        } catch (e: java.io.IOException) {
+            throw LumenException("Envio interrompido: verifique o Wi-Fi")
+        }
+        res.use { r ->
+            val text = r.body?.string().orEmpty()
+            if (!r.isSuccessful) {
+                val msg = runCatching { LumenJson.parseToJsonElement(text).jsonObject["error"]?.jsonPrimitive?.content }.getOrNull()
+                throw LumenException(msg ?: "O Lumen recusou o arquivo (${r.code})")
+            }
+            LumenJson.decodeFromString<Presentation>(text)
+        }
+    }
+
+    /** Corpo do envio lido aos pedaços (arquivo grande não carrega todo na memória). */
+    private fun fileBody(resolver: android.content.ContentResolver, uri: android.net.Uri, size: Long, progress: (Float) -> Unit) =
+        object : okhttp3.RequestBody() {
+            override fun contentType() = "application/octet-stream".toMediaType()
+            override fun contentLength() = size
+            override fun writeTo(sink: okio.BufferedSink) {
+                val input = resolver.openInputStream(uri) ?: throw LumenException("Não consegui abrir o arquivo")
+                input.use {
+                    val buf = ByteArray(256 * 1024)
+                    var sent = 0L
+                    while (true) {
+                        val n = it.read(buf)
+                        if (n < 0) break
+                        sink.write(buf, 0, n)
+                        sent += n
+                        if (size > 0) progress((sent.toFloat() / size).coerceIn(0f, 1f))
+                    }
+                }
+            }
+        }
 }
 
 private fun enc(s: String): String = java.net.URLEncoder.encode(s, "UTF-8")

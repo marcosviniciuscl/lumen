@@ -1,30 +1,45 @@
 <script lang="ts">
-  // Importar apresentação (prancha 09): PowerPoint, ODP, Keynote exportado ou
-  // PDF viram slides do Lumen, em imagem (fiel ao original) ou em texto.
-  import { onMount } from "svelte";
+  // Importar apresentação (prancha 09), dentro de Mídia › Apresentações. PowerPoint, ODP,
+  // Keynote exportado ou PDF viram slides, em imagem (fiel ao original) ou em texto, e ficam
+  // guardados na mídia. Quem trata arrastar arquivos é a lista (PresentationsView).
+  import { onDestroy, untrack } from "svelte";
   import { live } from "../live.svelte";
-  import { api, inTauri, type Presentation } from "../api";
+  import { api, inTauri, type Converted } from "../api";
   import { mediaUrl } from "../media";
+  import { pickPresentation } from "../presentations.svelte";
   import Icon from "./Icon.svelte";
   import SlideView from "./SlideView.svelte";
+
+  // `request`: arquivo para converter (escolhido ou solto na janela); objeto novo a cada pedido.
+  let { request = null, onclose }: { request?: { path: string } | null; onclose: () => void } = $props();
 
   let mode = $state<"image" | "text">((localStorage.getItem("lumen-import-mode") as "image" | "text") ?? "image");
   $effect(() => localStorage.setItem("lumen-import-mode", mode));
   let file = $state<string | null>(null);
   let busy = $state(false);
   let error = $state<string | null>(null);
-  let result = $state<Presentation | null>(null);
+  let result = $state<Converted | null>(null);
   let skipped = $state<Set<number>>(new Set());
-  let over = $state(false);
 
-  const exts = ["pptx", "ppt", "pps", "ppsx", "odp", "key", "pdf"];
   const name = (p: string) => p.split(/[\\/]/).pop() ?? p;
 
+  $effect(() => {
+    const r = request;
+    if (r) untrack(() => convert(r.path));
+  });
+
+  // Conversão que não foi guardada: apaga as imagens geradas.
+  function discard() {
+    if (result) api.discardPresentation(result.slides).catch(() => {});
+    result = null;
+  }
+  onDestroy(discard);
+
   async function convert(path: string) {
+    discard();
     file = path;
     busy = true;
     error = null;
-    result = null;
     skipped = new Set();
     try {
       result = await api.importPresentation(path, mode);
@@ -37,30 +52,9 @@
 
   async function choose() {
     if (!inTauri) return;
-    const { open } = await import("@tauri-apps/plugin-dialog");
-    const p = await open({ multiple: false, filters: [{ name: "Apresentações", extensions: exts }] });
-    if (typeof p === "string") convert(p);
+    const p = await pickPresentation();
+    if (p) convert(p);
   }
-
-  onMount(() => {
-    if (!inTauri) return;
-    let stop: (() => void) | undefined;
-    import("@tauri-apps/api/webview").then(({ getCurrentWebview }) =>
-      getCurrentWebview()
-        .onDragDropEvent((e) => {
-          if (e.payload.type === "over") over = true;
-          else if (e.payload.type === "leave") over = false;
-          else if (e.payload.type === "drop") {
-            over = false;
-            const p = e.payload.paths.find((x) => exts.includes(x.split(".").pop()?.toLowerCase() ?? ""));
-            if (p) convert(p);
-            else if (e.payload.paths.length) error = "Formato não suportado: use PowerPoint, ODP, Keynote exportado ou PDF.";
-          }
-        })
-        .then((u) => (stop = u)),
-    );
-    return () => stop?.();
-  });
 
   function toggle(i: number) {
     const n = new Set(skipped);
@@ -69,25 +63,34 @@
     skipped = n;
   }
 
-  function add() {
+  async function save(project: boolean) {
     if (!result) return;
-    const slides = result.slides.filter((_, i) => !skipped.has(i));
-    live.send({ type: "add_presentation", title: result.title, slides });
-    live.showInfo(`“${result.title}” entrou no culto com ${slides.length} slides.`);
-    result = null;
-    file = null;
+    const keep = result.slides.filter((_, i) => !skipped.has(i));
+    try {
+      const p = await api.savePresentation(result.title, result.slides, keep, result.size);
+      result = null;
+      file = null;
+      if (project) await live.send({ type: "show_presentation", id: p.id });
+      live.showInfo(`“${p.title}” está na Mídia com ${keep.length} slides.`);
+      onclose();
+    } catch (e) {
+      live.showError(String(e));
+    }
   }
 </script>
 
-<div class="view scroll">
-  <div class="head">
-    <h1>Importar apresentação</h1>
-    <p class="muted">PowerPoint (.pptx, .ppt, .odp), PDF e Keynote exportado. Arraste o arquivo para cá ou clique para escolher.</p>
+<div class="iview scroll">
+  <div class="ihead">
+    <button class="ghost sm" onclick={() => { discard(); onclose(); }}><Icon name="chevronLeft" size={16} /> Apresentações</button>
+    <div>
+      <h2>Importar apresentação</h2>
+      <p class="muted">PowerPoint (.pptx, .ppt, .odp), PDF e Keynote exportado. Arraste o arquivo para cá ou clique para escolher.</p>
+    </div>
   </div>
 
   <div class="grid">
     <div class="col">
-      <button class={["drop", { over }]} onclick={choose} disabled={!inTauri || busy}>
+      <button class="drop" onclick={choose} disabled={!inTauri || busy}>
         <span class="up"><Icon name="upload" size={26} /></span>
         <b>{busy ? "Convertendo…" : "Solte o arquivo aqui"}</b>
         <span class="muted small">{inTauri ? "ou clique para escolher · até 500 MB" : "Disponível no programa do computador (não na demonstração)"}</span>
@@ -138,8 +141,9 @@
         <div class="foot">
           <span class="muted small">{skipped.size ? `${skipped.size} fora · ` : ""}clique num slide para deixar de fora</span>
           <span class="grow"></span>
-          <button onclick={() => { result = null; file = null; }}>Cancelar</button>
-          <button class="primary" disabled={skipped.size === result.slides.length} onclick={add}><Icon name="plus" size={16} /> Adicionar ao culto</button>
+          <button onclick={() => { discard(); file = null; }}>Cancelar</button>
+          <button disabled={skipped.size === result.slides.length} onclick={() => save(false)}><Icon name="plus" size={16} /> Salvar na mídia</button>
+          <button class="primary" disabled={skipped.size === result.slides.length} onclick={() => save(true)}><Icon name="play" size={14} /> Salvar e projetar</button>
         </div>
       {:else}
         <div class="empty"><Icon name="file" size={40} /><span>Os slides aparecem aqui depois da conversão.</span></div>
@@ -149,17 +153,17 @@
 </div>
 
 <style>
-  .view { height: 100%; box-sizing: border-box; padding: 24px 40px; display: flex; flex-direction: column; gap: 22px; }
-  .view > * { flex-shrink: 0; }
-  h1 { margin: 0 0 6px; font-size: 28px; font-weight: 800; }
-  .head p { margin: 0; font-size: 14px; }
-  .grid { display: grid; grid-template-columns: 560px minmax(0, 1fr); gap: 40px; align-items: start; }
+  .iview { flex: 1; min-height: 0; display: flex; flex-direction: column; gap: 20px; }
+  .iview > * { flex-shrink: 0; }
+  .ihead { display: flex; flex-direction: column; align-items: flex-start; gap: 10px; }
+  h2 { margin: 0 0 4px; font-size: 22px; font-weight: 800; }
+  .ihead p { margin: 0; font-size: 14px; }
+  .grid { display: grid; grid-template-columns: minmax(300px, 420px) minmax(0, 1fr); gap: 32px; align-items: start; }
   .col { display: flex; flex-direction: column; gap: 14px; }
   .label { font-size: 11px; font-weight: 800; letter-spacing: 0.12em; color: var(--dim); text-transform: uppercase; margin-top: 10px; }
   .small { font-size: 12px; }
-  .drop { height: 300px; display: flex; flex-direction: column; align-items: center; justify-content: center; gap: 10px; border-radius: 16px;
+  .drop { height: 260px; display: flex; flex-direction: column; align-items: center; justify-content: center; gap: 10px; border-radius: 16px;
     border: 2px dashed var(--pr); background: transparent; }
-  .drop.over { background: color-mix(in srgb, var(--pr) 12%, transparent); }
   .up { width: 64px; height: 64px; border-radius: 16px; display: grid; place-items: center; background: color-mix(in srgb, var(--pr) 22%, transparent);
     color: var(--pr-l); margin-bottom: 14px; }
   .drop b { font-size: 18px; }
@@ -173,7 +177,7 @@
   .radio { width: 18px; height: 18px; border-radius: 50%; background: var(--s3); flex: none; margin-top: 1px; box-sizing: border-box; }
   .opt.on .radio { background: #fff; border: 5px solid var(--pr); }
   .sm { align-self: flex-start; height: 32px; font-size: 12px; }
-  .panel { min-height: 640px; display: flex; flex-direction: column; gap: 16px; padding: 24px; border-radius: 16px; background: var(--s1); }
+  .panel { min-height: 480px; display: flex; flex-direction: column; gap: 16px; padding: 24px; border-radius: 16px; background: var(--s1); }
   .fhead { display: flex; align-items: center; gap: 14px; color: var(--live); }
   .fhead div { display: flex; flex-direction: column; gap: 3px; color: var(--tx); flex: 1; }
   .fhead b { font-size: 17px; }
@@ -183,7 +187,7 @@
   .bar i { display: block; height: 100%; width: 100%; background: var(--ok); }
   .bar i.run { width: 40%; background: var(--pr); animation: run 1.2s ease-in-out infinite; }
   @keyframes run { from { transform: translateX(-100%); } to { transform: translateX(250%); } }
-  .slides { display: grid; grid-template-columns: repeat(auto-fill, minmax(230px, 1fr)); gap: 16px; overflow-y: auto; max-height: 640px; padding: 2px; }
+  .slides { display: grid; grid-template-columns: repeat(auto-fill, minmax(200px, 1fr)); gap: 14px; overflow-y: auto; max-height: 560px; padding: 2px; }
   .sl { height: auto; display: flex; flex-direction: column; gap: 8px; padding: 6px; border-radius: 12px; background: var(--s2); text-align: left;
     border: 2px solid transparent; }
   .sl:hover { border-color: var(--pr); }
@@ -194,7 +198,7 @@
   .lb { flex: 1; overflow: hidden; text-overflow: ellipsis; white-space: nowrap; }
   .n em { font-style: normal; color: var(--live); font-weight: 700; }
   .foot { margin-top: auto; display: flex; align-items: center; gap: 12px; }
-  .foot button { height: 46px; padding: 0 24px; display: inline-flex; align-items: center; gap: 6px; }
+  .foot button { height: 44px; padding: 0 18px; display: inline-flex; align-items: center; gap: 6px; }
   .grow { flex: 1; }
   .empty { flex: 1; display: flex; flex-direction: column; align-items: center; justify-content: center; gap: 12px; color: var(--dim); }
 </style>
