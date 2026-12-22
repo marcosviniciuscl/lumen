@@ -1,29 +1,15 @@
 <script lang="ts">
   // Ordem do culto: clique seleciona, arraste reordena.
   import { live } from "../live.svelte";
-  import type { ItemKind } from "../api";
+  import { KIND_COLOR as colors, KIND_LABEL as kindLabel } from "../kinds";
   import Icon from "./Icon.svelte";
 
-  let { selectedId = $bindable() }: { selectedId: string | null } = $props();
-
-  const colors: Record<ItemKind, string> = {
-    song: "var(--pr-l)",
-    bible: "var(--warn)",
-    text: "var(--mu)",
-    image: "var(--ok)",
-    video: "var(--live)",
-    audio: "#4fc3f7",
-    presentation: "#ff8a65",
-  };
-  const kindLabel: Record<ItemKind, string> = {
-    song: "Música",
-    bible: "Bíblia",
-    text: "Texto",
-    image: "Imagem",
-    video: "Vídeo",
-    audio: "Áudio",
-    presentation: "Apresentação",
-  };
+  // onpick: o operador clicou num item (na tela Ao vivo, abre o item em Músicas).
+  let { selectedId = $bindable(), onpick }: { selectedId: string | null; onpick?: (id: string) => void } = $props();
+  function pick(id: string) {
+    selectedId = id;
+    onpick?.(id);
+  }
 
   const items = $derived(live.state?.service.items ?? []);
   let dragId = $state<string | null>(null);
@@ -69,8 +55,8 @@
         ondragleave={() => (overIndex = null)}
         ondrop={() => drop(i)}
         ondragend={() => { dragId = null; overIndex = null; }}
-        onclick={() => (selectedId = item.id)}
-        onkeydown={(e) => e.key === "Enter" && (selectedId = item.id)}>
+        onclick={() => pick(item.id)}
+        onkeydown={(e) => e.key === "Enter" && pick(item.id)}>
         <span class="bar" style:background={colors[item.kind]}></span>
         <div class="txt">
           <div class="title">{item.title}</div>

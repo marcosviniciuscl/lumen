@@ -252,8 +252,9 @@ barra laranja marca o que está diferente do padrão e cada cartão tem **Restau
   linhas por slide (as músicas que já estão no culto são divididas de novo), referência do versículo
   e nome e autor da música. Vale igual no telão HDMI, nas telas pela rede e no app.
 - **Geral** (abrir ao ligar o computador, ao fechar a janela, relatar um problema), **Aparência**, **Bíblia** (fundo dos
-  versículos: sem fundo ou imagem), **Músicas** (slide vazio no fim), **Vídeos e imagens** (ao terminar o
-  vídeo: sumir ou ficar no último quadro) e **Telas e saídas**.
+  versículos: sem fundo, um dos 8 fundos prontos ou uma imagem sua), **Músicas** (slide vazio no fim), **Vídeos e
+  imagens** (ao terminar o vídeo: sumir ou ficar no último quadro; **saída de som**: alto-falante, HDMI do telão ou
+  placa da mesa de som, com **Testar o som**) e **Telas e saídas**.
 - **Controle remoto:** a função de cada aparelho (Administrador, Operador, Músico, Pregador, Só
   tela), conferida no computador a cada comando; mídia enviada do celular (enviar, mexer na de outros,
   avisar quem enviou, aprovar no computador antes de ir ao telão, por quantos dias guardar); PIN.
@@ -314,6 +315,11 @@ o aviso de licença fica embaixo da tela da Bíblia.
 | Ctrl K | buscar tudo: versículo, música, mídia, apresentação, cena, ação, configuração |
 | Ctrl B | Bíblia |
 
+- **O que fica por cima:** o último que você colocou no ar. Com o número do sorteio na tela, um vídeo
+  projetado em seguida cobre o sorteio; sortear de novo traz o sorteio para cima. Fundo em loop fica
+  sempre atrás da letra.
+- **Som:** a música e o som dos vídeos saem mesmo com o telão fechado, pelo aparelho escolhido em
+  Configurações › Vídeos e imagens.
 - **Músicas:** `[Verso 1]`, `[Coro]`… marcam seções. Uma linha em branco começa um novo slide.
   Blocos com mais de 4 linhas são divididos sozinhos.
 - **Cifras:** escreva os acordes na linha de cima da letra, como nos sites de cifra (dá para colar

@@ -19,6 +19,50 @@ fn changed(app: &AppHandle) {
     let _ = app.emit("media", ());
 }
 
+/// Fundos prontos da Bíblia (desenhados por `scripts/fundos-biblia.py`): vão
+/// dentro do programa e entram na Mídia quando o operador escolhe um. A mesma
+/// lista está em `src/lib/backgrounds.ts`. (id, nome, imagem, miniatura)
+const BUILTIN_BACKGROUNDS: &[(&str, &str, &[u8], &[u8])] = &[
+    ("azul", "Azul sereno", include_bytes!("../fundos/azul.jpg"), include_bytes!("../../src/lib/assets/fundos/azul.jpg")),
+    ("raios", "Raios de luz", include_bytes!("../fundos/raios.jpg"), include_bytes!("../../src/lib/assets/fundos/raios.jpg")),
+    ("amanhecer", "Amanhecer", include_bytes!("../fundos/amanhecer.jpg"), include_bytes!("../../src/lib/assets/fundos/amanhecer.jpg")),
+    ("dourado", "Luzes douradas", include_bytes!("../fundos/dourado.jpg"), include_bytes!("../../src/lib/assets/fundos/dourado.jpg")),
+    ("estrelas", "Céu estrelado", include_bytes!("../fundos/estrelas.jpg"), include_bytes!("../../src/lib/assets/fundos/estrelas.jpg")),
+    ("pergaminho", "Pergaminho", include_bytes!("../fundos/pergaminho.jpg"), include_bytes!("../../src/lib/assets/fundos/pergaminho.jpg")),
+    ("mar", "Mar calmo", include_bytes!("../fundos/mar.jpg"), include_bytes!("../../src/lib/assets/fundos/mar.jpg")),
+    ("vinho", "Vinho", include_bytes!("../fundos/vinho.jpg"), include_bytes!("../../src/lib/assets/fundos/vinho.jpg")),
+];
+
+/// Põe um fundo pronto na Mídia (se ainda não está) e devolve a imagem.
+#[tauri::command]
+pub fn builtin_background(app: AppHandle, id: String) -> CmdResult<MediaItem> {
+    let (_, name, image, thumb) =
+        BUILTIN_BACKGROUNDS.iter().find(|b| b.0 == id).ok_or_else(|| format!("fundo pronto “{id}” não existe"))?;
+    let file = format!("fundo-{id}.jpg");
+    let dir = media_dir(&app)?;
+    let engine = app.state::<AppState>().engine.clone();
+    let db = engine.db();
+    let existing = db.list_media(MediaFilter::Images, "").map_err(err)?.into_iter().find(|m| m.file == file);
+    if let Some(m) = existing {
+        // O arquivo pode ter sido apagado à mão: escreve de novo.
+        if !dir.join(&file).exists() {
+            std::fs::write(dir.join(&file), image).map_err(err)?;
+        }
+        return Ok(m);
+    }
+    std::fs::write(dir.join(&file), image).map_err(err)?;
+    let thumb_file = format!("{file}.thumb.jpg");
+    std::fs::write(dir.join(&thumb_file), thumb).map_err(err)?;
+    let m = db.add_media(MediaKind::Image, name, &file, image.len() as u64, false).map_err(err)?;
+    db.set_media_info(m.id, &MediaInfo { width: 1920, height: 1080, duration_ms: 0 }).map_err(err)?;
+    db.set_media_thumb(m.id, &thumb_file).map_err(err)?;
+    let m = db.get_media(m.id).map_err(err)?;
+    drop(db);
+    tracing::debug!(target: "lumen::config", "fundo pronto na Mídia: {name} ({file})");
+    changed(&app);
+    Ok(m)
+}
+
 /// Pasta onde ficam os arquivos (a interface monta o endereço `asset:`).
 #[tauri::command]
 pub fn media_folder(app: AppHandle) -> CmdResult<String> {

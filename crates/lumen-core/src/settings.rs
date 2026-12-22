@@ -49,6 +49,9 @@ pub struct GeneralSettings {
     /// Fechar a janela do operador deixa o Lumen na bandeja (perto do relógio),
     /// com os telões abertos, em vez de sair. Desligado por padrão.
     pub close_to_tray: bool,
+    /// Por onde sai o som (música e vídeos): o `name` de um aparelho da libmpv.
+    /// `None` = o padrão do sistema.
+    pub audio_device: Option<String>,
     /// O que os celulares podem fazer (Controle remoto).
     pub remote: RemoteSettings,
     pub network: NetworkSettings,
@@ -201,6 +204,7 @@ impl Default for GeneralSettings {
             song_blank_end: false,
             video_end_hold: false,
             close_to_tray: false,
+            audio_device: None,
             remote: RemoteSettings::default(),
             network: NetworkSettings::default(),
             backup: BackupSettings::default(),

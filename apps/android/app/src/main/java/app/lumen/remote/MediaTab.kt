@@ -275,7 +275,7 @@ private fun PhoneGallery(client: LumenClient, onPlaying: () -> Unit) {
                             client.reportError(if (selected.size == 1) "Vai para o fim do culto" else "${selected.size} itens vão para o fim do culto")
                             selected = emptyList()
                         },
-                        modifier = Modifier.weight(1f).height(48.dp),
+                        modifier = Modifier.weight(1f).height(42.dp),
                         colors = ButtonDefaults.buttonColors(containerColor = C.s3, contentColor = C.tx),
                     ) { Text("+ Ao culto") }
                     Button(
@@ -284,7 +284,7 @@ private fun PhoneGallery(client: LumenClient, onPlaying: () -> Unit) {
                             selected = emptyList()
                             onPlaying()
                         },
-                        modifier = Modifier.weight(1.4f).height(48.dp),
+                        modifier = Modifier.weight(1.4f).height(42.dp),
                     ) {
                         Icon(Icons.Filled.PlayArrow, null, Modifier.size(20.dp))
                         Text(" Projetar agora")

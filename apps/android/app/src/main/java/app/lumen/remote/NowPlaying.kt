@@ -163,8 +163,8 @@ fun MediaControls(client: LumenClient, s: LiveState, showTitle: Boolean = false)
         }
         Button(
             onClick = { client.send(cmd(if (t.audio) "stop_audio" else "clear_media")) },
-            modifier = Modifier.fillMaxWidth().height(52.dp),
-            shape = RoundedCornerShape(14.dp),
+            modifier = Modifier.fillMaxWidth().height(44.dp),
+            shape = RoundedCornerShape(12.dp),
             colors = ButtonDefaults.buttonColors(containerColor = C.s2, contentColor = C.live),
         ) { Text(if (t.audio) "Parar a música" else "Parar e limpar a tela", fontWeight = FontWeight.SemiBold, fontSize = 15.sp) }
     }

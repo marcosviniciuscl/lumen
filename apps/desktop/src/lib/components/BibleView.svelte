@@ -6,6 +6,7 @@
   import { api, inNet, inTauri, onBibles, type BibleLookup, type BibleVersion } from "../api";
   import { actionForKey, comboOf } from "../controls.svelte";
   import { describeImport, pickAndImportBible } from "../bibleImport";
+  import { BIBLE_BOOKS, NEW_TESTAMENT, OLD_TESTAMENT } from "../bibleBooks";
   import Icon from "./Icon.svelte";
   import Select from "./Select.svelte";
 
@@ -52,6 +53,7 @@
       try {
         const r = await api.bibleLookup(q, v);
         result = r;
+        pickedBook = r.book;
         lookupError = r.verses.length ? null : "Capítulo não encontrado nesta versão.";
         aim = r.verse_start ? { start: r.verse_start, end: r.verse_end ?? r.verse_start } : null;
         if (aim) requestAnimationFrame(() => versesEl?.querySelector(".verse.aim")?.scrollIntoView({ block: "center" }));
@@ -133,6 +135,38 @@
     requestAnimationFrame(() => versesEl?.querySelector(".verse.live")?.scrollIntoView({ block: "nearest", behavior: "smooth" }));
   });
 
+  // ----- Livros e capítulos (prancha 02): clicar abre o capítulo, como se tivesse digitado -----
+  // O livro fica marcado mesmo se o capítulo não existir (modo demonstração, versão incompleta).
+  let pickedBook = $state<number | null>(null);
+  let booksEl: HTMLElement | undefined = $state();
+  const TESTAMENTS = [
+    { label: "Antigo Testamento", list: OLD_TESTAMENT },
+    { label: "Novo Testamento", list: NEW_TESTAMENT },
+  ];
+  const bookName = (n: number) => BIBLE_BOOKS[n - 1]?.name ?? "";
+  const chapterCount = $derived.by(() => {
+    if (!pickedBook) return 0;
+    if (result && result.book === pickedBook && result.chapters) return result.chapters;
+    return BIBLE_BOOKS[pickedBook - 1]?.chapters ?? 0;
+  });
+  const shownChapter = $derived(result && result.book === pickedBook ? result.chapter : null);
+  // Capítulo que está no ar, para a bolinha vermelha na grade.
+  const liveChapter = $derived(
+    liveAt && pickedBook && liveAt.book === bookName(pickedBook) && liveAt.version === version.toUpperCase() ? liveAt.chapter : null,
+  );
+
+  function openChapter(e: MouseEvent, book: number, chapter: number) {
+    (e.currentTarget as HTMLElement).blur();
+    pickedBook = book;
+    input = `${bookName(book)} ${chapter}`;
+  }
+
+  // O livro escolhido (digitado ou clicado) fica à vista na lista.
+  $effect(() => {
+    if (!pickedBook) return;
+    requestAnimationFrame(() => booksEl?.querySelector(".bk.on")?.scrollIntoView({ block: "nearest" }));
+  });
+
   async function chooseFile() {
     importing = true;
     try {
@@ -195,36 +229,65 @@
         </button>
       </div>
     </div>
-  {:else if lookupError}
-    <p class="err">{lookupError}</p>
-  {:else if result}
-    <div class="chapter">
-      <div class="chead">
-        <strong>{result.book_name} {result.chapter}</strong>
-        <span class="vname">{current?.name ?? version} <b>{version}</b></span>
-        <span class="muted">Clique no versículo para projetar · Ctrl + clique só deixa na prévia</span>
-      </div>
-      <div class="verses scroll" bind:this={versesEl}>
-        {#each result.verses as v (v.verse)}
-          <button
-            class={["verse", { aim: inAim(v.verse), live: here(liveAt, v.verse), prev: here(prevAt, v.verse) }]}
-            onclick={(e) => clickVerse(e, v.verse)}
-          >
-            <span class="num">{v.verse}</span>
-            <span class="vt">{v.text}</span>
-            {#if here(liveAt, v.verse)}<span class="tag on">No ar</span>{:else if here(prevAt, v.verse)}<span class="tag">Próximo</span>{/if}
-          </button>
+  {:else}
+    <div class="panes">
+      <nav class="pane books scroll" bind:this={booksEl} aria-label="Livros">
+        {#each TESTAMENTS as t (t.label)}
+          <div class="plabel">{t.label}</div>
+          {#each t.list as b (b.n)}
+            <button class={["bk", { on: pickedBook === b.n }]} onclick={(e) => openChapter(e, b.n, 1)}>{b.name}</button>
+          {/each}
         {/each}
+      </nav>
+
+      <div class="pane chapters scroll" aria-label="Capítulos">
+        <div class="plabel">Capítulo</div>
+        {#if pickedBook}
+          <div class="grid">
+            {#each Array.from({ length: chapterCount }, (_, i) => i + 1) as c (c)}
+              <button
+                class={["ch", { on: shownChapter === c, air: liveChapter === c }]}
+                title={liveChapter === c ? "No ar" : undefined}
+                onclick={(e) => openChapter(e, pickedBook!, c)}>{c}</button>
+            {/each}
+          </div>
+        {:else}
+          <p class="muted pnote">Escolha um livro ou digite a referência.</p>
+        {/if}
       </div>
-      <div class="actions">
-        <button title="Para preparar o culto: entra o trecho digitado, sem projetar (Shift + Enter)" onclick={addToService}>
-          <Icon name="plus" size={16} /> Adicionar ao culto
-        </button>
-        <button class="primary" onclick={() => show(aim?.start ?? 1)}><Icon name="play" size={14} /> Projetar (Enter)</button>
+
+      <div class="chapter">
+        {#if lookupError}
+          <p class="err pnote">{lookupError}</p>
+        {:else if result}
+          <div class="chead">
+            <strong>{result.book_name} {result.chapter}</strong>
+            <span class="vname"><b>{version}</b></span>
+            <span class="muted">Clique no versículo para projetar · Ctrl + clique só deixa na prévia</span>
+          </div>
+          <div class="verses scroll" bind:this={versesEl}>
+            {#each result.verses as v (v.verse)}
+              <button
+                class={["verse", { aim: inAim(v.verse), live: here(liveAt, v.verse), prev: here(prevAt, v.verse) }]}
+                onclick={(e) => clickVerse(e, v.verse)}
+              >
+                <span class="num">{v.verse}</span>
+                <span class="vt">{v.text}</span>
+                {#if here(liveAt, v.verse)}<span class="tag on">No ar</span>{:else if here(prevAt, v.verse)}<span class="tag">Próximo</span>{/if}
+              </button>
+            {/each}
+          </div>
+          <div class="actions">
+            <button title="Para preparar o culto: entra o trecho digitado, sem projetar (Shift + Enter)" onclick={addToService}>
+              <Icon name="plus" size={16} /> Adicionar ao culto
+            </button>
+            <button class="primary" onclick={() => show(aim?.start ?? 1)}><Icon name="play" size={14} /> Projetar (Enter)</button>
+          </div>
+        {:else}
+          <p class="muted pnote">Digite uma referência ou escolha o livro e o capítulo.</p>
+        {/if}
       </div>
     </div>
-  {:else}
-    <p class="muted hint">Digite uma referência para começar.</p>
   {/if}
   {#if demo}<p class="muted small">Modo demonstração: só Salmos 23 e 24 e João 3 (BPM). O programa instalado traz as Bíblias inteiras.</p>{/if}
 
@@ -261,9 +324,41 @@
     background: color-mix(in srgb, var(--pr) 16%, transparent); }
   .copyright { margin: 0; font-size: 11px; color: var(--dim); line-height: 1.4; }
   .small { font-size: 12px; margin: 6px 0; }
-  .chapter { flex: 1; min-height: 0; display: flex; flex-direction: column; background: var(--s1); border-radius: 14px; }
+  /* Livros, capítulos e versículos lado a lado (prancha 02). */
+  .view { container-type: inline-size; }
+  .panes { flex: 1; min-height: 0; display: flex; gap: 12px; }
+  .pane { flex-shrink: 0; background: var(--s1); border-radius: 12px; padding: 12px 8px; }
+  .books { width: 200px; display: flex; flex-direction: column; }
+  .chapters { width: 190px; }
+  .plabel { padding: 6px 10px 8px; font-size: 11px; font-weight: 600; letter-spacing: .06em; white-space: nowrap; text-transform: uppercase; color: var(--dim); }
+  .bk + .plabel { margin-top: 14px; }
+  .bk {
+    flex-shrink: 0; justify-content: flex-start; height: 30px; padding: 0 10px; border-radius: 7px;
+    background: transparent; font-size: 14px; font-weight: 400; color: var(--mu); text-align: left;
+  }
+  .bk:hover { background: var(--s2); color: var(--tx); }
+  .bk.on { background: color-mix(in srgb, var(--pr) 22%, transparent); color: var(--tx); font-weight: 600; }
+  .grid { display: grid; grid-template-columns: repeat(5, 28px); gap: 6px; padding: 0 10px 8px; }
+  .ch {
+    position: relative; width: 28px; height: 28px; padding: 0; border-radius: 6px;
+    background: var(--s2); font-size: 12px; font-weight: 500; color: var(--mu);
+  }
+  .ch:hover { background: var(--s3); color: var(--tx); }
+  .ch.on { background: var(--pr); color: #fff; font-weight: 700; }
+  .ch.air::after { content: ""; position: absolute; top: 3px; right: 3px; width: 5px; height: 5px; border-radius: 50%; background: var(--live); }
+  .pnote { margin: 8px 10px; font-size: 13px; }
+  .chapter { flex: 1; min-width: 0; min-height: 0; display: flex; flex-direction: column; background: var(--s1); border-radius: 12px; }
+  .chapter > .pnote { margin: 18px; }
+  @container (max-width: 1100px) {
+    .books { width: 160px; }
+    .chapters { width: 166px; }
+    .grid { grid-template-columns: repeat(4, 28px); }
+  }
+  @container (max-width: 760px) { .books { display: none; } }
+  @container (max-width: 560px) { .chapters { display: none; } }
   .chead { display: flex; align-items: baseline; gap: 12px; padding: 16px 18px 8px; }
-  .chead strong { font-size: 16px; }
+  .chead strong { font-size: 16px; white-space: nowrap; }
+  .chead .muted { font-size: 12px; }
   .verses { flex: 1; padding: 4px 10px; display: flex; flex-direction: column; gap: 4px; }
   .verse {
     display: flex; gap: 14px; align-items: flex-start; justify-content: flex-start; height: auto; padding: 10px 12px; text-align: left;
@@ -272,7 +367,8 @@
   .verse:hover { background: var(--s2); }
   .verse.aim { background: color-mix(in srgb, var(--pr) 12%, transparent); border-color: var(--pr); }
   .verse.prev { border-left: 3px solid var(--pr); }
-  .verse.live { background: color-mix(in srgb, var(--live) 10%, transparent); border-color: var(--live); }
+  /* color: o botão global .live pinta o texto de branco, que some no tema claro. */
+  .verse.live { background: color-mix(in srgb, var(--live) 10%, transparent); border-color: var(--live); color: var(--tx); }
   .num { color: var(--dim); font-weight: 700; font-size: 12px; min-width: 22px; padding-top: 2px; text-align: right; }
   .verse.aim .num { color: var(--pr-l); }
   .verse.live .num { color: var(--live); }
@@ -282,7 +378,6 @@
   .vt { flex: 1; min-width: 0; line-height: 1.5; font-size: 15px; }
   .actions { display: flex; gap: 10px; justify-content: flex-end; padding: 12px 16px; border-top: 1px solid var(--bd); }
   .err { color: var(--live); }
-  .hint { margin-top: 30px; text-align: center; }
   .import { background: var(--s1); border-radius: 14px; padding: 24px; max-width: 760px; }
   .import h2 { margin: 0 0 8px; font-size: 18px; }
   .import-row { display: flex; gap: 10px; margin-top: 14px; }

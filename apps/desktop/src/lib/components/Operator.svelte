@@ -1,6 +1,7 @@
 <script lang="ts">
   // Janela do operador: barra superior, menu lateral, ordem do culto,
-  // área central (músicas / Bíblia) e saídas (ao vivo / prévia).
+  // área central (Ao vivo, músicas, Bíblia...) e saídas (ao vivo / prévia).
+  // Abre na tela Ao vivo; nela o painel das saídas some (ela já mostra tudo).
   import { live } from "../live.svelte";
   import type { OutputMode } from "../api";
   import Icon from "./Icon.svelte";
@@ -9,7 +10,10 @@
   import BibleView from "./BibleView.svelte";
   import MediaView from "./MediaView.svelte";
   import AudioPlayer from "./AudioPlayer.svelte";
+  import { sound } from "../sound.svelte";
   import OutputsPanel from "./OutputsPanel.svelte";
+  import LiveView from "./LiveView.svelte";
+  import { recent } from "../recent.svelte";
   import ScreensView from "./ScreensView.svelte";
   import ScenesView from "./ScenesView.svelte";
   import InteractiveView from "./InteractiveView.svelte";
@@ -27,12 +31,12 @@
   import { dlog } from "../debug";
   import { api, inTauri, onMediaUploaded } from "../api";
   import { processMedia } from "../media";
-  import { onMount } from "svelte";
+  import { onMount, untrack } from "svelte";
 
-  type View = "songs" | "bible" | "media" | "scenes" | "screens" | "interactive" | "stream" | "plugins" | "settings";
+  type View = "live" | "songs" | "bible" | "media" | "scenes" | "screens" | "interactive" | "stream" | "plugins" | "settings";
   // Apresentações (PowerPoint/PDF) ficam dentro da Mídia, junto de vídeos e áudios.
   type MediaTab = "videos" | "images" | "audios" | "presentations";
-  let view = $state<View>("songs");
+  let view = $state<View>("live");
   // Aba aberta dentro de "Mídia" (lembrada entre aberturas).
   let mediaTab = $state<MediaTab>((localStorage.getItem("lumen-media-tab") as MediaTab) || "videos");
   $effect(() => localStorage.setItem("lumen-media-tab", mediaTab));
@@ -40,6 +44,21 @@
   const shownMediaTab = $derived<MediaTab>(mediaTab === "presentations" && !modules.on("import") ? "videos" : mediaTab);
   let selectedId = $state<string | null>(null);
   let searchOpen = $state(false); // Ctrl+K: busca em tudo
+  let searchStart = $state(""); // texto já digitado (busca grande da tela Ao vivo)
+  function openSearch(text = "") {
+    searchStart = text;
+    searchOpen = true;
+  }
+
+  // Projetados por último (tela Ao vivo): anota cada item que vai ao ar e o slide.
+  $effect(() => {
+    const c = live.state?.live;
+    untrack(() => c && recent.note(c.item, c.slide));
+  });
+  $effect(() => {
+    const id = live.state?.live_media_item;
+    untrack(() => recent.note(id));
+  });
   let forceWizard = $state(false);
   function openSettings(page?: PageId) {
     if (page) sui.page = page;
@@ -84,6 +103,7 @@
   // Itens do menu que pertencem a um módulo (Plugins pode desligar).
   const MODULE_OF: Partial<Record<string, ModuleId>> = { scenes: "scenes", interactive: "interactive", stream: "stream" };
   const nav: { id: View | null; icon: string; label: string }[] = [
+    { id: "live", icon: "play", label: "Ao vivo" },
     { id: "songs", icon: "music", label: "Músicas" },
     { id: "bible", icon: "book", label: "Bíblia" },
     { id: "media", icon: "video", label: "Mídia" },
@@ -131,7 +151,10 @@
       case "go_live": return live.send({ type: "preview_to_live" });
       case "clear_live": return live.send({ type: "clear_live" });
       case "hide_alert": return live.send({ type: "hide_alert" });
-      case "search": searchOpen = !searchOpen; return;
+      case "search":
+        if (searchOpen) searchOpen = false;
+        else openSearch();
+        return;
       case "bible": view = "bible"; return;
       case "play_pause": {
         // Com vídeo (com som) ou música no ar, toca/pausa; senão, próximo slide.
@@ -148,6 +171,7 @@
   onMount(() => {
     setActionHandler(run);
     void midi.start();
+    sound.init();
   });
 
   function onKey(e: KeyboardEvent) {
@@ -171,7 +195,8 @@
 
 <svelte:window onkeydown={onKey} />
 
-<QuickSearch bind:open={searchOpen}
+<!-- Versículo pela busca: abre a Bíblia, menos na tela Ao vivo (ela já mostra o capítulo). -->
+<QuickSearch bind:open={searchOpen} start={searchStart} onverse={() => { if (view !== "live") view = "bible"; }}
   onview={(v, tab) => { if (v === "settings") openSettings(); else view = v; if (tab) mediaTab = tab; }}
   onsettings={(page, label) => { view = "settings"; sui.reveal(page, label); }}
   onsong={(id) => { selectedId = id; view = "songs"; }} />
@@ -191,7 +216,7 @@
       {/if}
     </div>
 
-    <button class="search" onclick={() => (searchOpen = true)}>
+    <button class="search" onclick={() => openSearch()}>
       <Icon name="search" size={16} />
       <span>Buscar versículo, música, mídia…</span>
       <kbd>Ctrl K</kbd>
@@ -199,11 +224,11 @@
 
     <div class="right">
       <button class={["screens", { on: showService && view !== "screens" }]} title={showService ? "Esconder a ordem do culto" : "Mostrar a ordem do culto"}
-        onclick={() => { live.patchGeneral({ show_service: !showService }); if (view === "screens") view = "songs"; }}>
+        onclick={() => { live.patchGeneral({ show_service: !showService }); if (view === "screens") view = "live"; }}>
         <Icon name="list" size={16} /> Culto
         {#if serviceCount}<span class="badge">{serviceCount}</span>{/if}
       </button>
-      <button class={["screens", { on: view === "screens" }]} onclick={() => (view = view === "screens" ? "songs" : "screens")}>
+      <button class={["screens", { on: view === "screens" }]} onclick={() => (view = view === "screens" ? "live" : "screens")}>
         <Icon name="monitor" size={16} /> Telas
       </button>
       {#each quick as q}
@@ -256,8 +281,12 @@
     <section class="wide"><SettingsView onwizard={() => (forceWizard = true)} onscreens={() => (view = "screens")}
       onstream={() => (view = "stream")} onplugins={() => (view = "plugins")} /></section>
   {:else}
-  {#if showService}<ServicePanel bind:selectedId />{/if}
+  <!-- Na tela Ao vivo, clicar num item do culto abre o item em Músicas. -->
+  {#if showService}<ServicePanel bind:selectedId onpick={() => { if (view === "live") view = "songs"; }} />{/if}
 
+  {#if view === "live"}
+    <section class="center full"><LiveView onsearch={openSearch} /></section>
+  {:else}
   <section class="center">
     {#if view === "songs"}
       <SongsView bind:selectedId />
@@ -268,9 +297,11 @@
     {/if}
   </section>
 
-  <OutputsPanel />
+  <OutputsPanel onopen={() => (view = "live")} />
   {/if}
-  <AudioPlayer />
+  {/if}
+  <!-- Sem libmpv a música toca aqui; com ela, o programa toca (sound.rs). -->
+  {#if !sound.available}<AudioPlayer />{/if}
 </div>
 
 {#if (live.needsSetup && live.general) || forceWizard}
@@ -366,6 +397,8 @@
   .nav.active :global(svg) { color: var(--pr-l); }
 
   .center { grid-area: center; min-width: 0; min-height: 0; }
+  /* Ao vivo ocupa também a coluna das saídas. */
+  .center.full { grid-column: center-start / -1; }
   .wide { grid-column: 2 / -1; grid-row: 2; min-width: 0; min-height: 0; }
   .grow { flex: 1; }
   .lite {

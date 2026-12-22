@@ -118,6 +118,7 @@ fn settings_for(app: &AppHandle, cfg: &OutputConfig) -> Settings {
         media_dir: crate::media::media_dir(app).unwrap_or_default(),
         // Só o telão principal toca o som (senão sairia dobrado).
         audible: cfg.id == "main",
+        audio_device: general.audio_device,
         quiz_url,
         dpi: 1.0,
         fps: perf.output_fps,

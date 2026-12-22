@@ -308,6 +308,64 @@ pub struct LiveState {
     /// Pedidos de celulares esperando aprovação.
     #[serde(default)]
     pub pending: Vec<Pending>,
+    /// Ordem das camadas no telão, de baixo para cima: a última colocada no
+    /// ar fica por cima (ver `engine::restack`).
+    #[serde(default = "default_stack")]
+    pub stack: Vec<Layer>,
+}
+
+/// O que pode cobrir o resto no telão. Papel de parede fica sempre embaixo;
+/// logo, relógio e aviso, sempre por cima.
+#[derive(Debug, Clone, Copy, PartialEq, Eq, Serialize, Deserialize)]
+#[serde(rename_all = "snake_case")]
+pub enum Layer {
+    /// Foto, vídeo ou câmera.
+    Media,
+    /// Letra, Bíblia, texto, slide de apresentação.
+    Text,
+    /// Contagem, quiz, sorteio.
+    Interactive,
+}
+
+impl Layer {
+    pub const ALL: [Layer; 3] = [Layer::Media, Layer::Text, Layer::Interactive];
+}
+
+/// A ordem de antes da pilha dinâmica.
+pub fn default_stack() -> Vec<Layer> {
+    Layer::ALL.to_vec()
+}
+
+impl LiveState {
+    /// As três camadas de baixo para cima (lista estragada vira a padrão).
+    pub fn layers(&self) -> [Layer; 3] {
+        match self.stack.as_slice() {
+            [a, b, c] if a != b && b != c && a != c => [*a, *b, *c],
+            _ => Layer::ALL,
+        }
+    }
+
+    /// `a` está por cima de `b`?
+    pub fn above(&self, a: Layer, b: Layer) -> bool {
+        let l = self.layers();
+        l.iter().position(|x| *x == a) > l.iter().position(|x| *x == b)
+    }
+
+    /// Põe por cima de tudo.
+    pub fn raise(&mut self, l: Layer) {
+        let mut v = self.layers().to_vec();
+        v.retain(|x| *x != l);
+        v.push(l);
+        self.stack = v;
+    }
+
+    /// Põe embaixo de tudo (fundo em loop).
+    pub fn lower(&mut self, l: Layer) {
+        let mut v = self.layers().to_vec();
+        v.retain(|x| *x != l);
+        v.insert(0, l);
+        self.stack = v;
+    }
 }
 
 impl Default for LiveState {
@@ -338,6 +396,7 @@ impl Default for LiveState {
             alert: None,
             stage: Default::default(),
             pending: vec![],
+            stack: default_stack(),
         }
     }
 }

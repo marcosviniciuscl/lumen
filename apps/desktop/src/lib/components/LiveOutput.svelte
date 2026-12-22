@@ -57,7 +57,8 @@
     textScale={cfg?.text_scale}
     videoBackground={live.perf.video_backgrounds}
     {transparent}
-    interactive={s.interactive} />
+    interactive={s.interactive}
+    stack={s.stack} />
 {/snippet}
 
 {#if !bus}

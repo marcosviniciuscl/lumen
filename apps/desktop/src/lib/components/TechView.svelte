@@ -75,7 +75,7 @@
       <div class="ch"><span class="red">AO VIVO</span><span class="dim">{liveLabel}</span></div>
       <div class="mon">
         {#if s}
-          <SlideView interactive={s.interactive} slide={s.live_slide} wallpaper={s.wallpaper} mode={s.mode} alert={s.alert}
+          <SlideView interactive={s.interactive} stack={s.stack} slide={s.live_slide} wallpaper={s.wallpaper} mode={s.mode} alert={s.alert}
             effects={live.perf.text_effects} media={s.live_media} camera={s.live_camera} playback={s.playback}
             motion={!mini && live.perf.live_thumbnails} videoBackground={live.perf.video_backgrounds} />
         {/if}

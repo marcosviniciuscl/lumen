@@ -120,8 +120,8 @@ fun BibleTab(client: LumenClient) {
         ScreenTitle("Bíblia")
         // Busca com a referência entendida à direita.
         Row(
-            Modifier.padding(horizontal = 16.dp).fillMaxWidth().height(56.dp).clip(RoundedCornerShape(16.dp)).background(C.s1)
-                .border(2.dp, C.pr, RoundedCornerShape(16.dp)).padding(horizontal = 16.dp),
+            Modifier.padding(horizontal = 16.dp).fillMaxWidth().height(50.dp).clip(RoundedCornerShape(14.dp)).background(C.s1)
+                .border(2.dp, C.pr, RoundedCornerShape(14.dp)).padding(horizontal = 16.dp),
             verticalAlignment = Alignment.CenterVertically,
             horizontalArrangement = Arrangement.spacedBy(12.dp),
         ) {

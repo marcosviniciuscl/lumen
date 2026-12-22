@@ -265,3 +265,81 @@ fn bible_background_replaces_the_wallpaper_only_for_verses() {
     assert!(c[0] > 180 && c[1] < 60, "imagem atrás do versículo: {c:?}");
     let _ = std::fs::remove_dir_all(dir);
 }
+
+#[test]
+fn last_on_air_covers_the_rest() {
+    use lumen_core::interactive::Showing;
+    use lumen_core::model::{Layer, MediaRef};
+    use lumen_core::MediaKind;
+    let Some(g) = gpu() else { return };
+    let dir = tempdir().join("pilha");
+    std::fs::create_dir_all(&dir).unwrap();
+    image::RgbaImage::from_pixel(64, 36, image::Rgba([200, 30, 30, 255])).save(dir.join("foto.png")).unwrap();
+    let mut o = Output::new(g, Settings { media_dir: dir.clone(), ..Default::default() }, Box::new(|_| None));
+    o.resize(960, 540);
+    let mut st = state();
+    st.live_slide = None;
+    st.live_media = Some(MediaRef {
+        id: 1,
+        kind: MediaKind::Image,
+        file: "foto.png".into(),
+        thumb: None,
+        looped: false,
+        duration_ms: 0,
+        name: "Foto".into(),
+    });
+    st.interactive.showing = Some(Showing::Countdown);
+
+    // Ordem de antes: a contagem cobre a foto.
+    o.set_state(st.clone());
+    let mut img = o.render_rgba();
+    for _ in 0..30 {
+        std::thread::sleep(std::time::Duration::from_millis(20));
+        img = o.render_rgba();
+    }
+    save("pilha-contagem-por-cima", &img, 960, 540);
+    let c = px(&img, 960, 4, 270);
+    assert!(c[0] < 120, "contagem por cima: {c:?}");
+
+    // A foto entrou depois: ela cobre a contagem.
+    st.stack = vec![Layer::Text, Layer::Interactive, Layer::Media];
+    o.set_state(st);
+    let mut img = o.render_rgba();
+    for _ in 0..30 {
+        if px(&img, 960, 4, 270)[0] > 180 {
+            break;
+        }
+        std::thread::sleep(std::time::Duration::from_millis(20));
+        img = o.render_rgba();
+    }
+    save("pilha-foto-por-cima", &img, 960, 540);
+    let c = px(&img, 960, 4, 270);
+    assert!(c[0] > 180 && c[1] < 60, "foto por cima: {c:?}");
+    let _ = std::fs::remove_dir_all(dir);
+}
+
+/// O player só de som: lista os aparelhos e toca o bipe do "Testar o som"
+/// (com a saída nula, para o teste não fazer barulho).
+#[test]
+fn sound_track_lists_devices_and_plays_the_test_tone() {
+    use lumen_render::mpv::{Player, PlayerOptions};
+    let Some(api) = lumen_render::mpv::api() else {
+        eprintln!("sem libmpv, pulando");
+        return;
+    };
+    let mut p = Player::new(api, &PlayerOptions { audio: true, hwdec: false, video: false, device: Some("null".into()) }).unwrap();
+    let devices = p.audio_devices();
+    assert!(devices.iter().all(|d| d.name != "auto"), "{devices:?}");
+    p.set("ao", "null");
+    p.load("av://lavfi:sine=frequency=660:duration=0.7", false).unwrap();
+    let mut pos = None;
+    for _ in 0..40 {
+        std::thread::sleep(std::time::Duration::from_millis(25));
+        p.drain_events();
+        pos = p.position_ms().filter(|ms| *ms > 0);
+        if pos.is_some() {
+            break;
+        }
+    }
+    assert!(pos.is_some(), "o bipe não tocou");
+}

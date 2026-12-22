@@ -169,7 +169,7 @@
   .drop b { font-size: 18px; }
   .tags { display: flex; gap: 8px; margin-top: 18px; }
   .tags i { font-style: normal; font-size: 11px; font-weight: 700; padding: 5px 10px; border-radius: 999px; background: var(--s2); color: var(--mu); }
-  .opt { height: auto; display: flex; gap: 14px; align-items: flex-start; text-align: left; padding: 22px 20px; border-radius: 14px;
+  .opt { height: auto; display: flex; gap: 14px; align-items: flex-start; justify-content: flex-start; text-align: left; padding: 22px 20px; border-radius: 14px;
     background: var(--s1); border: 2px solid transparent; }
   .opt.on { border-color: var(--pr); }
   .opt b { display: block; font-size: 15px; margin-bottom: 6px; }

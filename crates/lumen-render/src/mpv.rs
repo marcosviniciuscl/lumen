@@ -210,6 +210,10 @@ pub struct PlayerOptions {
     pub audio: bool,
     /// Decodificação pela placa de vídeo.
     pub hwdec: bool,
+    /// Desenha os quadros. Desligado: só o som (`sound::Track`).
+    pub video: bool,
+    /// Aparelho de som (`name` de `audio_devices`); `None` = o padrão do sistema.
+    pub device: Option<String>,
 }
 
 /// Um player da libmpv com a saída "sw" (quadros em RGB na memória).
@@ -242,8 +246,13 @@ impl Player {
             }
             let mut p = Self { api, handle, render: ptr::null_mut(), buf: vec![], frame_w: 0, frame_h: 0, stride: 0, loaded: None, props: Default::default() };
             let hw = if opts.hwdec { "auto-copy-safe" } else { "no" };
+            let device = opts.device.clone().unwrap_or_else(|| "auto".into());
             for (k, v) in [
-                ("vo", "libmpv"),
+                ("vo", if opts.video { "libmpv" } else { "null" }),
+                ("vid", if opts.video { "auto" } else { "no" }),
+                ("audio-device", device.as_str()),
+                // Nome que aparece no mixer de som do sistema.
+                ("audio-client-name", "Lumen"),
                 ("hwdec", hw),
                 ("keep-open", "yes"),
                 ("idle", "yes"),
@@ -268,6 +277,9 @@ impl Player {
             let rc = (p.api.initialize)(p.handle);
             if rc < 0 {
                 bail!("mpv_initialize: {}", p.api.err(rc));
+            }
+            if !opts.video {
+                return Ok(p);
             }
             let sw = CString::new("sw").unwrap();
             let mut params = [
@@ -385,6 +397,20 @@ impl Player {
         let s = format!("{:.3}", ms as f64 / 1000.0);
         tracing::debug!(target: "lumen::video", "pulando para {s} s");
         let _ = self.command(&["seek", &s, "absolute"]);
+    }
+
+    /// Troca o aparelho de som na hora (`None` = o padrão do sistema).
+    pub fn set_device(&mut self, device: Option<&str>) {
+        tracing::debug!(target: "lumen::video", "aparelho de som: {}", device.unwrap_or("padrão do sistema"));
+        self.set("audio-device", device.unwrap_or("auto"));
+    }
+
+    /// Aparelhos de som que a libmpv encontra (sem o "auto", que é o padrão).
+    pub fn audio_devices(&self) -> Vec<crate::sound::AudioDevice> {
+        let list = self.get_string("audio-device-list").unwrap_or_default();
+        let mut v: Vec<crate::sound::AudioDevice> = serde_json::from_str(&list).unwrap_or_default();
+        v.retain(|d| d.name != "auto");
+        v
     }
 
     pub fn set_paused(&mut self, paused: bool) {

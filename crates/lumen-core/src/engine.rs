@@ -357,10 +357,14 @@ impl Engine {
         let mut result = Ok(());
         let mut service_changed = false;
         let mut scenes_changed = false;
+        let raise = raise_of(&cmd);
         self.tx.send_modify(|s| {
             let before = s.clone();
             result = apply_to_state(s, cmd, new_item, at);
             if result.is_ok() {
+                if let Some(r) = raise {
+                    restack(&before, s, r);
+                }
                 resolve_slides(s);
                 track_worship(s, now_ms());
                 run_autos(&before, s);
@@ -685,6 +689,65 @@ fn go_live(s: &mut LiveState, idx: usize, slide: usize) {
     }
     if s.mode != OutputMode::Black {
         s.mode = OutputMode::Normal;
+    }
+}
+
+/// O que o comando põe no ar (pilha dinâmica). `Air`: texto ou mídia, conforme o item.
+#[derive(Debug, Clone, Copy, PartialEq)]
+enum Raise {
+    Air,
+    Media,
+    Interactive,
+}
+
+fn raise_of(cmd: &Command) -> Option<Raise> {
+    use Command as C;
+    Some(match cmd {
+        C::GoLive { .. } | C::PreviewToLive | C::Next | C::Prev => Raise::Air,
+        C::ShowBible { preview: false, .. } | C::ShowPresentation { preview: false, .. } => Raise::Air,
+        C::SetMediaLayer { .. } | C::ShowCamera { .. } | C::MediaPlay { audio: false } => Raise::Media,
+        C::CountdownStart { .. }
+        | C::QuizLoad { .. }
+        | C::QuizGoto { .. }
+        | C::QuizNext
+        | C::QuizReveal
+        | C::QuizRanking { .. }
+        | C::RafflePick { .. }
+        | C::InteractiveShow { .. } => Raise::Interactive,
+        // Votos do quiz chegam o tempo todo: não puxam o quiz para cima.
+        _ => return None,
+    })
+}
+
+/// Pilha dinâmica: o que acabou de entrar no ar cobre o que já estava (o
+/// sorteio na tela e um vídeo em seguida: o vídeo fica por cima). Fundo em
+/// loop vai para baixo de tudo, atrás do texto.
+fn restack(before: &LiveState, s: &mut LiveState, r: Raise) {
+    let media = |s: &mut LiveState| {
+        let background = s.live_camera.is_none() && s.live_media.as_ref().is_some_and(|m| m.looped);
+        if background {
+            s.lower(Layer::Media);
+        } else {
+            s.raise(Layer::Media);
+        }
+    };
+    let has_visual = |s: &LiveState| s.live_camera.is_some() || s.live_media.as_ref().is_some_and(|m| m.kind != MediaKind::Audio);
+    match r {
+        Raise::Air => {
+            // Música (só som) não mexe no telão.
+            let only_audio = s.live == before.live && s.live_media == before.live_media && s.live_audio != before.live_audio;
+            if only_audio {
+                return;
+            }
+            if s.live.is_some() {
+                s.raise(Layer::Text);
+            } else if has_visual(s) {
+                media(s);
+            }
+        }
+        Raise::Media if has_visual(s) => media(s),
+        Raise::Interactive if s.interactive.showing.is_some() => s.raise(Layer::Interactive),
+        _ => {}
     }
 }
 
@@ -1251,6 +1314,19 @@ pub fn summarize(s: &LiveState) -> String {
     if !s.pending.is_empty() {
         out += &format!(" · {} pedido(s) esperando", s.pending.len());
     }
+    // Pilha fora da ordem de sempre: diz o que está por cima.
+    if s.layers() != Layer::ALL {
+        let names: Vec<&str> = s
+            .layers()
+            .iter()
+            .map(|l| match l {
+                Layer::Media => "mídia",
+                Layer::Text => "texto",
+                Layer::Interactive => "interativo",
+            })
+            .collect();
+        out += &format!(" · pilha: {}", names.join(" < "));
+    }
     out + &format!(" · {} itens no culto · rev {}", s.service.items.len(), s.revision)
 }
 
@@ -1432,6 +1508,61 @@ mod tests {
     fn commands_are_plain_json() {
         let c: Command = serde_json::from_str(r#"{"type":"toggle_mode","mode":"black"}"#).unwrap();
         assert_eq!(c, Command::ToggleMode { mode: OutputMode::Black });
+    }
+
+    #[test]
+    fn last_on_air_goes_on_top() {
+        let (e, song_item) = engine_with_song();
+        let (vid, bg) = {
+            let db = e.db();
+            (
+                db.add_media(MediaKind::Video, "Avisos", "v.mp4", 1, false).unwrap().id,
+                db.add_media(MediaKind::Video, "Ondas", "o.mp4", 1, true).unwrap().id,
+            )
+        };
+        e.apply(Command::AddMedia { media_id: vid }).unwrap();
+        let v_item = e.snapshot().service.items.iter().find(|i| i.kind == ItemKind::Video).unwrap().id;
+        assert_eq!(e.snapshot().layers(), Layer::ALL);
+        let pick = || Command::RafflePick { pool: vec!["7".into(), "12".into()], remove: true };
+
+        // O número do sorteio na tela e depois o vídeo: o vídeo fica por cima.
+        e.apply(pick()).unwrap();
+        assert!(e.snapshot().above(Layer::Interactive, Layer::Media));
+        e.apply(Command::GoLive { item: v_item, slide: 0 }).unwrap();
+        let s = e.snapshot();
+        assert!(s.above(Layer::Media, Layer::Interactive) && s.interactive.showing.is_some());
+        // Pausar e voltar a tocar não muda; sortear de novo traz o sorteio.
+        e.apply(Command::MediaPause { audio: false }).unwrap();
+        assert!(e.snapshot().above(Layer::Media, Layer::Interactive));
+        e.apply(pick()).unwrap();
+        assert!(e.snapshot().above(Layer::Interactive, Layer::Media));
+        e.apply(Command::MediaPlay { audio: false }).unwrap();
+        assert!(e.snapshot().above(Layer::Media, Layer::Interactive));
+
+        // A letra entra por cima de tudo.
+        e.apply(Command::GoLive { item: song_item, slide: 0 }).unwrap();
+        assert_eq!(e.snapshot().layers()[2], Layer::Text);
+        e.apply(Command::Next).unwrap();
+        assert_eq!(e.snapshot().layers()[2], Layer::Text);
+
+        // Fundo em loop vai para baixo de tudo, atrás do texto.
+        e.apply(Command::SetMediaLayer { media_id: bg, sound: false }).unwrap();
+        let s = e.snapshot();
+        assert_eq!(s.layers()[0], Layer::Media);
+        assert!(s.above(Layer::Text, Layer::Media));
+        // Esconder o sorteio não reordena; prévia da Bíblia também não.
+        e.apply(Command::InteractiveShow { what: None }).unwrap();
+        assert_eq!(e.snapshot().layers(), s.layers());
+    }
+
+    #[test]
+    fn old_state_without_stack_uses_the_old_order() {
+        let mut v = serde_json::to_value(LiveState::default()).unwrap();
+        v.as_object_mut().unwrap().remove("stack");
+        let s: LiveState = serde_json::from_value(v).unwrap();
+        assert_eq!(s.layers(), Layer::ALL);
+        let broken = LiveState { stack: vec![Layer::Text, Layer::Text], ..Default::default() };
+        assert_eq!(broken.layers(), Layer::ALL);
     }
 
     #[test]

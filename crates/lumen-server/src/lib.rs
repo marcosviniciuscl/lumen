@@ -180,6 +180,8 @@ pub type AssetFn = Arc<dyn Fn(&str) -> Option<Asset> + Send + Sync>;
 pub type UploadFn = Arc<dyn Fn(&MediaItem) + Send + Sync>;
 /// Chamado quando um celular manda uma apresentação (já convertida e guardada).
 pub type PresentationFn = Arc<dyn Fn(&lumen_core::present::Presentation) + Send + Sync>;
+/// As telas mudaram por um aparelho (celular entrou no modo tela).
+pub type OutputsFn = Arc<dyn Fn(&[OutputConfig]) + Send + Sync>;
 
 /// Tamanho máximo de um arquivo enviado pelo celular.
 pub const MAX_UPLOAD: u64 = 4 * 1024 * 1024 * 1024;
@@ -232,13 +234,14 @@ pub struct Config {
     pub assets: Option<AssetFn>,
     pub on_upload: Option<UploadFn>,
     pub on_presentation: Option<PresentationFn>,
+    pub on_outputs: Option<OutputsFn>,
     /// Pasta com o APK do app (veja [`android_release`]).
     pub android: Option<PathBuf>,
 }
 
 impl Config {
     pub fn new(name: &str, port: u16) -> Self {
-        Self { name: name.into(), port, bind: std::net::Ipv4Addr::UNSPECIFIED.into(), announce: false, media_dir: None, assets: None, on_upload: None, on_presentation: None, android: None }
+        Self { name: name.into(), port, bind: std::net::Ipv4Addr::UNSPECIFIED.into(), announce: false, media_dir: None, assets: None, on_upload: None, on_presentation: None, on_outputs: None, android: None }
     }
 }
 
@@ -247,7 +250,7 @@ pub struct ServerHandle {
     pub addr: SocketAddr,
     _mdns: Option<mdns_sd::ServiceDaemon>,
     task: tokio::task::JoinHandle<()>,
-    settings: watch::Sender<u64>,
+    settings: Arc<watch::Sender<u64>>,
     screens: Screens,
     hub: AppState,
 }
@@ -321,6 +324,8 @@ struct AppState {
     engine: Arc<Engine>,
     name: String,
     settings: watch::Receiver<u64>,
+    /// Para avisar as telas quando o próprio servidor muda as saídas.
+    settings_tx: Arc<watch::Sender<u64>>,
     screens: Screens,
     assets: Option<AssetFn>,
     /// Tentativas erradas de código: (quantas, início da janela).
@@ -328,6 +333,7 @@ struct AppState {
     media_dir: Option<PathBuf>,
     on_upload: Option<UploadFn>,
     on_presentation: Option<PresentationFn>,
+    on_outputs: Option<OutputsFn>,
     cameras: Cameras,
     android: Option<PathBuf>,
     /// Quem pôs cada mídia no ar: arquivo → (token, nome do aparelho).
@@ -386,6 +392,69 @@ impl AppState {
         let p = self.pairing();
         let name = p.device(token).map(|d| d.name.clone()).unwrap_or_else(|| "Um celular".into());
         (p.role(token, g.remote.default_role), name)
+    }
+
+    /// O celular entrou no modo tela: acha ou cria a tela dele em "Telas e
+    /// saídas" (tela pela rede), com a função escolhida nele, e a devolve. O id
+    /// vem do celular (fixo por aparelho) e sempre começa com `cel-`, para um
+    /// aparelho nunca mexer nas telas criadas no computador.
+    fn register_screen(&self, token: &Option<String>, params: serde_json::Value) -> Result<serde_json::Value, String> {
+        #[derive(Deserialize)]
+        struct P {
+            id: String,
+            role: lumen_core::OutputRole,
+            #[serde(default)]
+            name: String,
+        }
+        let p: P = serde_json::from_value(params).map_err(|e| format!("parâmetros inválidos: {e}"))?;
+        let ok = p.id.len() <= 32
+            && p.id.strip_prefix("cel-").is_some_and(|r| !r.is_empty() && r.chars().all(|c| c.is_ascii_alphanumeric() || c == '-'));
+        if !ok {
+            return Err("id de tela inválido".into());
+        }
+        // Antes de pegar o banco (pairing() também o usa).
+        let paired_name = self.pairing().device(token.as_deref()).map(|d| d.name.trim().to_string()).filter(|n| !n.is_empty());
+        let db = self.engine.db();
+        let before = stage::load_outputs(&db).map_err(|e| e.to_string())?;
+        let mut list = before.clone();
+        match list.iter_mut().find(|o| o.id == p.id) {
+            // Já existe: o nome e os ajustes do operador ficam; a função segue o celular.
+            Some(o) => {
+                o.role = p.role;
+                o.network = true;
+                o.monitor = None;
+                o.auto_open = false;
+            }
+            None => {
+                let name = paired_name
+                    .or_else(|| Some(p.name.trim().to_string()).filter(|n| !n.is_empty()))
+                    .unwrap_or_else(|| "Celular".into());
+                list.push(OutputConfig {
+                    id: p.id.clone(),
+                    name,
+                    role: p.role,
+                    monitor: None,
+                    auto_open: false,
+                    network: true,
+                    ..Default::default()
+                });
+            }
+        }
+        let now = if list != before {
+            stage::save_outputs(&db, &list).map_err(|e| e.to_string())?;
+            let now = stage::load_outputs(&db).map_err(|e| e.to_string())?;
+            drop(db);
+            tracing::debug!(target: "lumen::rede", "{} virou a tela “{}” ({:?})", self.device_label(token, &None), p.id, p.role);
+            self.settings_tx.send_modify(|v| *v += 1);
+            if let Some(cb) = &self.on_outputs {
+                cb(&now);
+            }
+            now
+        } else {
+            list
+        };
+        let out = now.into_iter().find(|o| o.id == p.id).ok_or("a tela não foi criada")?;
+        serde_json::to_value(out).map_err(|e| e.to_string())
     }
 
     /// Nome e função do aparelho, para o registro de depuração.
@@ -569,17 +638,20 @@ pub async fn start(engine: Arc<Engine>, cfg: Config) -> anyhow::Result<ServerHan
     let listener = tokio::net::TcpListener::bind((cfg.bind, cfg.port)).await?;
     let addr = listener.local_addr()?;
     let (settings, settings_rx) = watch::channel(0u64);
+    let settings = Arc::new(settings);
     let screens: Screens = Arc::default();
     let st = AppState {
         engine,
         name: cfg.name.clone(),
         settings: settings_rx,
+        settings_tx: settings.clone(),
         screens: screens.clone(),
         assets: cfg.assets,
         fails: Arc::default(),
         media_dir: cfg.media_dir,
         on_upload: cfg.on_upload,
         on_presentation: cfg.on_presentation,
+        on_outputs: cfg.on_outputs,
         cameras: Arc::default(),
         android: cfg.android,
         owners: Arc::default(),
@@ -1166,6 +1238,11 @@ async fn client(socket: WebSocket, st: AppState, screen: Option<String>, mut tok
                             if !allowed(&token) {
                                 out.push(ServerMsg::Reply { id, result: None, error: Some(NOT_PAIRED.into()) });
                                 out.push(ServerMsg::Auth { required: true, paired: false, role: None });
+                            } else if method == "register_screen" {
+                                out.push(match st.register_screen(&token, params) {
+                                    Ok(v) => ServerMsg::Reply { id, result: Some(v), error: None },
+                                    Err(e) => ServerMsg::Reply { id, result: None, error: Some(e) },
+                                });
                             } else {
                                 out.push(match request(&st.engine, &method, params) {
                                     Ok(v) => ServerMsg::Reply { id, result: Some(v), error: None },
@@ -1296,6 +1373,62 @@ mod tests {
         next_msg(&mut ws2).await; // state
         ws2.send(TMsg::Text(r#"{"type":"next"}"#.into())).await.unwrap();
         assert!(matches!(next_msg(&mut ws2).await, ServerMsg::Error { .. }));
+    }
+
+    #[tokio::test]
+    async fn phone_in_screen_mode_shows_up_in_the_screens_list() {
+        let engine = Engine::new(Db::open_in_memory().unwrap());
+        let calls = Arc::new(Mutex::new(0));
+        let c = calls.clone();
+        let cfg = Config { on_outputs: Some(Arc::new(move |_| *c.lock().unwrap() += 1)), ..Config::new("T", 0) };
+        let server = start(engine.clone(), cfg).await.unwrap();
+        let (mut ws, _) = connect_async(format!("ws://{}/ws", server.addr)).await.unwrap();
+        for _ in 0..4 {
+            next_msg(&mut ws).await; // hello, auth, settings, state
+        }
+        let pin = Pairing::load(&engine.db()).unwrap().pin;
+        ws.send(TMsg::Text(format!(r#"{{"type":"pair","pin":"{pin}","name":"Galaxy A54"}}"#).into())).await.unwrap();
+        next_msg(&mut ws).await; // paired
+        next_msg(&mut ws).await; // auth
+        let ask = |id: u64, screen: &str, role: &str| {
+            let params = serde_json::json!({"id": screen, "role": role, "name": "SM-A546E"});
+            TMsg::Text(serde_json::json!({"type": "request", "id": id, "method": "register_screen", "params": params}).to_string().into())
+        };
+
+        ws.send(ask(1, "cel-ab12cd34", "preacher")).await.unwrap();
+        let ServerMsg::Reply { id: 1, result: Some(o), error: None } = next_msg(&mut ws).await else { panic!() };
+        assert_eq!((o["id"].as_str(), o["name"].as_str(), o["role"].as_str()), (Some("cel-ab12cd34"), Some("Galaxy A54"), Some("preacher")));
+        assert_eq!(o["network"], true);
+        // As outras telas recebem a lista nova.
+        let ServerMsg::Settings { outputs, .. } = next_msg(&mut ws).await else { panic!() };
+        assert!(outputs.iter().any(|o| o.id == "cel-ab12cd34"));
+        next_msg(&mut ws).await; // auth
+        assert_eq!(*calls.lock().unwrap(), 1, "o computador fica sabendo");
+
+        // Trocou a função no celular: a mesma tela, com o nome que o operador deu.
+        {
+            let db = engine.db();
+            let mut list = stage::load_outputs(&db).unwrap();
+            list.iter_mut().find(|o| o.id == "cel-ab12cd34").unwrap().name = "Púlpito".into();
+            stage::save_outputs(&db, &list).unwrap();
+        }
+        ws.send(ask(2, "cel-ab12cd34", "presentation")).await.unwrap();
+        let ServerMsg::Reply { id: 2, result: Some(o), .. } = next_msg(&mut ws).await else { panic!() };
+        assert_eq!((o["name"].as_str(), o["role"].as_str()), (Some("Púlpito"), Some("presentation")));
+        let list = stage::load_outputs(&engine.db()).unwrap();
+        assert_eq!(list.len(), 2, "uma tela por celular");
+        next_msg(&mut ws).await; // settings
+        next_msg(&mut ws).await; // auth
+
+        // Mesma função de novo: nada muda.
+        ws.send(ask(3, "cel-ab12cd34", "presentation")).await.unwrap();
+        assert!(matches!(next_msg(&mut ws).await, ServerMsg::Reply { id: 3, result: Some(_), .. }));
+        assert_eq!(*calls.lock().unwrap(), 2);
+
+        // Telas do computador ficam fora do alcance do celular.
+        ws.send(ask(4, "main", "preacher")).await.unwrap();
+        assert!(matches!(next_msg(&mut ws).await, ServerMsg::Reply { id: 4, error: Some(_), .. }));
+        assert_eq!(stage::load_outputs(&engine.db()).unwrap()[0].role, lumen_core::OutputRole::Presentation);
     }
 
     #[tokio::test]

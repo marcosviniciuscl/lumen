@@ -163,9 +163,9 @@ fun ScenesTab(client: LumenClient, s: LiveState) {
         }
         if (out != null) {
             Row(Modifier.padding(16.dp, 8.dp, 16.dp, 4.dp), horizontalArrangement = Arrangement.spacedBy(10.dp)) {
-                FlatButton("Corte", Modifier.weight(0.45f).height(60.dp)) { client.send(cmd("scene_take", "output" to out.id, "cut" to true)) }
+                FlatButton("Corte", Modifier.weight(0.45f).height(48.dp)) { client.send(cmd("scene_take", "output" to out.id, "cut" to true)) }
                 FlatButton(
-                    "Mandar ao ar", Modifier.weight(1f).height(60.dp), primary = true, color = C.live,
+                    "Mandar ao ar", Modifier.weight(1f).height(48.dp), primary = true, color = C.live,
                     icon = Icons.AutoMirrored.Filled.ArrowRight,
                 ) { client.send(cmd("scene_take", "output" to out.id)) }
             }
@@ -418,8 +418,8 @@ private fun QuickAdjust(client: LumenClient, s: LiveState, sc: SceneDef, out: Ou
                 Text("Mover e redimensionar livremente: no computador", color = C.mu, fontSize = 14.sp)
             }
             Row(horizontalArrangement = Arrangement.spacedBy(10.dp), modifier = Modifier.padding(top = 4.dp)) {
-                FlatButton("Cancelar", Modifier.weight(0.7f).height(56.dp)) { onClose() }
-                FlatButton("Aplicar na prévia", Modifier.weight(1f).height(56.dp), primary = true) {
+                FlatButton("Cancelar", Modifier.weight(0.7f).height(46.dp)) { onClose() }
+                FlatButton("Aplicar na prévia", Modifier.weight(1f).height(46.dp), primary = true) {
                     if (camera != s.sceneSet.slots.getOrNull(slot)) client.send(cmd("set_camera_slot", "slot" to slot, "camera" to camera))
                     val next = rebuild(sc, layout, name, proj, logo)
                     client.send(cmd("save_scene", "scene" to LumenJson.encodeToJsonElement(next)))

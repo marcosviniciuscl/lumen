@@ -103,15 +103,15 @@ fun FlatButton(
     onClick: () -> Unit,
 ) {
     Row(
-        modifier.height(52.dp).clip(RoundedCornerShape(14.dp)).background(if (enabled) color else color.copy(alpha = 0.4f))
+        modifier.height(44.dp).clip(RoundedCornerShape(12.dp)).background(if (enabled) color else color.copy(alpha = 0.4f))
             .clickable(enabled = enabled, onClick = onClick).padding(horizontal = 14.dp),
         horizontalArrangement = Arrangement.Center,
         verticalAlignment = Alignment.CenterVertically,
     ) {
-        icon?.let { Icon(it, null, tint = textColor, modifier = Modifier.size(20.dp).padding(end = 2.dp)) }
+        icon?.let { Icon(it, null, tint = textColor, modifier = Modifier.size(18.dp).padding(end = 2.dp)) }
         Text(
             (if (icon != null) " " else "") + text, color = if (enabled) textColor else textColor.copy(alpha = 0.5f),
-            fontWeight = FontWeight.SemiBold, fontSize = 16.sp, maxLines = 1,
+            fontWeight = FontWeight.SemiBold, fontSize = 15.sp, maxLines = 1,
         )
     }
 }

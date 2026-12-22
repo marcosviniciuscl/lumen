@@ -205,8 +205,8 @@ private fun CameraLive(client: LumenClient, onExit: () -> Unit) {
                 onClick = { client.send(if (onAir) cmd("hide_camera") else cmd("show_camera", "id" to camId)) },
                 enabled = known,
                 colors = if (onAir) ButtonDefaults.buttonColors(containerColor = C.live) else ButtonDefaults.buttonColors(),
-                modifier = Modifier.fillMaxWidth().height(52.dp),
-            ) { Text(if (onAir) "Tirar do telão" else "Projetar no telão", fontSize = 16.sp) }
+                modifier = Modifier.fillMaxWidth().height(46.dp),
+            ) { Text(if (onAir) "Tirar do telão" else "Projetar no telão", fontSize = 15.sp) }
             if (orientation != android.content.res.Configuration.ORIENTATION_LANDSCAPE) {
                 Text("Dica: deite o celular para a imagem ocupar o telão inteiro.", color = Color.White.copy(alpha = 0.7f), fontSize = 12.sp)
             }

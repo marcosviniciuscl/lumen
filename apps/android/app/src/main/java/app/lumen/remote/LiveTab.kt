@@ -121,21 +121,22 @@ fun LiveTab(client: LumenClient, s: LiveState) {
                 }
             }
 
-            // Anterior / Próximo: os botões mais usados, grandes.
+            // Anterior / Próximo: os botões mais usados, os maiores da tela (sem
+            // ocupar meia tela: o usuário achou os de 170 dp grandes demais).
             Row(horizontalArrangement = Arrangement.spacedBy(12.dp)) {
                 Column(
-                    Modifier.weight(1f).height(170.dp).clip(RoundedCornerShape(24.dp)).background(C.s2).clickable { client.send(cmd("prev")) },
+                    Modifier.weight(1f).height(116.dp).clip(RoundedCornerShape(20.dp)).background(C.s2).clickable { client.send(cmd("prev")) },
                     horizontalAlignment = Alignment.CenterHorizontally, verticalArrangement = Arrangement.Center,
                 ) {
-                    Icon(Icons.Filled.ChevronLeft, null, tint = C.tx, modifier = Modifier.size(36.dp))
-                    Text("Anterior", color = C.mu, fontSize = 16.sp, fontWeight = FontWeight.SemiBold, modifier = Modifier.padding(top = 10.dp))
+                    Icon(Icons.Filled.ChevronLeft, null, tint = C.tx, modifier = Modifier.size(30.dp))
+                    Text("Anterior", color = C.mu, fontSize = 15.sp, fontWeight = FontWeight.SemiBold, modifier = Modifier.padding(top = 4.dp))
                 }
                 Column(
-                    Modifier.weight(1.85f).height(170.dp).clip(RoundedCornerShape(24.dp)).background(C.pr).clickable { client.send(cmd("next")) },
+                    Modifier.weight(1.85f).height(116.dp).clip(RoundedCornerShape(20.dp)).background(C.pr).clickable { client.send(cmd("next")) },
                     horizontalAlignment = Alignment.CenterHorizontally, verticalArrangement = Arrangement.Center,
                 ) {
-                    Icon(Icons.Filled.ChevronRight, null, tint = Color.White, modifier = Modifier.size(36.dp))
-                    Text("Próximo", color = Color.White, fontSize = 20.sp, fontWeight = FontWeight.ExtraBold, modifier = Modifier.padding(top = 10.dp))
+                    Icon(Icons.Filled.ChevronRight, null, tint = Color.White, modifier = Modifier.size(30.dp))
+                    Text("Próximo", color = Color.White, fontSize = 18.sp, fontWeight = FontWeight.ExtraBold, modifier = Modifier.padding(top = 4.dp))
                     Text("ou botão de volume ▲", color = Color.White.copy(alpha = 0.7f), fontSize = 12.sp)
                 }
             }
@@ -144,24 +145,24 @@ fun LiveTab(client: LumenClient, s: LiveState) {
                 listOf("clear" to "Limpar", "background" to "Fundo", "logo" to "Logo", "black" to "Preto").forEach { (mode, label) ->
                     val on = s.mode == mode
                     Box(
-                        Modifier.weight(1f).height(48.dp).clip(RoundedCornerShape(14.dp)).background(if (on) C.live else C.s1)
+                        Modifier.weight(1f).height(40.dp).clip(RoundedCornerShape(12.dp)).background(if (on) C.live else C.s1)
                             .clickable { client.send(cmd("toggle_mode", "mode" to mode)) },
                         contentAlignment = Alignment.Center,
-                    ) { Text(label, color = if (on) Color.White else C.tx, fontWeight = FontWeight.SemiBold, fontSize = 15.sp) }
+                    ) { Text(label, color = if (on) Color.White else C.tx, fontWeight = FontWeight.SemiBold, fontSize = 14.sp) }
                 }
             }
 
             // Aviso rápido na tela.
             Row(
                 Modifier.fillMaxWidth().clip(RoundedCornerShape(16.dp)).background(C.warn.copy(alpha = 0.13f))
-                    .clickable { if (s.alert != null) client.send(cmd("hide_alert")) else alertOpen = true }.padding(16.dp, 14.dp),
+                    .clickable { if (s.alert != null) client.send(cmd("hide_alert")) else alertOpen = true }.padding(16.dp, 11.dp),
                 verticalAlignment = Alignment.CenterVertically,
                 horizontalArrangement = Arrangement.spacedBy(12.dp),
             ) {
                 Icon(Icons.Outlined.Notifications, null, tint = C.warn)
                 Text(
                     s.alert?.let { "Na tela: ${it.text}" } ?: "Enviar aviso rápido…",
-                    color = C.warn, fontWeight = FontWeight.SemiBold, fontSize = 16.sp, modifier = Modifier.weight(1f),
+                    color = C.warn, fontWeight = FontWeight.SemiBold, fontSize = 15.sp, modifier = Modifier.weight(1f),
                     maxLines = 1, overflow = TextOverflow.Ellipsis,
                 )
                 if (s.alert != null) Text("Tirar", color = C.warn, fontWeight = FontWeight.Bold)

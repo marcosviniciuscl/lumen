@@ -4,10 +4,11 @@
   // virtual de 1920×1080 e depois escalado (miniatura, prévia e telão iguais).
   //
   // Pilha, de baixo para cima:
-  //   nível 0  papel de parede (configuração)
-  //   nível 1  mídia: foto ou vídeo (inclui fundos em loop)
-  //   nível 2  texto: Bíblia, letra, texto
-  //   aviso, logo e tela preta por cima de tudo
+  //   papel de parede (ou o fundo da Bíblia) e logo
+  //   mídia (foto, vídeo, câmera), texto (Bíblia, letra, slide em imagem) e
+  //   interativos, na ordem de `stack`: o último colocado no ar fica por
+  //   cima (stack.ts). Texto por cima de algo ganha o véu escuro.
+  //   relógio e aviso por cima de tudo; tela preta esconde tudo
   // Música (áudio) não aparece: só toca.
   import { fade } from "svelte/transition";
   import type { Background, MediaRef, OutputMode, Playback, Slide, TextStyle } from "../api";
@@ -20,6 +21,8 @@
   import InteractiveScreen from "./InteractiveScreen.svelte";
   import type { Interactive } from "../interactive";
   import { quizLink } from "../quizlink.svelte";
+  import { above, layers as stackLayers } from "../stack";
+  import type { Layer } from "../api";
 
   let {
     slide,
@@ -42,6 +45,7 @@
     transparent = false,
     interactive = null,
     textStyle = null,
+    stack = null,
   }: {
     slide: Slide | null;
     /** Nível 0. */
@@ -76,7 +80,13 @@
     interactive?: Interactive | null;
     /** Estilo do texto (padrão: o de Configurações › Texto e slides). */
     textStyle?: TextStyle | null;
+    /** Ordem das camadas (`LiveState.stack`); sem ela, mídia, texto e interativo. */
+    stack?: Layer[] | null;
   } = $props();
+
+  // Camada mais alta na pilha ganha z-index maior (papel de parede fica em 0).
+  const order = $derived(stackLayers(stack));
+  const z = (l: Layer) => 2 + order.indexOf(l);
 
   // As mesmas regras do telão nativo (crates/lumen-render/src/output.rs, draw_text).
   const ts = $derived(textStyle ?? live.general?.text ?? textPreset("standard"));
@@ -118,7 +128,13 @@
   // Configurações › Bíblia: com um versículo no ar, o fundo da Bíblia (imagem ou
   // preto liso) toma o lugar do papel de parede e da foto/vídeo. Nada se mexe
   // atrás do texto. Mesma regra no telão nativo (lumen-render, output.rs).
-  const bibleMode = $derived(showText && slide?.footer_kind === "reference" && !transparent);
+  // Foto, vídeo ou câmera colocados depois do versículo ficam por cima dele.
+  const mediaOnAir = $derived(
+    L.media && (mode === "normal" || mode === "clear") && (!!camera || (!!media && media.kind !== "audio" && !ended)),
+  );
+  const bibleMode = $derived(
+    showText && slide?.footer_kind === "reference" && !transparent && !(mediaOnAir && above(stack, "media", "text")),
+  );
   const bibleBg = $derived<Background>(
     ts.bible_background ? { type: "image", file: ts.bible_background } : { type: "color", color: "#000000" },
   );
@@ -128,6 +144,11 @@
   $effect(() => {
     if (interactive?.quiz) quizLink.load();
   });
+  // Véu escuro atrás do texto só quando há algo embaixo dele na pilha.
+  const scrim = $derived(
+    ((showMedia || showCamera) && above(stack, "text", "media")) ||
+      (!!interactive?.showing && mode !== "black" && above(stack, "text", "interactive")),
+  );
   // Fundo em loop sem som, no modo leve, fica parado (só a miniatura).
   const isLoopBg = $derived(!!visual && visual.kind === "video" && visual.looped && !!playback?.muted);
   const playVideo = $derived(!!visual && visual.kind === "video" && motion && !(isLoopBg && !videoBackground));
@@ -200,12 +221,12 @@
       <!-- nível 1 -->
       {#key camera}
         {#if showCamera && camera}
-          <div class="layer" transition:fade={{ duration: dur }}><CameraFeed id={camera} live={motion} /></div>
+          <div class="layer" style:z-index={z("media")} transition:fade={{ duration: dur }}><CameraFeed id={camera} live={motion} /></div>
         {/if}
       {/key}
       {#key visual?.file}
         {#if showMedia && visual}
-          <div class="layer media" transition:fade={{ duration: dur }}>
+          <div class="layer media" style:z-index={z("media")} transition:fade={{ duration: dur }}>
             {#if playVideo}
               <!-- svelte-ignore a11y_media_has_caption -->
               <video bind:this={videoEl} class={{ cover: isLoopBg }} src={mediaUrl(visual.file)} playsinline preload="auto"></video>
@@ -218,7 +239,7 @@
           </div>
         {/if}
       {/key}
-      {#if media?.kind === "audio"}<div class="note">♪</div>{/if}
+      {#if media?.kind === "audio"}<div class="note" style:z-index={z("media")}>♪</div>{/if}
     {/if}
 
     {#if mode === "logo"}
@@ -231,15 +252,15 @@
     <!-- slide em imagem (apresentação importada) -->
     {#key slide?.image}
       {#if mode === "normal" && L.text && slide?.image}
-        <div class="layer slideimg" transition:fade={{ duration: dur }}><img src={mediaUrl(slide.image)} alt="" decoding="async" /></div>
+        <div class="layer slideimg" style:z-index={z("text")} transition:fade={{ duration: dur }}><img src={mediaUrl(slide.image)} alt="" decoding="async" /></div>
       {/if}
     {/key}
 
     <!-- nível 2 -->
     {#key key}
       {#if showText && slide}
-        <div class="content-wrap" transition:fade={{ duration: dur }}>
-          {#if (showMedia || showCamera) && !ts.contrast}<div class="scrim"></div>{/if}
+        <div class="content-wrap" style:z-index={z("text")} transition:fade={{ duration: dur }}>
+          {#if scrim && !ts.contrast}<div class="scrim"></div>{/if}
           <div class="content" style:inset={safeMargin ? `${96 + safeMargin * 10.8}px ${160 + safeMargin * 19.2}px` : null}
             style:justify-content={justify[ts.position]} style:font-family={font}>
             <div class={["block", { band: ts.contrast }]} style:align-items={alignItems[ts.align]} style:text-align={ts.align}>
@@ -256,7 +277,7 @@
     {/if}
 
     {#if interactive?.showing && mode !== "black"}
-      <div class="layer" transition:fade={{ duration: dur }}><InteractiveScreen it={interactive} qr={quizLink.qr} /></div>
+      <div class="layer" style:z-index={z("interactive")} transition:fade={{ duration: dur }}><InteractiveScreen it={interactive} qr={quizLink.qr} /></div>
     {/if}
 
     {#if alert && L.alerts && mode !== "black"}
@@ -292,7 +313,7 @@
   .layer { position: absolute; inset: 0; width: 100%; height: 100%; }
   .slideimg { background: #000; }
   .slideimg img { width: 100%; height: 100%; object-fit: contain; display: block; }
-  .clock { position: absolute; font-size: 52px; font-weight: 800; font-variant-numeric: tabular-nums;
+  .clock { position: absolute; z-index: 6; font-size: 52px; font-weight: 800; font-variant-numeric: tabular-nums;
     text-shadow: 0 2px 12px rgba(0, 0, 0, 0.6); }
   .scrim { position: absolute; inset: 0; background: rgba(0, 0, 0, 0.38); }
   .note { position: absolute; right: 48px; top: 40px; font-size: 64px; opacity: 0.85; }
@@ -353,6 +374,7 @@
   }
   .alert {
     position: absolute;
+    z-index: 7;
     left: 0;
     right: 0;
     bottom: 0;
@@ -375,6 +397,7 @@
   }
   .logo {
     position: absolute;
+    z-index: 1;
     inset: 0;
     background: #000;
     display: flex;

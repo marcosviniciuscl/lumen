@@ -1,48 +1,34 @@
 <script lang="ts">
-  // Coluna da direita: ao vivo, próximo, fundo, transição e aviso rápido.
+  // Coluna da direita: ao vivo, próximo, transição, pregação e aviso rápido.
+  // A ordem das camadas (pilha) não aparece: o último colocado fica por cima.
+  // Clicar no monitor abre a tela Ao vivo (onde este painel some).
   import { live } from "../live.svelte";
   import { onMount } from "svelte";
-  import { api, onMedia, timerElapsed, type MediaItem } from "../api";
-  import { clockDur, ticker } from "../time.svelte";
-  import { mediaUrl } from "../media";
+  import { api, onMedia, type MediaItem } from "../api";
   import Icon from "./Icon.svelte";
   import SlideView from "./SlideView.svelte";
   import Player from "./Player.svelte";
-  import Select from "./Select.svelte";
+  import LiveTools from "./LiveTools.svelte";
+  import { screens } from "../screens.svelte";
+  import { sound } from "../sound.svelte";
+
+  let { onopen }: { onopen?: () => void } = $props();
 
   const s = $derived(live.state);
-  const liveItem = $derived(live.item(s?.live?.item));
 
-  const mediaItem = $derived(live.item(s?.live_media_item ?? undefined));
-  const cameraName = $derived(s?.cameras.find((c) => c.id === s?.live_camera)?.name ?? "celular");
+  // Sem libmpv e sem o telão principal aberto, o som do vídeo sai daqui
+  // (com ela, o programa toca: src-tauri/src/sound.rs). Assim o vídeo nunca
+  // fica mudo.
+  onMount(() => screens.init());
+  const monitorSound = $derived(!sound.available && !screens.open.includes("main"));
 
-  // Nomes da biblioteca, para mostrar o que está no ar (foto, vídeo, áudio).
+  // Nomes da biblioteca, para o player mostrar o que está tocando.
   let library = $state<MediaItem[]>([]);
   const loadLibrary = () => api.listMedia("all", "").then((l) => (library = l)).catch(() => {});
   onMount(() => {
     loadLibrary();
     onMedia(loadLibrary);
   });
-  const mediaName = (file?: string) =>
-    library.find((m) => m.file === file)?.name ?? (s?.live_media?.kind === "video" ? "Vídeo" : "Imagem");
-
-  // Retornos: cronômetro da pregação e recado ao pregador.
-  const clock = ticker(1000);
-  const preach = $derived(s ? timerElapsed(s.stage.preach, clock.now) : 0);
-  let stageText = $state("");
-  function sendStage() {
-    if (s?.stage.message && !stageText.trim()) live.send({ type: "clear_stage_message" });
-    else if (stageText.trim()) {
-      live.send({ type: "stage_message", text: stageText });
-      stageText = "";
-    }
-  }
-
-  let alertText = $state("");
-  function sendAlert() {
-    if (s?.alert) live.send({ type: "hide_alert" });
-    else if (alertText.trim()) live.send({ type: "show_alert", text: alertText });
-  }
 
   const modeLabel: Record<string, string> = {
     clear: "Texto oculto",
@@ -65,37 +51,13 @@
         </button>
       {/if}
     </div>
-    <div class="monitor live-m">
-      <SlideView interactive={s.interactive} slide={s.live_slide} wallpaper={s.wallpaper} mode={s.mode} alert={s.alert}
+    <div class="monitor live-m" role="button" tabindex="0" title="Abrir a tela Ao vivo"
+      onclick={() => onopen?.()} onkeydown={(e) => e.key === "Enter" && onopen?.()}>
+      <SlideView interactive={s.interactive} stack={s.stack} audible={monitorSound} slide={s.live_slide} wallpaper={s.wallpaper} mode={s.mode} alert={s.alert}
         animate={s.transition === "fade" && live.perf.transitions} durationMs={s.transition_ms}
         effects={live.perf.text_effects} logoText={live.general?.church_name}
         media={s.live_media} camera={s.live_camera} playback={s.playback}
-        motion={live.perf.live_thumbnails} videoBackground={live.perf.video_backgrounds} />
-    </div>
-
-    <!-- O que está em cada nível -->
-    <div class="layers">
-      <div class={["lay", { on: !!s.live }]}>
-        <span class="lv">2</span><Icon name="type" size={14} />
-        <span class="what">{#if s.live && liveItem}{liveItem.title} <span class="muted">· {s.live_slide?.label} {s.live.slide + 1}/{liveItem.slides.length}</span>{:else}<span class="muted">Sem texto</span>{/if}</span>
-        {#if s.live}<button class="ghost x" title="Tirar o texto" onclick={() => live.send({ type: "clear_text" })}><Icon name="x" size={13} /></button>{/if}
-      </div>
-      {#if s.live_camera}
-        <div class="lay on">
-          <span class="lv">1</span><Icon name="camera" size={14} />
-          <span class="what">Câmera · {cameraName}</span>
-          <button class="ghost x" title="Tirar a câmera" onclick={() => live.send({ type: "hide_camera" })}><Icon name="x" size={13} /></button>
-        </div>
-      {:else}
-      <div class={["lay", { on: !!s.live_media }]}>
-        <span class="lv">1</span><Icon name={s.live_media?.kind === "video" ? "video" : "image"} size={14} />
-        <span class="what">{#if s.live_media}{mediaItem?.title ?? mediaName(s.live_media.file)}{:else}<span class="muted">Sem foto ou vídeo</span>{/if}</span>
-        {#if s.live_media}<button class="ghost x" title="Tirar a foto/vídeo" onclick={() => live.send({ type: "clear_media" })}><Icon name="x" size={13} /></button>{/if}
-      </div>
-      {/if}
-      <div class="lay base">
-        <span class="lv">0</span><Icon name="monitor" size={14} /><span class="what muted">Papel de parede</span>
-      </div>
+        motion={live.perf.live_thumbnails || monitorSound} videoBackground={live.perf.video_backgrounds} />
     </div>
 
     {#if s.live_media?.kind === "video" || s.live_audio}<Player nameOf={(f) => library.find((m) => m.file === f)?.name ?? ""} />{/if}
@@ -115,68 +77,13 @@
         media={s.preview_media ?? (s.preview_slide?.text && (!s.live_media_item || s.live_media?.looped) ? s.live_media : null)} playback={s.playback} />
     </div>
 
-    <div class="section">
-      <span class="label">Transição</span>
-      {#if !live.perf.transitions}
-        <span class="muted small">Desligada pelo modo de desempenho: as trocas são em corte seco.</span>
-      {/if}
-      <div class="seg">
-        <button class={{ on: s.transition === "cut" }} onclick={() => live.send({ type: "set_transition", transition: "cut", ms: s.transition_ms })}>Corte</button>
-        <button class={{ on: s.transition === "fade" }} disabled={!live.perf.transitions} onclick={() => live.send({ type: "set_transition", transition: "fade", ms: s.transition_ms })}>Fade</button>
-        <Select value={s.transition_ms} onchange={(v) => live.send({ type: "set_transition", transition: s.transition, ms: v })}
-          options={[150, 300, 500, 800, 1200].map((ms) => ({ value: ms, label: `${ms} ms` }))} />
-      </div>
-    </div>
-
-    <div class="section">
-      <span class="label">Retornos · pregação</span>
-      <div class="preach">
-        <span class={["pt", { run: s.stage.preach.running, over: !!s.stage.preach.goal_ms && preach > s.stage.preach.goal_ms }]}>{clockDur(preach)}</span>
-        <button class="icon" title={s.stage.preach.running ? "Pausar" : "Iniciar"}
-          onclick={() => live.send({ type: s.stage.preach.running ? "preach_pause" : "preach_start" })}>
-          <Icon name={s.stage.preach.running ? "pause" : "play"} size={15} />
-        </button>
-        <button class="icon" title="Zerar" onclick={() => live.send({ type: "preach_reset" })}><Icon name="restart" size={15} /></button>
-        <Select title="Meta da pregação" value={s.stage.preach.goal_ms / 60000} onchange={(v) => live.send({ type: "set_preach_goal", minutes: v })}
-          options={[{ value: 0, label: "sem meta" }, ...[20, 25, 30, 35, 40, 45, 50, 60, 75, 90].map((m) => ({ value: m, label: `meta ${m} min` }))]} />
-      </div>
-      <div class="alert-row">
-        <input bind:value={stageText} placeholder={s.stage.message ? `Na tela: ${s.stage.message.text}` : "Recado ao pregador (só nos retornos)"}
-          onkeydown={(e) => e.key === "Enter" && sendStage()} />
-        <button class={s.stage.message && !stageText.trim() ? "live" : ""} onclick={sendStage}>
-          {s.stage.message && !stageText.trim() ? "Apagar" : "Enviar"}
-        </button>
-      </div>
-    </div>
-
-    <div class="section">
-      <span class="label">Aviso rápido na tela</span>
-      <div class="alert-row">
-        <input bind:value={alertText} placeholder="Ex.: Mãe do Pedro, comparecer ao berçário"
-          onkeydown={(e) => e.key === "Enter" && sendAlert()} disabled={!!s.alert} />
-        <button class={s.alert ? "live" : "warn"} onclick={sendAlert}>{s.alert ? "Remover" : "Exibir"}</button>
-      </div>
-    </div>
+    <LiveTools />
   {/if}
 </aside>
 
 <style>
   /* Janela baixa: o painel rola em vez de achatar as telas. */
   .outputs > :global(*) { flex-shrink: 0; }
-  .preach { display: flex; align-items: center; gap: 6px; }
-  .pt { font-size: 22px; font-weight: 800; font-variant-numeric: tabular-nums; min-width: 84px; color: var(--mu); }
-  .pt.run { color: var(--ok); }
-  .pt.over { color: var(--live); }
-  .preach :global(.ui-select) { margin-left: auto; width: auto; }
-  .layers { display: flex; flex-direction: column; gap: 4px; }
-  .lay { display: flex; align-items: center; gap: 8px; min-height: 30px; padding: 0 4px 0 8px; border-radius: 8px;
-    background: var(--s2); color: var(--mu); font-size: 12px; }
-  .lay.on { color: var(--tx); box-shadow: inset 2px 0 0 var(--live); }
-  .lay.base { background: transparent; }
-  .lv { width: 16px; height: 16px; border-radius: 4px; display: grid; place-items: center; font-size: 10px; font-weight: 800;
-    background: var(--s3); color: var(--mu); flex: none; }
-  .what { flex: 1; min-width: 0; overflow: hidden; text-overflow: ellipsis; white-space: nowrap; }
-  .x { width: 26px; height: 26px; padding: 0; flex: none; }
   .outputs {
     grid-area: outputs;
     background: var(--s1);
@@ -188,23 +95,15 @@
   }
   .row-head { display: flex; align-items: center; gap: 8px; }
   .spacer { flex: 1; }
-  .small { font-size: 12px; font-weight: 600; }
   .dot { width: 9px; height: 9px; border-radius: 50%; background: var(--live); }
   .live-l { color: var(--live); }
   .prev-l { color: var(--pr-l); margin-top: 6px; }
   .mode { background: color-mix(in srgb, var(--live) 18%, transparent); color: var(--live); font-size: 11px; font-weight: 700; padding: 3px 8px; border-radius: 999px; }
   .monitor { border-radius: 12px; overflow: hidden; }
-  .live-m { box-shadow: 0 0 0 2px var(--live); }
+  .live-m { box-shadow: 0 0 0 2px var(--live); cursor: pointer; }
   .prev-m { box-shadow: 0 0 0 2px var(--pr); width: 70%; }
   .off { height: 26px; padding: 0 8px; font-size: 12px; gap: 4px; }
   .nav { display: grid; grid-template-columns: 1fr 1fr 1fr; gap: 8px; }
   .nav button { height: 40px; }
   .nav button.on { background: var(--live); color: #fff; }
-  .section { display: flex; flex-direction: column; gap: 10px; padding-top: 12px; border-top: 1px solid var(--bd); }
-  .seg { display: flex; gap: 6px; }
-  .seg button { flex: 1; color: var(--mu); }
-  .seg button.on { color: var(--pr-l); background: color-mix(in srgb, var(--pr) 20%, transparent); box-shadow: inset 0 0 0 1px var(--pr); }
-  .alert-row { display: flex; gap: 8px; }
-  .alert-row input { flex: 1; min-width: 0; height: 40px; }
-  .alert-row button { height: 40px; min-width: 92px; }
 </style>

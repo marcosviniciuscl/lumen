@@ -14,6 +14,7 @@ const COMMENTS: Record<string, string> = {
   "network.interface": '"auto" ou o IP da placa',
   "general.theme": "dark | light | system",
   "general.log_level": "errors | normal | verbose",
+  "general.audio_device": '"" (padrão do sistema) ou o nome do aparelho',
   "text.size": "auto | small | medium | large",
   "text.weight": "normal | semibold | bold",
   "text.align": "left | center | right",
@@ -60,6 +61,7 @@ export function toDoc(g: GeneralSettings, p: PerfSettings, requirePin: boolean):
       video_end_hold: g.video_end_hold,
       close_to_tray: g.close_to_tray,
       debug_mode: g.debug_mode,
+      audio_device: g.audio_device ?? "",
       log_level: g.log_level,
     },
     // Fundo dos versículos: "" = sem fundo.
@@ -183,6 +185,7 @@ export function apply(doc: Doc, g: GeneralSettings, p: PerfSettings, requirePin:
     video_end_hold: (gen("video_end_hold") as boolean) ?? g.video_end_hold,
     close_to_tray: (gen("close_to_tray") as boolean) ?? g.close_to_tray,
     debug_mode: (gen("debug_mode") as boolean) ?? g.debug_mode,
+    audio_device: gen("audio_device") === undefined ? g.audio_device : String(gen("audio_device")) || null,
     log_level: (gen("log_level") as LogLevel) ?? g.log_level,
     remote_enabled: (n("remote_enabled") as boolean) ?? g.remote_enabled,
     network: {

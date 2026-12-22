@@ -66,7 +66,7 @@ fun ServiceTab(client: LumenClient, s: LiveState) {
 @Composable
 fun SearchBox(value: String, onChange: (String) -> Unit, hint: String, modifier: Modifier = Modifier, trailing: @Composable () -> Unit = {}) {
     Row(
-        modifier.fillMaxWidth().height(52.dp).clip(RoundedCornerShape(16.dp)).background(C.s1).padding(horizontal = 14.dp),
+        modifier.fillMaxWidth().height(46.dp).clip(RoundedCornerShape(14.dp)).background(C.s1).padding(horizontal = 14.dp),
         verticalAlignment = Alignment.CenterVertically,
         horizontalArrangement = Arrangement.spacedBy(10.dp),
     ) {

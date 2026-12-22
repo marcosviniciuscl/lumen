@@ -102,7 +102,7 @@ fun ConnectScreen(onConnect: (Host) -> Unit) {
             keyboardOptions = KeyboardOptions(keyboardType = KeyboardType.Uri, imeAction = ImeAction.Go),
             keyboardActions = KeyboardActions(onGo = { parsed?.let(onConnect) }),
         )
-        Button(onClick = { parsed?.let(onConnect) }, enabled = parsed != null, modifier = Modifier.fillMaxWidth().height(50.dp)) {
+        Button(onClick = { parsed?.let(onConnect) }, enabled = parsed != null, modifier = Modifier.fillMaxWidth().height(46.dp)) {
             Text("Conectar")
         }
         Text(

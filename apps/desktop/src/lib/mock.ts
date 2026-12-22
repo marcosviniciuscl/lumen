@@ -2,6 +2,8 @@
 // sem o Tauri. Serve só para desenvolver e revisar telas: o comportamento
 // de verdade está em crates/lumen-core (Rust).
 import type { Command, GeneralSettings, LiveState, MediaFilter, MediaItem, MediaKind, OutputConfig, Presentation, ServiceItem, Slide, Song, SongSummary } from "./api";
+import { DEFAULT_STACK, raiseOf, restack } from "./stack";
+import { BUILTIN_BACKGROUNDS } from "./backgrounds";
 import { DEFAULT_GENERAL, normalizeGeneral } from "./settings";
 import { applySceneCommand, defaultSceneSet, fillSlots, runAutos } from "./scenes";
 import { applyInteractive, emptyInteractive } from "./interactive";
@@ -61,6 +63,7 @@ let state: LiveState = {
   mode: "normal",
   wallpaper: JSON.parse(localStorage.getItem("lumen-demo-wallpaper") ?? "null") ?? { type: "gradient", from: "#141B3A", to: "#3B1F52" },
   transition: "fade", transition_ms: 300, alert: null,
+  stack: [...DEFAULT_STACK],
   stage: {
     message: null,
     preach: { running: false, elapsed_ms: 0, at_ms: 0, goal_ms: 40 * 60000 },
@@ -323,7 +326,10 @@ function goLive(item: ServiceItem, slide: number) {
 
 function apply(cmd: Command) {
   const before = structuredClone(state);
+  // Pilha dinâmica: o que entrou agora fica por cima (stack.ts).
+  const raise = raiseOf(cmd);
   if (applyInteractive(state.interactive, cmd)) {
+    if (raise) restack(before, state, raise);
     publish();
     return;
   }
@@ -333,6 +339,7 @@ function apply(cmd: Command) {
     return;
   }
   applyOther(cmd);
+  if (raise) restack(before, state, raise);
   runAutos(before, state);
   publish();
 }
@@ -568,6 +575,8 @@ export const mock = {
       case "autostart_enabled": return false;
       case "tray_visible": return false;
       case "ui_log": return null;
+      case "sound_info": return { available: false, devices: [] };
+      case "sound_test": throw new Error("O teste de som só existe no programa instalado.");
       case "bug_report":
       case "open_reports_folder":
         throw new Error("O relatório de erro só existe no programa instalado.");
@@ -606,6 +615,19 @@ export const mock = {
         return mediaLib.filter((m) =>
           (f === "all" || (f === "images" && m.kind === "image") || (f === "videos" && m.kind === "video") || (f === "audios" && m.kind === "audio") || (f === "backgrounds" && m.background))
           && norm(m.name).includes(q)).map((m) => ({ ...m }));
+      }
+      case "builtin_background": {
+        // Na demonstração só existe a miniatura: serve como imagem.
+        const b = BUILTIN_BACKGROUNDS.find((x) => x.id === args.id);
+        if (!b) throw new Error("fundo pronto não existe");
+        let m = mediaLib.find((x) => x.file === b.thumb);
+        if (!m) {
+          m = { id: Math.max(0, ...mediaLib.map((x) => x.id)) + 1, kind: "image", name: b.name, file: b.thumb, thumb: b.thumb,
+            width: 1920, height: 1080, duration_ms: 0, size_bytes: 0, background: false, looped: false };
+          mediaLib.unshift(m);
+          mediaChanged();
+        }
+        return { ...m };
       }
       case "import_media": throw new Error("No modo demonstração use o botão de importar (arquivos do navegador).");
       case "set_media_info": { Object.assign(mediaLib.find((m) => m.id === args.id)!, args.info); mediaChanged(); return null; }

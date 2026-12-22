@@ -6,6 +6,7 @@ pub mod gpu;
 pub mod mpv;
 pub mod output;
 pub mod paint;
+pub mod sound;
 pub mod text;
 
 pub use gpu::Gpu;

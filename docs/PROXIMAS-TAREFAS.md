@@ -19,6 +19,49 @@ Leia antes o `AGENTS.md` (regras, estrutura, comandos).
    sem guias, Ctrl + clique seleciona várias, Ctrl+R/F/S/D.
 6. **Selects novos** (`Select.svelte`) no lugar dos 35 `<select>`.
 
+## Tela Ao vivo e Bíblia (21/12/2026, à noite)
+
+- **Bíblia como na prancha 02:** livros, capítulos e versículos lado a lado. Clicar no livro abre o
+  capítulo 1; clicar no capítulo abre aquele. O capítulo no ar ganha uma bolinha vermelha. Em telas
+  estreitas a lista de livros some (digitar continua funcionando). A versão continua numa lista de
+  escolha, e não em botões como na prancha, porque pode haver muitas versões importadas.
+- **Ao vivo: esperando o usuário aprovar as pranchas 16a a 16d no Penpot** (à direita da 02): o
+  centro muda conforme o que está no ar (Bíblia em lista, música em cartões, vídeo com linha do
+  tempo, apresentação, imagem, texto, contagem, quiz, sorteio, câmera, nada no ar, tela preta), com
+  "Projetar de novo" embaixo. A versão que está no código (`LiveView.svelte`) o usuário achou
+  confusa; refazer seguindo as pranchas depois da aprovação, exportar os PNGs para `docs/design` e
+  pôr a 16 na lista de pranchas do `AGENTS.md`.
+
+## Celular como tela e botões menores no app (21/12/2026, à noite)
+
+- **Modo tela do celular:** ao tocar em *Ativar modo tela*, o celular cria a própria tela em Telas e
+  saídas (`register_screen` no servidor). As três funções ficam sempre disponíveis no app.
+- **Botões do app menores** (app 0.9.1): botão comum 44 dp, Anterior/Próximo 116 dp, Limpar/Fundo/
+  Logo/Preto 40 dp, cartões do modo tela mais baixos.
+
+Conferir no celular de verdade:
+
+- O celular aparece em Telas e saídas assim que ativa o modo tela, com "1 aparelho conectado".
+- Trocar a função no celular (Apresentação → Retorno do pregador) muda a mesma tela, sem criar outra.
+- Os tamanhos novos num celular pequeno (360 dp) e num grande.
+
+## Pilha, som e fundos da Bíblia (21/12/2026, à noite)
+
+- **Pilha dinâmica:** o último colocado no ar fica por cima (`LiveState.stack`, `engine::restack`,
+  `stack.ts`). A lista "O que está em cada nível" saiu do painel Ao vivo.
+- **Saída de som:** `src-tauri/src/sound.rs` toca a música e o som do vídeo quando o telão principal
+  não toca, no aparelho escolhido em Configurações › Vídeos e imagens (com *Testar o som*).
+- **8 fundos prontos da Bíblia** (`scripts/fundos-biblia.py`), em Configurações › Bíblia › Prontos.
+- Cartões dos Interativos com o ícone à esquerda (o botão padrão centralizava).
+
+Conferir no programa instalado:
+
+- **Som pelo HDMI do telão e por uma placa USB**, e trocar de aparelho com um vídeo tocando.
+- **Windows:** os nomes dos aparelhos que a libmpv lista (WASAPI) e o *Testar o som*.
+- **Telão na versão web com um aparelho escolhido:** o som do vídeo sai pelo programa, não pela
+  WebView. Ver se fica fora de sincronia com a imagem (com o telão nativo não acontece).
+- **Pilha num telão de verdade:** sorteio, vídeo por cima, sortear de novo; contagem com letra por cima.
+
 ## Modo de depuração (21/12/2026)
 
 Configurações › Geral › *Relatar um problema*: interruptor *Modo de depuração* e *Gerar relatório*

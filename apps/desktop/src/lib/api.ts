@@ -57,6 +57,8 @@ export type GeneralSettings = {
   log_level: LogLevel;
   /** Modo de depuração: anota tudo para o relatório de erro. */
   debug_mode: boolean;
+  /** Por onde sai o som (`name` de um `AudioDevice`); null = o padrão do sistema. */
+  audio_device: string | null;
 };
 
 // Espelho de crates/lumen-core/src/style.rs e settings.rs (padrões em settings.ts).
@@ -216,7 +218,15 @@ export type LiveState = {
   stage: Stage;
   /** Pedidos de celulares esperando aprovação. */
   pending?: Pending[];
+  /** Camadas do telão de baixo para cima: a última colocada fica por cima (`stack.ts`). */
+  stack?: Layer[];
 };
+
+/** Um aparelho de som (alto-falante, HDMI, placa de som), como a libmpv lista. */
+export type AudioDevice = { name: string; description: string };
+
+/** O que pode cobrir o resto no telão (pilha dinâmica). */
+export type Layer = "media" | "text" | "interactive";
 
 export type Timer = { running: boolean; elapsed_ms: number; at_ms: number; goal_ms: number };
 export type Stage = {
@@ -377,6 +387,8 @@ export const api = {
   mediaExtensions: () => invoke<[string[], string[], string[]]>("media_extensions"),
   listMedia: (filter: MediaFilter, query: string) => invoke<MediaItem[]>("list_media", { filter, query }),
   importMedia: (paths: string[], background: boolean) => invoke<MediaImport>("import_media", { paths, background }),
+  /** Fundo pronto da Bíblia (backgrounds.ts): entra na Mídia e volta a imagem. */
+  builtinBackground: (id: string) => invoke<MediaItem>("builtin_background", { id }),
   setMediaInfo: (id: number, info: MediaInfo) => invoke<void>("set_media_info", { id, info }),
   saveMediaThumb: (id: number, jpeg: number[]) => invoke<void>("save_media_thumb", { id, jpeg }),
   renameMedia: (id: number, name: string) => invoke<void>("rename_media", { id, name }),
@@ -415,6 +427,9 @@ export const api = {
   /** Relatório de erro: grava um .txt na pasta de registro e devolve o texto. */
   bugReport: (note: string) => invoke<{ path: string; text: string }>("bug_report", { note }),
   openReportsFolder: () => invoke<void>("open_reports_folder"),
+  /** Saída de som: se o programa toca o som (libmpv) e os aparelhos. */
+  soundInfo: () => invoke<{ available: boolean; devices: AudioDevice[] }>("sound_info"),
+  soundTest: () => invoke<void>("sound_test"),
   bibleBooks: () => invoke<[number, string][]>("bible_books"),
   bibleLookup: (reference: string, version: string) => invoke<BibleLookup>("bible_lookup", { reference, version }),
   /** JSON (uma versão: precisa de sigla e nome) ou SQL (todas as versões do arquivo). */

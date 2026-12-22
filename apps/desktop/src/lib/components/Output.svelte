@@ -8,6 +8,7 @@
   import { api, inNet, inTauri } from "../api";
   import { net } from "../net";
   import { screens } from "../screens.svelte";
+  import { sound } from "../sound.svelte";
   import LiveOutput from "./LiveOutput.svelte";
   import PreacherView from "./PreacherView.svelte";
   import TechView from "./TechView.svelte";
@@ -18,7 +19,10 @@
   const role = $derived(cfg?.role ?? "presentation");
   // Só o telão principal toca o som do vídeo (senão o som sairia dobrado).
   // Tela pela rede nunca toca som (o som sai do computador do operador).
-  const audible = $derived(id === "main" && inTauri);
+  // Com um aparelho de som escolhido, o programa toca no lugar dele: a
+  // WebView só sabe usar o padrão do sistema (src-tauri/src/sound.rs).
+  $effect(() => sound.init());
+  const audible = $derived(id === "main" && inTauri && !(sound.available && live.general?.audio_device));
 
   // Tela pela rede: avisa quando a conexão cai (a imagem fica congelada até
   // voltar) e pede um toque para entrar em tela cheia (o navegador exige).

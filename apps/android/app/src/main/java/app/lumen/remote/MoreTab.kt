@@ -1,6 +1,7 @@
 package app.lumen.remote
 
 import android.content.Context
+import android.os.Build
 import androidx.activity.compose.BackHandler
 import androidx.compose.foundation.background
 import androidx.compose.foundation.border
@@ -39,6 +40,7 @@ import androidx.compose.runtime.getValue
 import androidx.compose.runtime.mutableLongStateOf
 import androidx.compose.runtime.mutableStateOf
 import androidx.compose.runtime.remember
+import androidx.compose.runtime.rememberCoroutineScope
 import androidx.compose.runtime.saveable.rememberSaveable
 import androidx.compose.runtime.setValue
 import androidx.compose.ui.Alignment
@@ -54,6 +56,11 @@ import androidx.compose.ui.unit.dp
 import androidx.compose.ui.unit.sp
 import androidx.lifecycle.compose.collectAsStateWithLifecycle
 import kotlinx.coroutines.delay
+import kotlinx.coroutines.launch
+import kotlinx.serialization.json.buildJsonObject
+import kotlinx.serialization.json.jsonObject
+import kotlinx.serialization.json.jsonPrimitive
+import kotlinx.serialization.json.put
 
 /** Aba "Mais" (prancha 11e). */
 @Composable
@@ -180,6 +187,11 @@ object ScreenPrefs {
     fun role(c: Context) = p(c).getString("screen_role", "preacher") ?: "preacher"
     fun set(c: Context, key: String, v: Boolean) = p(c).edit().putBoolean(key, v).apply()
     fun setRole(c: Context, v: String) = p(c).edit().putString("screen_role", v).apply()
+
+    /** Id fixo da tela deste aparelho no computador (`cel-…`): voltar ao modo tela não cria outra. */
+    fun screenId(c: Context): String = p(c).getString("screen_id", null) ?: ("cel-" + java.util.UUID.randomUUID().toString().take(8)).also {
+        p(c).edit().putString("screen_id", it).apply()
+    }
 }
 
 private data class RoleCard(val role: String, val icon: ImageVector, val color: Color, val title: String, val detail: String)
@@ -194,16 +206,47 @@ private val ROLES = listOf(
 private fun ScreenSetup(client: LumenClient, onBack: () -> Unit, onStart: (String) -> Unit) {
     BackHandler(onBack = onBack)
     val ctx = LocalContext.current
+    val scope = rememberCoroutineScope()
     val outputs by client.outputs.collectAsStateWithLifecycle()
-    var role by remember { mutableStateOf(ScreenPrefs.role(ctx)) }
+    var chosen by remember { mutableStateOf(ScreenPrefs.role(ctx).takeIf { r -> ROLES.any { it.role == r } } ?: "presentation") }
     var keepOn by remember { mutableStateOf(ScreenPrefs.keepOn(ctx)) }
     var landscape by remember { mutableStateOf(ScreenPrefs.landscape(ctx)) }
     var bright by remember { mutableStateOf(ScreenPrefs.bright(ctx)) }
-    // A tela usada: a de rede com essa função (criada para isso) ou qualquer uma.
-    fun outputFor(r: String) = outputs.filter { it.role == r }.sortedByDescending { it.network }.firstOrNull()
-    // A função guardada pode não existir neste computador: usa a primeira que existe.
-    val chosen = if (outputFor(role) != null) role else ROLES.firstOrNull { outputFor(it.role) != null }?.role ?: role
-    val target = outputFor(chosen)
+    var busy by remember { mutableStateOf(false) }
+    var error by remember { mutableStateOf<String?>(null) }
+
+    // O computador cria a tela deste aparelho em "Telas e saídas" (ou acha a
+    // de antes) e devolve o id. Computador antigo, sem isso: usa uma tela que
+    // já exista com a mesma função.
+    fun start() {
+        busy = true
+        error = null
+        scope.launch {
+            val params = buildJsonObject {
+                put("id", ScreenPrefs.screenId(ctx))
+                put("role", chosen)
+                put("name", Build.MODEL ?: "Celular")
+            }
+            val id = try {
+                client.request("register_screen", params).jsonObject["id"]?.jsonPrimitive?.content
+            } catch (e: Exception) {
+                val old = outputs.filter { it.role == chosen }.sortedByDescending { it.network }.firstOrNull()
+                when {
+                    e.message.orEmpty().contains("desconhecida") && old != null -> old.id
+                    e.message.orEmpty().contains("desconhecida") -> {
+                        error = "Atualize o Lumen do computador, ou crie esta tela lá em Telas e saídas."
+                        null
+                    }
+                    else -> {
+                        error = e.message ?: "Não deu para falar com o computador."
+                        null
+                    }
+                }
+            }
+            busy = false
+            if (id != null) onStart(id)
+        }
+    }
 
     Column(Modifier.fillMaxSize().verticalScroll(rememberScrollState())) {
         ScreenTitle("Usar este aparelho como tela", onBack = onBack)
@@ -214,30 +257,26 @@ private fun ScreenSetup(client: LumenClient, onBack: () -> Unit, onStart: (Strin
             )
             SectionLabel("Função desta tela", modifier = Modifier.padding(top = 8.dp))
             ROLES.forEach { rc ->
-                val available = outputFor(rc.role) != null
                 val on = chosen == rc.role
                 Row(
-                    Modifier.fillMaxWidth().clip(RoundedCornerShape(18.dp)).background(C.s1)
-                        .then(if (on) Modifier.border(2.dp, rc.color, RoundedCornerShape(18.dp)) else Modifier)
-                        .clickable(enabled = available) { role = rc.role; ScreenPrefs.setRole(ctx, rc.role) }
-                        .padding(14.dp),
+                    Modifier.fillMaxWidth().clip(RoundedCornerShape(16.dp)).background(C.s1)
+                        .then(if (on) Modifier.border(2.dp, rc.color, RoundedCornerShape(16.dp)) else Modifier)
+                        .clickable { chosen = rc.role; ScreenPrefs.setRole(ctx, rc.role) }
+                        .padding(12.dp),
                     verticalAlignment = Alignment.CenterVertically,
-                    horizontalArrangement = Arrangement.spacedBy(14.dp),
+                    horizontalArrangement = Arrangement.spacedBy(12.dp),
                 ) {
-                    Box(Modifier.size(44.dp).clip(RoundedCornerShape(12.dp)).background(rc.color.copy(alpha = 0.16f)), contentAlignment = Alignment.Center) {
-                        Icon(rc.icon, null, tint = rc.color)
+                    Box(Modifier.size(36.dp).clip(RoundedCornerShape(10.dp)).background(rc.color.copy(alpha = 0.16f)), contentAlignment = Alignment.Center) {
+                        Icon(rc.icon, null, tint = rc.color, modifier = Modifier.size(20.dp))
                     }
                     Column(Modifier.weight(1f)) {
-                        Text(rc.title, fontWeight = FontWeight.Bold, fontSize = 17.sp, color = if (available) C.tx else C.dim)
-                        Text(
-                            if (available) rc.detail else "Crie esta tela no computador (Telas e saídas)",
-                            color = C.mu, fontSize = 13.sp,
-                        )
+                        Text(rc.title, fontWeight = FontWeight.Bold, fontSize = 15.sp, color = C.tx)
+                        Text(rc.detail, color = C.mu, fontSize = 13.sp)
                     }
                     Box(
-                        Modifier.size(24.dp).clip(CircleShape).background(if (on) rc.color else C.s3),
+                        Modifier.size(20.dp).clip(CircleShape).background(if (on) rc.color else C.s3),
                         contentAlignment = Alignment.Center,
-                    ) { if (on) Box(Modifier.size(9.dp).clip(CircleShape).background(Color.White)) }
+                    ) { if (on) Box(Modifier.size(8.dp).clip(CircleShape).background(Color.White)) }
                 }
             }
 
@@ -246,10 +285,11 @@ private fun ScreenSetup(client: LumenClient, onBack: () -> Unit, onStart: (Strin
             Toggle("Tela cheia e girar para paisagem", landscape) { landscape = it; ScreenPrefs.set(ctx, "screen_landscape", it) }
             Toggle("Brilho máximo durante o culto", bright) { bright = it; ScreenPrefs.set(ctx, "screen_bright", it) }
 
+            error?.let { Text(it, color = C.live, fontSize = 14.sp) }
             FlatButton(
-                "Ativar modo tela", Modifier.fillMaxWidth().padding(top = 12.dp).height(56.dp), primary = true,
-                icon = Icons.Outlined.DesktopWindows, enabled = target != null,
-            ) { target?.let { onStart(it.id) } }
+                if (busy) "Ativando…" else "Ativar modo tela", Modifier.fillMaxWidth().padding(top = 8.dp).height(48.dp), primary = true,
+                icon = Icons.Outlined.DesktopWindows, enabled = !busy,
+            ) { start() }
             Text(
                 "Funciona também em Android TV, TV Box e projetor com Android.", color = C.dim, fontSize = 13.sp,
                 modifier = Modifier.fillMaxWidth(), textAlign = androidx.compose.ui.text.style.TextAlign.Center,
@@ -261,7 +301,7 @@ private fun ScreenSetup(client: LumenClient, onBack: () -> Unit, onStart: (Strin
 @Composable
 private fun Toggle(label: String, on: Boolean, onChange: (Boolean) -> Unit) {
     Row(Modifier.fillMaxWidth().clickable { onChange(!on) }.padding(vertical = 6.dp), verticalAlignment = Alignment.CenterVertically) {
-        Text(label, fontSize = 17.sp, modifier = Modifier.weight(1f))
+        Text(label, fontSize = 15.sp, modifier = Modifier.weight(1f))
         Switch(
             checked = on, onCheckedChange = onChange,
             colors = SwitchDefaults.colors(checkedTrackColor = C.pr, checkedThumbColor = Color.White, uncheckedTrackColor = C.s2, uncheckedThumbColor = Color.White, uncheckedBorderColor = C.s2),

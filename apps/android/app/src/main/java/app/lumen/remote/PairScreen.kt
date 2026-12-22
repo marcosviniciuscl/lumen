@@ -68,6 +68,6 @@ fun PairScreen(client: LumenClient) {
             supportingText = { Text("Aparece na lista de celulares autorizados, no computador.") },
         )
         error?.let { Text(it, color = C.live) }
-        Button(onClick = send, enabled = ready, modifier = Modifier.fillMaxWidth().height(52.dp)) { Text("Autorizar") }
+        Button(onClick = send, enabled = ready, modifier = Modifier.fillMaxWidth().height(46.dp)) { Text("Autorizar") }
     }
 }

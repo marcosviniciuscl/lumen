@@ -245,8 +245,9 @@
   .col { display: flex; flex-direction: column; gap: 14px; }
   .label { font-size: 11px; font-weight: 800; letter-spacing: 0.12em; color: var(--dim); text-transform: uppercase; }
   .small { font-size: 12px; }
-  .kind { height: auto; display: flex; align-items: center; gap: 16px; padding: 20px; border-radius: 14px; background: var(--s1);
-    border: 2px solid transparent; text-align: left; }
+  /* Ícone e texto à esquerda: o botão padrão centraliza, e cada cartão ficava num lugar. */
+  .kind { height: auto; display: flex; align-items: center; justify-content: flex-start; gap: 16px; padding: 20px; border-radius: 14px;
+    background: var(--s1); border: 2px solid transparent; text-align: left; white-space: normal; }
   .kind.on { border-color: var(--pr); }
   .ki { width: 48px; height: 48px; border-radius: 12px; display: grid; place-items: center; flex: none; }
   .k-countdown .ki { background: color-mix(in srgb, var(--warn) 16%, transparent); color: var(--warn); }

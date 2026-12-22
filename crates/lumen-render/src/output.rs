@@ -2,11 +2,11 @@
 //! `SlideView` da interface web (mesmas medidas, no quadro 1920×1080).
 //!
 //! Pilha, de baixo para cima:
-//!   nível 0  papel de parede
-//!   nível 1  câmera ou foto/vídeo
-//!   logo (F3), slide em imagem (apresentação importada)
-//!   nível 2  texto (letra, Bíblia), com véu escuro se houver mídia
-//!   relógio, interativos (contagem, quiz, sorteio), aviso
+//!   papel de parede (ou o fundo da Bíblia) e logo (F3)
+//!   câmera ou foto/vídeo, texto (slide em imagem, letra, Bíblia) e
+//!   interativos (contagem, quiz, sorteio), na ordem de `LiveState::stack`:
+//!   o último colocado no ar fica por cima. Texto por cima de algo ganha véu.
+//!   relógio, aviso
 //!   dica "Fechar telão" quando o mouse mexe
 
 use std::collections::HashMap;
@@ -16,7 +16,7 @@ use std::sync::Arc;
 use std::time::{Duration, Instant};
 
 use lumen_core::interactive::{Interactive, Showing};
-use lumen_core::model::{Background, FooterKind, LiveState, MediaRef, OutputMode, Playback, Slide, Transition};
+use lumen_core::model::{Background, FooterKind, Layer, LiveState, MediaRef, OutputMode, Playback, Slide, Transition};
 use lumen_core::style::{TextAlign, TextPosition, TextStyle};
 use lumen_core::MediaKind;
 use lumen_core::stage::{OutputConfig, OutputLayers};
@@ -55,6 +55,8 @@ pub struct Settings {
     pub media_dir: PathBuf,
     /// Toca o som do vídeo (só o telão principal).
     pub audible: bool,
+    /// Aparelho de som (Configurações › Vídeos e imagens); `None` = o padrão.
+    pub audio_device: Option<String>,
     /// Endereço da votação do quiz (QR no telão).
     pub quiz_url: Option<String>,
     /// Escala da tela do sistema (para a dica "Fechar" ter tamanho normal).
@@ -79,6 +81,7 @@ impl Default for Settings {
             church: String::new(),
             media_dir: PathBuf::new(),
             audible: false,
+            audio_device: None,
             quiz_url: None,
             dpi: 1.0,
             text: TextStyle::default(),
@@ -255,14 +258,13 @@ struct Video {
     /// Uma textura por arquivo: a do vídeo que sai continua com o último quadro.
     tex: Option<Arc<Tex>>,
     file: String,
-    last_sync: Instant,
-    pb_key: Option<(bool, u64, u64)>,
+    follow: crate::sound::Follow,
 }
 
 impl Video {
-    fn new(api: Arc<mpv::Api>, audio: bool, hwdec: bool) -> Option<Self> {
-        match Player::new(api, &PlayerOptions { audio, hwdec }) {
-            Ok(player) => Some(Self { player, tex: None, file: String::new(), last_sync: Instant::now(), pb_key: None }),
+    fn new(api: Arc<mpv::Api>, audio: bool, hwdec: bool, device: Option<String>) -> Option<Self> {
+        match Player::new(api, &PlayerOptions { audio, hwdec, video: true, device }) {
+            Ok(player) => Some(Self { player, tex: None, file: String::new(), follow: Default::default() }),
             Err(e) => {
                 tracing::warn!("player de vídeo: {e}");
                 None
@@ -277,35 +279,13 @@ impl Video {
             }
             self.file = path.to_string();
             self.tex = None;
-            self.pb_key = None;
+            self.follow.reset();
         }
     }
 
     /// Acerta play/pausa/posição com o estado ao vivo.
     fn sync(&mut self, pb: &Playback, looped: bool, duration_ms: u64, audible: bool, now_ms: u64) {
-        let key = (pb.playing, pb.position_ms, pb.at_ms);
-        let expected = |p: &Playback| {
-            let pos = p.position_at(now_ms);
-            if looped && duration_ms > 0 { pos % duration_ms } else { pos }
-        };
-        self.player.set_volume(pb.volume, !audible || pb.muted);
-        let changed = self.pb_key != Some(key);
-        // Tocando, só corrige deriva grande (cada salto engasga o vídeo).
-        let check = pb.playing && self.last_sync.elapsed() > Duration::from_secs(5);
-        if changed || check {
-            let tol = if changed { 400 } else if audible { 3000 } else { 1500 };
-            let want = expected(pb);
-            if let Some(at) = self.player.position_ms() {
-                if at.abs_diff(want) > tol {
-                    self.player.seek_ms(want);
-                }
-            } else if changed {
-                self.player.seek_ms(want);
-            }
-            self.player.set_paused(!pb.playing);
-            self.pb_key = Some(key);
-            self.last_sync = Instant::now();
-        }
+        self.follow.apply(&mut self.player, pb, looped, duration_ms, audible, now_ms);
     }
 
     /// Quadro novo vai para a textura.
@@ -430,7 +410,7 @@ impl Output {
     }
 
     pub fn set_settings(&mut self, set: Settings) {
-        let reset = set.hw_decode != self.set.hw_decode || set.audible != self.set.audible;
+        let reset = set.hw_decode != self.set.hw_decode || set.audible != self.set.audible || set.audio_device != self.set.audio_device;
         let rescale = set.max_height != self.set.max_height;
         self.set = set;
         if reset {
@@ -515,26 +495,34 @@ impl Output {
         // liso) no lugar do papel de parede e da foto/vídeo. Igual ao SlideView.
         let slide = st.live_slide.clone();
         let show_text = l.text && mode == OutputMode::Normal && slide.as_ref().is_some_and(|s| !s.text.trim().is_empty());
-        let bible_mode = show_text && !cfg.transparent && slide.as_ref().is_some_and(|s| s.footer_kind == FooterKind::Reference);
 
-        // ----- nível 1: o que está no ar -----
+        // ----- o que está no ar -----
         let normalish = matches!(mode, OutputMode::Normal | OutputMode::Clear);
-        let camera = st.live_camera.clone().filter(|_| l.media && normalish && !bible_mode);
         let visual: Option<MediaRef> = st.live_media.clone().filter(|m| m.kind != MediaKind::Audio && st.live_camera.is_none());
         let pb = st.playback;
         let ended = !self.set.end_hold && visual.as_ref().is_some_and(|m| {
             m.kind == MediaKind::Video && !m.looped && m.duration_ms > 0 && pb.playing && pb.position_at(now_ms) >= m.duration_ms
         });
+        // Foto, vídeo ou câmera colocados depois do versículo ficam por cima dele.
+        let media_on_air = l.media && normalish && (st.live_camera.is_some() || (visual.is_some() && !ended));
+        let bible_mode = show_text
+            && !cfg.transparent
+            && slide.as_ref().is_some_and(|s| s.footer_kind == FooterKind::Reference)
+            && !(media_on_air && st.above(Layer::Media, Layer::Text));
+        let camera = st.live_camera.clone().filter(|_| l.media && normalish && !bible_mode);
         let show_media = l.media && normalish && visual.is_some() && !ended && !bible_mode;
         let is_loop_bg = visual.as_ref().is_some_and(|v| v.kind == MediaKind::Video && v.looped && pb.muted);
         let play_video = visual.as_ref().is_some_and(|v| v.kind == MediaKind::Video) && !(is_loop_bg && !self.set.video_backgrounds);
 
+        // Fim de cada grupo em `draws`, para montar na ordem da pilha no fim.
+        let mut wall_end = 0;
         if mode != OutputMode::Black {
-            // nível 0
+            // papel de parede
             if l.media && !cfg.transparent {
                 let bg = if bible_mode { bible_background(&self.set.text) } else { st.wallpaper.clone() };
                 self.wallpaper(&bg, &mut draws, &mut used_images, &mut wake, phys);
             }
+            wall_end = draws.len();
             // câmera
             self.f_cam.set(camera.as_ref().map(|c| format!("cam:{c}")), now, dur);
             if let Some(id) = &camera {
@@ -574,7 +562,8 @@ impl Output {
                 let path = self.set.media_dir.join(&v.file);
                 if v.kind == MediaKind::Video && play_video && self.mpv.is_some() {
                     if self.video.is_none() && self.may_retry() {
-                        self.video = Video::new(self.mpv.clone().unwrap(), self.set.audible, self.set.hw_decode);
+                        self.video =
+                            Video::new(self.mpv.clone().unwrap(), self.set.audible, self.set.hw_decode, self.set.audio_device.clone());
                         self.video_failed = self.video.is_none().then(Instant::now);
                     }
                     if let Some(vid) = &mut self.video {
@@ -625,12 +614,14 @@ impl Output {
         } else if let Some(vid) = &mut self.video {
             vid.stop();
         }
+        let media_end = draws.len();
 
         // ----- logo (F3) -----
         self.f_logo.set((mode == OutputMode::Logo).then(|| "logo".to_string()), now, dur);
         for (_, op) in self.f_logo.items(now) {
             self.cpu_layer(Cpu::Logo, op, &mut draws);
         }
+        let logo_end = draws.len();
 
         // ----- slide em imagem (apresentação) -----
         let slide_img = slide.as_ref().and_then(|s| s.image.clone()).filter(|_| mode == OutputMode::Normal && l.text);
@@ -645,8 +636,10 @@ impl Output {
             }
         }
 
-        // ----- nível 2: texto -----
-        let scrim = show_media || (camera.is_some() && mode != OutputMode::Black);
+        // ----- texto: véu escuro se houver algo embaixo dele -----
+        let it_on_air = st.interactive.showing.is_some() && mode != OutputMode::Black;
+        let scrim = ((show_media || (camera.is_some() && mode != OutputMode::Black)) && st.above(Layer::Text, Layer::Media))
+            || (it_on_air && st.above(Layer::Text, Layer::Interactive));
         let text_key = slide.as_ref().filter(|_| show_text).map(|s| self.text_key(s, scrim));
         self.f_text.set(text_key, now, dur);
         let texts = self.f_text.items(now);
@@ -660,12 +653,16 @@ impl Output {
             }
         }
 
+        let text_end = draws.len();
+
         // ----- relógio -----
         if l.clock && mode != OutputMode::Black {
             let t = chrono::Local::now();
             self.cpu_layer(Cpu::Clock(t.format("%H:%M").to_string()), 1.0, &mut draws);
             sooner(Wake::In(Duration::from_millis(1000)), &mut wake);
         }
+
+        let clock_end = draws.len();
 
         // ----- interativos -----
         let it = st.interactive.clone();
@@ -683,6 +680,8 @@ impl Output {
                 self.cpu_layer(Cpu::Interactive(Box::new(view.clone())), op, &mut draws);
             }
         }
+
+        let it_end = draws.len();
 
         // ----- aviso -----
         let alert = st.alert.as_ref().map(|a| a.text.clone()).filter(|_| l.alerts && mode != OutputMode::Black);
@@ -720,7 +719,8 @@ impl Output {
         if self.images.waiting() || images_arrived {
             sooner(Wake::In(Duration::from_millis(30)), &mut wake);
         }
-        (draws, wake)
+        let ends = Ends { wall: wall_end, media: media_end, logo: logo_end, text: text_end, clock: clock_end, it: it_end };
+        (stacked(draws, ends, st.layers()), wake)
     }
 
     fn wallpaper(&mut self, bg: &Background, draws: &mut Vec<Draw>, used: &mut std::collections::HashSet<String>, wake: &mut Wake, phys: (u32, u32)) {
@@ -742,7 +742,7 @@ impl Output {
                 let path = self.set.media_dir.join(file);
                 if self.set.video_backgrounds && self.mpv.is_some() {
                     if self.bg_video.is_none() && self.may_retry() {
-                        self.bg_video = Video::new(self.mpv.clone().unwrap(), false, self.set.hw_decode);
+                        self.bg_video = Video::new(self.mpv.clone().unwrap(), false, self.set.hw_decode, None);
                         self.video_failed = self.bg_video.is_none().then(Instant::now);
                     }
                     if let Some(v) = &mut self.bg_video {
@@ -826,6 +826,44 @@ impl Output {
 }
 
 /// Tamanho máximo para uma imagem que cobre a tela (pode sobrar nas bordas).
+/// Onde termina cada grupo de `draws`, na ordem em que `frame` desenha.
+struct Ends {
+    wall: usize,
+    media: usize,
+    logo: usize,
+    text: usize,
+    clock: usize,
+    it: usize,
+}
+
+/// Remonta na ordem da pilha: papel de parede e logo, depois mídia, texto e
+/// interativos como `LiveState::stack` manda, e por cima relógio, aviso e dica.
+fn stacked(draws: Vec<Draw>, e: Ends, order: [Layer; 3]) -> Vec<Draw> {
+    let mut d = draws.into_iter();
+    let mut take = |n: usize| d.by_ref().take(n).collect::<Vec<_>>();
+    let wall = take(e.wall);
+    let media = take(e.media - e.wall);
+    let logo = take(e.logo - e.media);
+    let text = take(e.text - e.logo);
+    let clock = take(e.clock - e.text);
+    let it = take(e.it - e.clock);
+    let rest = take(usize::MAX);
+    let mut out = wall;
+    out.extend(logo);
+    let (mut media, mut text, mut it) = (Some(media), Some(text), Some(it));
+    for l in order {
+        let g = match l {
+            Layer::Media => media.take(),
+            Layer::Text => text.take(),
+            Layer::Interactive => it.take(),
+        };
+        out.extend(g.unwrap_or_default());
+    }
+    out.extend(clock);
+    out.extend(rest);
+    out
+}
+
 fn phys_cover(p: (u32, u32)) -> (u32, u32) {
     (p.0 * 2, p.1 * 2)
 }

@@ -81,6 +81,7 @@
                   mode={sample ? "normal" : s.mode}
                   alert={null}
                   interactive={sample ? null : s.interactive}
+                  stack={s.stack}
                   animate={animate && !sample}
                   durationMs={s.transition_ms}
                   effects={live.perf.text_effects}

@@ -1,5 +1,5 @@
 <script lang="ts">
-  // Vídeos e imagens: papel de parede e como os vídeos tocam.
+  // Vídeos e imagens: papel de parede, como os vídeos tocam e por onde sai o som.
   import { onMount } from "svelte";
   import { api, inTauri, type Background } from "../../api";
   import { live } from "../../live.svelte";
@@ -10,6 +10,8 @@
   import PageHead from "./PageHead.svelte";
   import Row from "./Row.svelte";
   import Seg from "./Seg.svelte";
+  import Select from "../Select.svelte";
+  import { sound } from "../../sound.svelte";
   import { tweakPerf } from "./perf";
 
   const g = $derived(live.general!);
@@ -27,10 +29,34 @@
   let folder = $state("");
   onMount(() => {
     api.mediaFolder().then((f) => (folder = f)).catch(() => {});
+    // Lista de novo: o HDMI do telão ou a placa de som podem ter sido ligados agora.
+    sound.init();
+    void sound.refresh();
   });
+
+  // Aparelho que sumiu (placa desligada) continua na lista, para não trocar sozinho.
+  const deviceOptions = $derived([
+    { value: "", label: "Padrão do sistema" },
+    ...sound.devices.map((d) => ({ value: d.name, label: d.description || d.name })),
+    ...(g.audio_device && !sound.devices.some((d) => d.name === g.audio_device)
+      ? [{ value: g.audio_device, label: `${g.audio_device} (desligado)` }]
+      : []),
+  ]);
+  let testing = $state(false);
+  async function testSound() {
+    testing = true;
+    try {
+      await api.soundTest();
+      await new Promise((r) => setTimeout(r, 1200));
+    } catch (e) {
+      live.showError(String(e));
+    } finally {
+      testing = false;
+    }
+  }
 </script>
 
-<PageHead title="Vídeos e imagens" sub="O fundo do telão e como os vídeos tocam." />
+<PageHead title="Vídeos e imagens" sub="O fundo do telão, como os vídeos tocam e por onde sai o som." />
 
 <div class="grid">
   <Card title="Papel de parede">
@@ -57,10 +83,28 @@
       </Row>
     {/if}
   </Card>
+
+  <Card title="Som" onrestore={() => (g.audio_device = null)}>
+    <Row label="Saída de som" changed={!!g.audio_device} stack
+      hint={sound.available
+        ? "Por onde saem a música e o som dos vídeos: o alto-falante do computador, o HDMI do telão ou a placa da mesa de som. O som sai mesmo com o telão fechado."
+        : inTauri
+          ? "Falta a libmpv (vem junto do programa instalado): o som sai pelo padrão do sistema."
+          : "Só no programa instalado. Aqui o som sai pelo navegador."}>
+      <div class="snd">
+        <Select value={g.audio_device ?? ""} disabled={!sound.available} options={deviceOptions}
+          onchange={(v) => (g.audio_device = v || null)} />
+        <button disabled={!sound.available || testing} onclick={testSound}><Icon name="volume" size={15} /> {testing ? "Tocando…" : "Testar o som"}</button>
+      </div>
+    </Row>
+  </Card>
 </div>
 
 <style>
   .grid { display: grid; grid-template-columns: repeat(auto-fit, minmax(440px, 1fr)); gap: 22px; align-items: start; }
   .pad { padding-top: 6px; }
   .pad :global(.wp) { background: transparent; padding: 0; }
+  .snd { display: flex; gap: 8px; align-items: center; width: 100%; }
+  .snd :global(.ui-select) { flex: 1; min-width: 0; }
+  .snd button { flex-shrink: 0; }
 </style>

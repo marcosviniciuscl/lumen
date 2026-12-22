@@ -44,7 +44,13 @@ https://github.com/marcosviniciuscl/lumen
   da Mídia, como a aba Apresentações.
 - Atrás do texto: só o **papel de parede** (foto, vídeo, cor) e, na Bíblia, um fundo próprio que é
   **só imagem ou nenhum** (preto liso). Vídeo atrás do versículo tira a atenção de quem lê. Não
-  existe mais o item "Fundos" no menu; não o traga de volta.
+  existe mais o item "Fundos" no menu; não o traga de volta. A Bíblia tem 8 fundos prontos, arte
+  própria desenhada por `scripts/fundos-biblia.py`.
+- **Pilha dinâmica:** o último colocado no ar (foto/vídeo/câmera, texto ou interativo) fica por
+  cima dos outros. Exemplo do usuário: número do sorteio na tela e depois um vídeo: o vídeo cobre o
+  sorteio. Fundo em loop fica sempre atrás do texto. A pilha **não aparece** na tela do operador.
+- **O som sempre sai**, mesmo sem telão aberto, pelo aparelho escolhido em Configurações › Vídeos e
+  imagens (alto-falante, HDMI do telão, placa da mesa de som).
 - O usuário roda o programa no Linux (Debian) em casa e também em outro PC; o celular é Android.
 
 ## Estrutura
@@ -64,6 +70,7 @@ apps/android/           App Android em Kotlin + Jetpack Compose (pacote app.lume
 docs/design/            PNGs das pranchas do Penpot (a referência visual)
 scripts/android-app.sh  Compila o APK e o copia para apps/desktop/src-tauri/android/
 scripts/vendor-libmpv.sh  Põe a libmpv em apps/desktop/src-tauri/vendor/ (vai dentro dos pacotes)
+scripts/fundos-biblia.py  Desenha os fundos prontos da Bíblia (src-tauri/fundos/ e src/lib/assets/fundos/)
 .github/workflows/release.yml  Pacotes: AppImage e .deb (Ubuntu 22.04), .exe e .msi (Windows)
 ```
 
@@ -116,6 +123,10 @@ scripts/vendor-libmpv.sh  Põe a libmpv em apps/desktop/src-tauri/vendor/ (vai d
   (referência do versículo, nome da música) conforme o estilo.
 - Aprovação: comandos de celular que precisam do operador entram em `LiveState.pending`
   (`RequestApproval`); `ApprovePending` aplica e `RejectPending` descarta.
+- Pilha dinâmica: `LiveState.stack` (`Layer`: `Media`, `Text`, `Interactive`, de baixo para cima;
+  sem o campo, a ordem antiga). `engine::restack` roda depois de cada comando que põe algo no ar
+  (`raise_of`): sobe a camada que entrou; fundo em loop desce para baixo de tudo; votos do quiz não
+  mexem. `LiveState::above`/`layers` para os desenhos. Espelho em TypeScript: `src/lib/stack.ts`.
 
 ### Servidor (`crates/lumen-server`, porta 7070)
 
@@ -133,6 +144,10 @@ scripts/vendor-libmpv.sh  Põe a libmpv em apps/desktop/src-tauri/vendor/ (vai d
 - Porteiro (`AppState::gate`): cada comando de celular passa pela função do aparelho e pelas opções
   de Controle remoto. O resultado é aplicar, pedir aprovação (`ServerMsg::Notice` avisa quem enviou)
   ou negar (`ServerMsg::Error`). A mensagem `auth` leva a função do aparelho.
+- Celular no modo tela: a consulta `register_screen` (`id` fixo do aparelho, sempre `cel-…`, e a
+  função) cria ou acha a tela dele em Telas e saídas (tela pela rede) e responde com ela. A função
+  segue o celular; nome e ajustes do operador ficam. `Config::on_outputs` avisa o programa (evento
+  `outputs`). O celular nunca mexe numa tela que não começa com `cel-`.
 - Porta e mDNS vêm de `general.network` (mudou, o programa reinicia o servidor).
 - Qualquer outro caminho serve a interface web (fallback `index.html`). Por isso `/overlay/letra`
   e `#/output/<id>` funcionam pelo navegador.
@@ -157,7 +172,7 @@ scripts/vendor-libmpv.sh  Põe a libmpv em apps/desktop/src-tauri/vendor/ (vai d
   |---|---|---|
   | `SongsView` | música: abas Slides, Letra, Acordes (tom do culto) e Configurar; biblioteca embaixo | 01 |
   | `SongEditor` | editar letra e cifra (prévia do que vai ao telão) | — |
-  | `BibleView` | Bíblia: Enter ou clique projeta o versículo (`show_bible`); marca o versículo no ar | 02 |
+  | `BibleView` | Bíblia: livros, capítulos e versículos lado a lado (lista em `src/lib/bibleBooks.ts`); clicar no livro ou no capítulo abre como se tivesse digitado; Enter ou clique projeta o versículo (`show_bible`); marca o versículo e o capítulo no ar | 02 |
   | `MediaView` | Mídia: abas Vídeos, Imagens, Áudios e Apresentações ("Usar como fundo da Bíblia" no menu de uma imagem) | — |
   | `QuickSearch` | busca geral do Ctrl+K: Bíblia, músicas, mídia, apresentações, cenas, ações, configurações, telas | — |
   | `PresentationsView`, `ImportView` | Mídia › Apresentações: lista e painel de importar | 09 |
@@ -177,6 +192,9 @@ scripts/vendor-libmpv.sh  Põe a libmpv em apps/desktop/src-tauri/vendor/ (vai d
     `crates/lumen-render`), se `perf.native_render` (padrão ligado), houver placa de vídeo e libmpv.
     Senão, e para retornos, cenas, fundo transparente e telas pela rede, a versão web abaixo;
   - `LiveOutput` desenha cada saída na versão web;
+  - **ordem das camadas:** papel de parede e logo embaixo; mídia, texto e interativo na ordem de
+    `LiveState.stack` (`SlideView` com `z-index`; `output.rs` monta os grupos e `stacked` os junta);
+    relógio e aviso por cima. Texto ganha o véu escuro só se houver algo embaixo dele;
   - com `cfg.scenes`, usa `SceneRender` sobre o programa do bus;
   - sem cenas, usa `SlideView` + `InteractiveScreen`.
   - **Bíblia no ar** (`slide.footer_kind === "reference"`): o fundo da Bíblia entra no lugar do
@@ -193,7 +211,13 @@ scripts/vendor-libmpv.sh  Põe a libmpv em apps/desktop/src-tauri/vendor/ (vai d
     no Linux (usa `APPIMAGE` se existir) e `reg.exe` na chave `Run` do usuário no Windows;
   - `screens.rs`: monitores e telas, mais `qr_svg`;
   - `capture.rs`: webcams e placas de captura via ffmpeg;
-  - `media.rs`: biblioteca;
+  - `media.rs`: biblioteca. `builtin_background` põe um fundo pronto da Bíblia na Mídia (as imagens
+    vão dentro do programa com `include_bytes!`; a lista é a mesma de `src/lib/backgrounds.ts`);
+  - `sound.rs`: saída de som. Dois players da libmpv sem imagem (`lumen_render::sound::Track`) tocam
+    a música e o som do vídeo quando o telão principal não toca (fechado, ou na versão web com um
+    aparelho escolhido: a WebView só usa o padrão). O telão nativo toca o som do próprio vídeo, no
+    mesmo aparelho (`Settings.audio_device`). Sem libmpv, a interface toca (`AudioPlayer.svelte` e
+    o monitor Ao vivo do operador);
   - `hardware.rs`: detecção de placa de vídeo;
   - `present.rs`: comandos das apresentações (a conversão fica em `lumen_core::present`);
   - `stream.rs`: transmissão RTMP direta via ffmpeg, entradas de áudio e detecção do NDI;
@@ -231,13 +255,17 @@ scripts/vendor-libmpv.sh  Põe a libmpv em apps/desktop/src-tauri/vendor/ (vai d
   - `Model.kt`: espelho dos tipos do Rust;
   - `ControlScreen.kt`: abas;
   - `LiveTab`, `CultoTab`, `BibliaTab`, `ScenesTab` e `MoreTab`: telas;
-  - `ScreenMode.kt`: o celular como tela;
+  - `ScreenMode.kt`: o celular como tela. `ScreenSetup` (em `MoreTab.kt`) pede a tela ao
+    computador com `register_screen` (`ScreenPrefs.screenId`); computador antigo: usa uma tela que
+    já exista com a mesma função;
   - `Ui.kt` e `Widgets.kt`: componentes;
   - `MainActivity.kt`: as teclas de volume passam slides.
 - **JSON (`LumenJson`):** `snake_case`, `ignoreUnknownKeys`, `explicitNulls = false` e
   **`encodeDefaults = false`**. Por isso os valores padrão no Kotlin precisam ser **iguais** aos
   `#[serde(default)]` do Rust. Se forem diferentes, o campo não vai e o Rust assume outro valor.
 - O computador é encontrado por mDNS (`_lumen._tcp`) ou pelo endereço digitado.
+- **Tamanhos:** o usuário achou os botões grandes demais. Botão comum (`FlatButton`) com 44 dp,
+  Anterior/Próximo com 116 dp (a prancha 11b tem 170). Não volte a aumentar.
 - `versionName` fica em `app/build.gradle.kts`. O `versionCode` é automático: cresce sozinho, ou é
   fixado com `-PversionCode=N`. Aumente o `versionName` a cada entrega.
 
@@ -329,7 +357,7 @@ dependências, HTTP na rede local, um recurso sem uso). Não crie avisos novos.
 - **ffmpeg:** câmeras do computador e transmissão RTMP. Pode ser trocado pela variável `LUMEN_FFMPEG`.
 - **LibreOffice** (`libreoffice-impress`) e **poppler-utils:** apresentações PowerPoint/PDF (no
   computador e as enviadas pelo celular).
-- **libmpv:** vídeo no telão nativo. Vem dentro do AppImage (`usr/lib`) e do instalador do Windows
+- **libmpv:** vídeo no telão nativo e o som (música, e o som do vídeo sem telão: `sound.rs`). Vem dentro do AppImage (`usr/lib`) e do instalador do Windows
   (`libmpv-2.dll` junto do .exe); no .deb, o apt instala. Ordem de busca em `crates/lumen-render/src/mpv.rs`.
   Sem ela, o telão usa a versão web. É GPL: os pacotes que a levam seguem a GPL (o código é MIT).
 - **GStreamer** (`gstreamer1.0-plugins-good`, `-bad`, `-libav`): vídeo na WebView no Linux (versão web
@@ -387,6 +415,7 @@ dependências, HTTP na rede local, um recurso sem uso). Não crie avisos novos.
   `lumen::comando` (cada comando, tempo e resumo do estado), `lumen::rede` (celulares e telas: quem
   conectou, cada comando e o que o porteiro decidiu), `lumen::telao`, `lumen::video` (libmpv),
   `lumen::camera`, `lumen::transmissao`, `lumen::config` (o que mudou nas configurações),
+  `lumen::som` (aparelhos encontrados e quem toca o som do vídeo),
   `lumen::bandeja`, `lumen::tela` (vindo da interface), `lumen::relatorio` e `lumen::falha`
   (o programa travou: o panic vai ao log com o backtrace).
 - Texto caro de montar: confira antes com `tracing::enabled!(target: "...", tracing::Level::DEBUG)`.

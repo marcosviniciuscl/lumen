@@ -3,6 +3,7 @@
 
 mod autostart;
 mod debug;
+mod sound;
 mod capture;
 mod config;
 mod hardware;
@@ -277,6 +278,7 @@ async fn set_general(app: AppHandle, settings: GeneralSettings) -> CmdResult<()>
     settings.save(&st.engine.db()).map_err(err)?;
     config::apply_log(&settings);
     config::set_interface(settings.network.interface.clone());
+    sound::set_device(&app, settings.audio_device.clone());
     app.emit("general", &settings).map_err(err)?;
     settings_changed(&app);
     let server_changed = before.remote_enabled != settings.remote_enabled
@@ -366,6 +368,13 @@ async fn restart_server(app: AppHandle) {
             let app = app.clone();
             std::sync::Arc::new(move |_: &lumen_core::present::Presentation| {
                 let _ = app.emit("presentations", ());
+            })
+        }),
+        // Celular entrou no modo tela: aparece já em Telas e saídas.
+        on_outputs: Some({
+            let app = app.clone();
+            std::sync::Arc::new(move |list: &[lumen_core::OutputConfig]| {
+                let _ = app.emit("outputs", list);
             })
         }),
         ..lumen_server::Config::new(&general.computer_name, if general.network.port == 0 { lumen_server::DEFAULT_PORT } else { general.network.port })
@@ -493,6 +502,8 @@ fn main() {
             app.manage(stream::Streaming::default());
             app.manage(native::Native::default());
             native::forward_states(app.handle());
+            app.manage(sound::Sound::default());
+            sound::start(app.handle());
             tray::create(app.handle());
 
             // Repassa cada mudança de estado para todas as janelas.
@@ -584,6 +595,7 @@ fn main() {
             media::media_extensions,
             media::list_media,
             media::import_media,
+            media::builtin_background,
             media::set_media_info,
             media::save_media_thumb,
             media::rename_media,
@@ -638,6 +650,8 @@ fn main() {
             autostart::autostart_enabled,
             autostart::set_autostart,
             tray::tray_visible,
+            sound::sound_info,
+            sound::sound_test,
             debug::ui_log,
             debug::bug_report,
             debug::open_reports_folder,

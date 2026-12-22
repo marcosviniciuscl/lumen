@@ -3,7 +3,7 @@
   // apresentação, cena, ação (Limpar, Preto…), configuração e telas.
   // Teclado: ↑/↓ escolhem, Enter executa (projeta), Ctrl+Enter só põe na
   // prévia, Esc fecha.
-  import { onMount, tick } from "svelte";
+  import { onMount, tick, untrack } from "svelte";
   import { api, type BibleLookup, type MediaItem, type ServiceItem } from "../api";
   import { ACTIONS, keyLabel, keysFor, runAction } from "../controls.svelte";
   import { live } from "../live.svelte";
@@ -12,18 +12,24 @@
   import { dlog } from "../debug";
   import Icon from "./Icon.svelte";
 
-  export type GoTo = "songs" | "bible" | "media" | "scenes" | "interactive" | "stream" | "screens" | "plugins" | "settings";
+  export type GoTo = "live" | "songs" | "bible" | "media" | "scenes" | "interactive" | "stream" | "screens" | "plugins" | "settings";
   type MediaTab = "videos" | "images" | "audios" | "presentations";
 
   let {
     open = $bindable(false),
+    start = "",
     onview,
+    onverse,
     onsettings,
     onsong,
   }: {
     open?: boolean;
+    /** Texto já digitado ao abrir (a busca grande da tela Ao vivo). */
+    start?: string;
     /** Abre uma tela (e a aba da Mídia). */
     onview: (view: GoTo, tab?: MediaTab) => void;
+    /** Versículo projetado. Sem isto, abre a tela da Bíblia. */
+    onverse?: () => void;
     /** Abre Configurações nesta página e destaca a opção. */
     onsettings: (page: PageId, label: string) => void;
     /** Mostra a música (item do culto) na tela Músicas. */
@@ -62,9 +68,12 @@
 
   $effect(() => {
     if (!open) return;
-    q = "";
+    q = untrack(() => start);
     sel = 0;
-    void tick().then(() => inputEl?.focus());
+    void tick().then(() => {
+      inputEl?.focus();
+      inputEl?.setSelectionRange(q.length, q.length);
+    });
   });
 
   const close = () => (open = false);
@@ -101,6 +110,7 @@
   // ----- resultados -----
 
   const VIEWS: { label: string; icon: string; view: GoTo; tab?: MediaTab; words?: string }[] = [
+    { label: "Ao vivo", icon: "play", view: "live", words: "agora telão no ar controle próximo início" },
     { label: "Músicas", icon: "music", view: "songs", words: "letra cifra louvor" },
     { label: "Bíblia", icon: "book", view: "bible", words: "versiculo capitulo" },
     { label: "Mídia › Vídeos", icon: "video", view: "media", tab: "videos" },
@@ -195,7 +205,8 @@
     const ref = (v: number) => `${b.book_name} ${b.chapter}:${v}`;
     const go = (v: number) => (p: boolean) => {
       live.send({ type: "show_bible", reference: ref(v), version, preview: p });
-      onview("bible");
+      if (onverse) onverse();
+      else onview("bible");
     };
     if (b.verse_start) {
       const v = b.verses.find((x) => x.verse === b.verse_start);
@@ -283,7 +294,7 @@
   .qs-input input:focus { outline: none; }
   .qs-list { overflow-y: auto; padding: 6px; flex: 1; min-height: 0; }
   .qs-group { padding: 10px 10px 4px; font-size: 11px; font-weight: 700; letter-spacing: 0.06em; text-transform: uppercase; color: var(--mu); }
-  .qs-row { display: flex; align-items: center; gap: 12px; width: 100%; height: auto; min-height: 44px; padding: 6px 10px; border: 0;
+  .qs-row { display: flex; align-items: center; justify-content: flex-start; gap: 12px; width: 100%; height: auto; min-height: 44px; padding: 6px 10px; border: 0;
     border-radius: 9px; background: transparent; color: var(--tx); text-align: left; }
   .qs-row.on { background: color-mix(in srgb, var(--pr) 18%, transparent); box-shadow: inset 0 0 0 1px color-mix(in srgb, var(--pr) 55%, transparent); }
   .qs-ic { width: 30px; height: 30px; border-radius: 8px; display: grid; place-items: center; background: var(--s2); color: var(--pr-l); flex: none; }
