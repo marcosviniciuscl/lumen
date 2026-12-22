@@ -3,7 +3,7 @@
   // pergunta do quiz com as alternativas coloridas, ranking ou o sorteado.
   // Desenhado no quadro de 1920×1080 do SlideView.
   import { now as clockNow } from "../clock";
-  import { counts, fmtClock, ranking, type Interactive } from "../interactive";
+  import { countdownLeft, counts, fmtClock, ranking, type Interactive } from "../interactive";
 
   let { it, qr = null }: { it: Interactive; qr?: string | null } = $props();
 
@@ -32,7 +32,7 @@
   {#if it.showing === "countdown" && it.countdown}
     <div class="cd">
       <div class="kicker">{it.countdown.title || "O culto começa em"}</div>
-      <div class="big">{fmtClock(it.countdown.ends_ms - now)}</div>
+      <div class="big">{fmtClock(countdownLeft(it.countdown, now))}</div>
       {#if it.countdown.subtitle}<div class="sub">{it.countdown.subtitle}</div>{/if}
     </div>
   {:else if it.showing === "quiz" && q}

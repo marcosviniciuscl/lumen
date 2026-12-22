@@ -36,7 +36,16 @@
   }
 
   onMount(() => {
-    loadVersions().catch((e) => live.showError(String(e)));
+    loadVersions()
+      .then(() => {
+        // Aberta com a Bíblia no ar ("Abrir na Bíblia" da tela Ao vivo): mostra o capítulo no ar.
+        const a = liveAt;
+        if (!a || input) return;
+        const v = versions.find((x) => x.abbrev.toUpperCase() === a.version.toUpperCase());
+        if (v) version = v.abbrev;
+        input = `${a.book} ${a.chapter}`;
+      })
+      .catch((e) => live.showError(String(e)));
     onBibles(() => loadVersions().catch(() => {}));
     inputEl?.focus();
   });

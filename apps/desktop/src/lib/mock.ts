@@ -718,10 +718,11 @@ export const mock = {
         return saved ? { ...defaultGeneral, ...JSON.parse(saved) } : { ...defaultGeneral };
       }
       case "set_general": {
-        const general = args.settings as GeneralSettings;
+        // Cópia em JSON: o que vem da tela pode ter proxies do $state, que o BroadcastChannel não copia.
+        const general = JSON.parse(JSON.stringify(args.settings)) as GeneralSettings;
         localStorage.setItem(GENERAL_KEY, JSON.stringify(general));
-        generalListeners.forEach((l) => l(general));
         channel?.postMessage({ kind: "general", general });
+        generalListeners.forEach((l) => l(general));
         return null;
       }
       case "get_perf": {

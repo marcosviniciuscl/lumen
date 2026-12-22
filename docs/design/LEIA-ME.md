@@ -35,3 +35,7 @@ A fonte continua sendo o arquivo do Penpot; se o desenho mudar, exporte de novo.
 | [13c-configuracoes-controle-remoto.png](13c-configuracoes-controle-remoto.png) | 13c-configuracoes-controle-remoto |
 | [14-cenas-e-cameras.png](14-cenas-e-cameras.png) | 14-cenas-e-cameras |
 | [15-editor-de-cena.png](15-editor-de-cena.png) | 15-editor-de-cena |
+| [16a-operador-ao-vivo-biblia-no-ar.png](16a-operador-ao-vivo-biblia-no-ar.png) | 16a-operador-ao-vivo-biblia-no-ar |
+| [16b-operador-ao-vivo-musica-no-ar.png](16b-operador-ao-vivo-musica-no-ar.png) | 16b-operador-ao-vivo-musica-no-ar |
+| [16c-operador-ao-vivo-video-no-ar.png](16c-operador-ao-vivo-video-no-ar.png) | 16c-operador-ao-vivo-video-no-ar |
+| [16d-ao-vivo-como-cada-tipo-aparece-no-centro.png](16d-ao-vivo-como-cada-tipo-aparece-no-centro.png) | 16d-ao-vivo-como-cada-tipo-aparece-no-centro |

@@ -1029,8 +1029,9 @@ impl ItView {
             Some(Showing::Countdown) => {
                 if let Some(c) = &it.countdown {
                     let title = if c.title.is_empty() { "O culto começa em".to_string() } else { c.title.clone() };
-                    v.cd = Some((title, fmt_clock(c.ends_ms as i64 - now as i64), c.subtitle.clone()));
-                    v.ticking = true;
+                    v.cd = Some((title, fmt_clock(c.left_ms(now) as i64), c.subtitle.clone()));
+                    // Pausada, o número não muda: não precisa redesenhar a cada segundo.
+                    v.ticking = c.paused_left_ms.is_none();
                 }
             }
             Some(Showing::Quiz) => {

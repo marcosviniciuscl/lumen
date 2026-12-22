@@ -1,7 +1,7 @@
 <script lang="ts">
   // Janela do operador: barra superior, menu lateral, ordem do culto,
   // área central (Ao vivo, músicas, Bíblia...) e saídas (ao vivo / prévia).
-  // Abre na tela Ao vivo; nela o painel das saídas some (ela já mostra tudo).
+  // Abre na tela Ao vivo (pranchas 16a a 16d); o painel das saídas fica ao lado em todas.
   import { live } from "../live.svelte";
   import type { OutputMode } from "../api";
   import Icon from "./Icon.svelte";
@@ -50,14 +50,13 @@
     searchOpen = true;
   }
 
-  // Projetados por último (tela Ao vivo): anota cada item que vai ao ar e o slide.
+  // "Projetar de novo" (tela Ao vivo): anota o que vai ao ar e onde parou.
+  let seen: LiveState | null = null;
   $effect(() => {
-    const c = live.state?.live;
-    untrack(() => c && recent.note(c.item, c.slide));
-  });
-  $effect(() => {
-    const id = live.state?.live_media_item;
-    untrack(() => recent.note(id));
+    const st = live.state;
+    if (!st) return;
+    untrack(() => recent.track(seen, st));
+    seen = st;
   });
   let forceWizard = $state(false);
   function openSettings(page?: PageId) {
@@ -284,11 +283,10 @@
   <!-- Na tela Ao vivo, clicar num item do culto abre o item em Músicas. -->
   {#if showService}<ServicePanel bind:selectedId onpick={() => { if (view === "live") view = "songs"; }} />{/if}
 
-  {#if view === "live"}
-    <section class="center full"><LiveView onsearch={openSearch} /></section>
-  {:else}
   <section class="center">
-    {#if view === "songs"}
+    {#if view === "live"}
+      <LiveView onsearch={openSearch} onopen={(v, opt) => { if (opt?.item) selectedId = opt.item; if (opt?.tab) mediaTab = opt.tab; view = v; }} />
+    {:else if view === "songs"}
       <SongsView bind:selectedId />
     {:else if view === "bible"}
       <BibleView />
@@ -298,7 +296,6 @@
   </section>
 
   <OutputsPanel onopen={() => (view = "live")} />
-  {/if}
   {/if}
   <!-- Sem libmpv a música toca aqui; com ela, o programa toca (sound.rs). -->
   {#if !sound.available}<AudioPlayer />{/if}
@@ -397,8 +394,6 @@
   .nav.active :global(svg) { color: var(--pr-l); }
 
   .center { grid-area: center; min-width: 0; min-height: 0; }
-  /* Ao vivo ocupa também a coluna das saídas. */
-  .center.full { grid-column: center-start / -1; }
   .wide { grid-column: 2 / -1; grid-row: 2; min-width: 0; min-height: 0; }
   .grow { flex: 1; }
   .lite {

@@ -91,8 +91,10 @@ scripts/fundos-biblia.py  Desenha os fundos prontos da Bíblia (src-tauri/fundos
   - `Layer.crop` (`Crop`: `left`, `top`, `right`, `bottom` em % da fonte) é o corte da fonte, como
     no OBS. A caixa (`x`, `y`, `w`, `h`) é a parte que aparece; `sourceBox` em `scenes.ts` dá a
     fonte inteira. Só vai no JSON se houver corte.
-- `interactive.rs`: contagem regressiva, quiz (pontos de 500 a 1000 por rapidez, aplicados ao
-  revelar) e sorteio (aleatoriedade vinda dos bytes de um uuid v4).
+- `interactive.rs`: contagem regressiva (com pausa e ±1 min: `CountdownPause`, `CountdownAdd`;
+  quanto falta é `Countdown::left_ms`, espelhado por `countdownLeft` em `interactive.ts`), quiz
+  (pontos de 500 a 1000 por rapidez, aplicados ao revelar) e sorteio (aleatoriedade vinda dos bytes
+  de um uuid v4).
 - `db.rs` e `settings.rs`: SQLite (rusqlite com `bundled`) e configurações.
 - `bible.rs`, `reference.rs` e `mysql_bible.rs`:
   - leitura de referências como "jo 3 16" e "1co 13";
@@ -170,6 +172,7 @@ scripts/fundos-biblia.py  Desenha os fundos prontos da Bíblia (src-tauri/fundos
 
   | Componente | O que é | Prancha |
   |---|---|---|
+  | `LiveView` | Ao vivo (a primeira tela): cabeçalho, centro conforme o que está por cima no telão (`src/lib/onair.ts`; um componente por tipo em `components/live/`) e a faixa "Projetar de novo" (`src/lib/recent.svelte.ts` guarda onde cada item parou). O painel da direita (`OutputsPanel`) fica ao lado, como nas outras telas | 16a a 16d |
   | `SongsView` | música: abas Slides, Letra, Acordes (tom do culto) e Configurar; biblioteca embaixo | 01 |
   | `SongEditor` | editar letra e cifra (prévia do que vai ao telão) | — |
   | `BibleView` | Bíblia: livros, capítulos e versículos lado a lado (lista em `src/lib/bibleBooks.ts`); clicar no livro ou no capítulo abre como se tivesse digitado; Enter ou clique projeta o versículo (`show_bible`); marca o versículo e o capítulo no ar | 02 |
@@ -448,6 +451,7 @@ dependências, HTTP na rede local, um recurso sem uso). Não crie avisos novos.
 - 13a a 13c: Configurações (básico, avançado e controle remoto).
 - 14: Cenas e câmeras.
 - 15: Editor de cena.
+- 16a a 16d: Ao vivo (Bíblia, música e vídeo no ar; como cada tipo aparece no centro).
 
 Abra o PNG correspondente antes de mexer numa tela.
 

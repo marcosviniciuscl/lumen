@@ -207,3 +207,51 @@ export function syncVideo(v: HTMLMediaElement, p: Playback, looped: boolean, dur
 export function playbackKey(p: Playback | null | undefined): string {
   return p ? `${p.playing}|${p.position_ms}|${p.at_ms}` : "";
 }
+
+// Quadros da linha do tempo do vídeo (tela Ao vivo), guardados por arquivo.
+const frameCache = new Map<string, Promise<string[]>>();
+
+/** `n` quadros espalhados pelo vídeo, em JPEG pequeno (data URL). */
+export function videoFrames(file: string, n = 8): Promise<string[]> {
+  let p = frameCache.get(file);
+  if (!p) {
+    p = grabFrames(mediaUrl(file), n);
+    frameCache.set(file, p);
+    p.catch(() => frameCache.delete(file));
+  }
+  return p;
+}
+
+async function grabFrames(url: string, n: number): Promise<string[]> {
+  const v = document.createElement("video");
+  v.muted = true;
+  v.preload = "auto";
+  v.src = url;
+  try {
+    await new Promise<void>((ok, fail) => {
+      v.onloadedmetadata = () => ok();
+      v.onerror = () => fail(new Error("vídeo não abre"));
+      setTimeout(() => fail(new Error("tempo esgotado")), 15000);
+    });
+    const d = v.duration;
+    if (!Number.isFinite(d) || d <= 0 || !v.videoWidth) throw new Error("sem duração");
+    const canvas = document.createElement("canvas");
+    canvas.width = 192;
+    canvas.height = Math.round((192 * v.videoHeight) / v.videoWidth) || 108;
+    const ctx = canvas.getContext("2d")!;
+    const out: string[] = [];
+    for (let i = 0; i < n; i++) {
+      v.currentTime = (d * (i + 0.5)) / n;
+      await new Promise<void>((ok) => {
+        v.onseeked = () => ok();
+        setTimeout(ok, 4000);
+      });
+      ctx.drawImage(v, 0, 0, canvas.width, canvas.height);
+      out.push(canvas.toDataURL("image/jpeg", 0.7));
+    }
+    return out;
+  } finally {
+    v.removeAttribute("src");
+    v.load();
+  }
+}

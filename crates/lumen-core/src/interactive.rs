@@ -24,6 +24,19 @@ pub struct Countdown {
     /// Linha de baixo: "Hoje 19h · Culto de jovens".
     #[serde(default)]
     pub subtitle: String,
+    /// Duração total (barra de progresso e "Recomeçar" da tela Ao vivo). 0 nas antigas.
+    #[serde(default)]
+    pub total_ms: u64,
+    /// Pausada: quanto faltava ao pausar (o telão mostra parado). `None` = correndo.
+    #[serde(default, skip_serializing_if = "Option::is_none")]
+    pub paused_left_ms: Option<u64>,
+}
+
+impl Countdown {
+    /// Quanto falta agora.
+    pub fn left_ms(&self, now: u64) -> u64 {
+        self.paused_left_ms.unwrap_or_else(|| self.ends_ms.saturating_sub(now))
+    }
 }
 
 #[derive(Debug, Clone, PartialEq, Eq, Serialize, Deserialize)]
@@ -145,6 +158,10 @@ pub enum InteractiveCommand {
         #[serde(default)]
         subtitle: String,
     },
+    /// Soma (ou tira, se negativo) segundos da contagem: ±1 min na tela Ao vivo.
+    CountdownAdd { seconds: i32 },
+    /// Pausa ou continua a contagem.
+    CountdownPause { paused: bool },
     QuizLoad { quiz: QuizDef },
     QuizGoto { index: usize },
     QuizNext,
@@ -180,12 +197,35 @@ impl Interactive {
         use InteractiveCommand::*;
         match cmd {
             CountdownStart { seconds, title, subtitle } => {
+                let total_ms = u64::from(seconds.min(24 * 3600)) * 1000;
                 self.countdown = Some(Countdown {
-                    ends_ms: now + u64::from(seconds.min(24 * 3600)) * 1000,
+                    ends_ms: now + total_ms,
                     title: title.trim().chars().take(80).collect(),
                     subtitle: subtitle.trim().chars().take(80).collect(),
+                    total_ms,
+                    paused_left_ms: None,
                 });
                 self.showing = Some(Showing::Countdown);
+            }
+            CountdownAdd { seconds } => {
+                let c = self.countdown.as_mut().ok_or("nenhuma contagem aberta")?;
+                let delta = i64::from(seconds) * 1000;
+                let left = (c.left_ms(now) as i64 + delta).clamp(0, 24 * 3600 * 1000) as u64;
+                match c.paused_left_ms.as_mut() {
+                    Some(p) => *p = left,
+                    None => c.ends_ms = now + left,
+                }
+                c.total_ms = ((c.total_ms as i64 + delta).max(0) as u64).max(left);
+            }
+            CountdownPause { paused } => {
+                let c = self.countdown.as_mut().ok_or("nenhuma contagem aberta")?;
+                if paused {
+                    if c.paused_left_ms.is_none() {
+                        c.paused_left_ms = Some(c.left_ms(now));
+                    }
+                } else if let Some(left) = c.paused_left_ms.take() {
+                    c.ends_ms = now + left;
+                }
             }
             QuizLoad { quiz } => {
                 if quiz.questions.is_empty() {
@@ -350,6 +390,21 @@ mod tests {
             .unwrap();
         assert_eq!(it.countdown.as_ref().unwrap().ends_ms, 601_000);
         assert_eq!(it.showing, Some(Showing::Countdown));
+
+        // Pausada, o tempo não anda; +1 min e −1 min mexem no que falta.
+        let left = |it: &Interactive, now| it.countdown.as_ref().unwrap().left_ms(now);
+        it.apply(InteractiveCommand::CountdownPause { paused: true }, 101_000).unwrap();
+        assert_eq!(left(&it, 500_000), 500_000);
+        it.apply(InteractiveCommand::CountdownAdd { seconds: 60 }, 200_000).unwrap();
+        assert_eq!(left(&it, 300_000), 560_000);
+        assert_eq!(it.countdown.as_ref().unwrap().total_ms, 660_000);
+        it.apply(InteractiveCommand::CountdownPause { paused: false }, 300_000).unwrap();
+        assert_eq!(left(&it, 310_000), 550_000);
+        it.apply(InteractiveCommand::CountdownAdd { seconds: -600 }, 310_000).unwrap();
+        assert_eq!(left(&it, 310_000), 0, "não fica negativa");
+        // Contagem salva antes dos campos novos continua abrindo.
+        let old: Countdown = serde_json::from_str(r#"{"ends_ms":5,"title":"x"}"#).unwrap();
+        assert_eq!((old.total_ms, old.paused_left_ms), (0, None));
         it.apply(InteractiveCommand::InteractiveShow { what: None }, 0).unwrap();
         assert_eq!(it.showing, None);
     }

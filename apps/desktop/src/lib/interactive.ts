@@ -1,7 +1,18 @@
 // Interativos (contagem, quiz, sorteio): tipos iguais ao núcleo
 // (crates/lumen-core/src/interactive.rs) e a mesma lógica para a demonstração.
 export type Showing = "countdown" | "quiz" | "raffle";
-export type Countdown = { ends_ms: number; title: string; subtitle: string };
+export type Countdown = {
+  ends_ms: number;
+  title: string;
+  subtitle: string;
+  /** Duração total (barra e "Recomeçar"); 0 nas antigas. */
+  total_ms?: number;
+  /** Pausada: quanto faltava ao pausar. */
+  paused_left_ms?: number | null;
+};
+
+/** Quanto falta na contagem (igual a `Countdown::left_ms` do núcleo). */
+export const countdownLeft = (c: Countdown, now: number) => c.paused_left_ms ?? Math.max(0, c.ends_ms - now);
 export type Question = { text: string; options: string[]; correct: number };
 export type QuizDef = { title: string; questions: Question[]; seconds: number };
 export type Vote = { option: number; at_ms: number };
@@ -20,6 +31,8 @@ export type Interactive = { showing: Showing | null; countdown: Countdown | null
 
 export type InteractiveCommand =
   | { type: "countdown_start"; seconds: number; title: string; subtitle?: string }
+  | { type: "countdown_add"; seconds: number }
+  | { type: "countdown_pause"; paused: boolean }
   | { type: "quiz_load"; quiz: QuizDef }
   | { type: "quiz_goto"; index: number }
   | { type: "quiz_next" }
@@ -70,10 +83,31 @@ export function applyInteractive(it: Interactive, cmd: { type: string } & Record
     return it.quiz;
   };
   switch (c.type) {
-    case "countdown_start":
-      it.countdown = { ends_ms: now + Math.min(86400, c.seconds) * 1000, title: c.title.trim(), subtitle: (c.subtitle ?? "").trim() };
+    case "countdown_start": {
+      const total = Math.min(86400, c.seconds) * 1000;
+      it.countdown = { ends_ms: now + total, title: c.title.trim(), subtitle: (c.subtitle ?? "").trim(), total_ms: total };
       it.showing = "countdown";
       return true;
+    }
+    case "countdown_add": {
+      const cd = it.countdown;
+      if (!cd) throw new Error("nenhuma contagem aberta");
+      const left = Math.min(86400000, Math.max(0, countdownLeft(cd, now) + c.seconds * 1000));
+      if (cd.paused_left_ms != null) cd.paused_left_ms = left;
+      else cd.ends_ms = now + left;
+      cd.total_ms = Math.max(left, Math.max(0, (cd.total_ms ?? 0) + c.seconds * 1000));
+      return true;
+    }
+    case "countdown_pause": {
+      const cd = it.countdown;
+      if (!cd) throw new Error("nenhuma contagem aberta");
+      if (c.paused) cd.paused_left_ms ??= countdownLeft(cd, now);
+      else if (cd.paused_left_ms != null) {
+        cd.ends_ms = now + cd.paused_left_ms;
+        cd.paused_left_ms = null;
+      }
+      return true;
+    }
     case "quiz_load":
       if (!c.quiz.questions.length) throw new Error("o quiz precisa de pelo menos uma pergunta");
       for (const q of c.quiz.questions)

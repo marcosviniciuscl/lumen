@@ -1,7 +1,7 @@
 <script lang="ts">
   // Coluna da direita: ao vivo, próximo, transição, pregação e aviso rápido.
   // A ordem das camadas (pilha) não aparece: o último colocado fica por cima.
-  // Clicar no monitor abre a tela Ao vivo (onde este painel some).
+  // Fica ao lado de todas as telas, inclusive a Ao vivo. Clicar no monitor abre a tela Ao vivo.
   import { live } from "../live.svelte";
   import { onMount } from "svelte";
   import { api, onMedia, type MediaItem } from "../api";

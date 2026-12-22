@@ -25,12 +25,28 @@ Leia antes o `AGENTS.md` (regras, estrutura, comandos).
   capítulo 1; clicar no capítulo abre aquele. O capítulo no ar ganha uma bolinha vermelha. Em telas
   estreitas a lista de livros some (digitar continua funcionando). A versão continua numa lista de
   escolha, e não em botões como na prancha, porque pode haver muitas versões importadas.
-- **Ao vivo: esperando o usuário aprovar as pranchas 16a a 16d no Penpot** (à direita da 02): o
-  centro muda conforme o que está no ar (Bíblia em lista, música em cartões, vídeo com linha do
-  tempo, apresentação, imagem, texto, contagem, quiz, sorteio, câmera, nada no ar, tela preta), com
-  "Projetar de novo" embaixo. A versão que está no código (`LiveView.svelte`) o usuário achou
-  confusa; refazer seguindo as pranchas depois da aprovação, exportar os PNGs para `docs/design` e
-  pôr a 16 na lista de pranchas do `AGENTS.md`.
+- **Ao vivo refeita pelas pranchas 16a a 16d** (`LiveView.svelte` + `components/live/`): cabeçalho
+  (tipo, título, informações, "Abrir na…", "Tirar do ar"), "Projetar de novo" embaixo e o painel da
+  direita ao lado (agora visível também no Ao vivo). O centro segue o que está por cima no telão
+  (`onair.ts`): Bíblia em lista (versões em botões, capítulo anterior/próximo só abre a lista),
+  música/texto/apresentação em cartões, vídeo com linha do tempo (quadros tirados do próprio vídeo),
+  imagem, contagem, quiz, sorteio, câmera, nada no ar e Limpar/Fundo/Logo/Preto ("Voltar para…").
+  Vídeo que terminou e sumiu do telão: o centro passa para o que está embaixo.
+- **Contagem com pausa e ±1 min** (comandos `countdown_pause` e `countdown_add`, no núcleo, no
+  telão web, no nativo e na demonstração).
+- **Diferente da prancha:** "Ao terminar" do vídeo tem *Tirar do ar*, *Parar no fim* e *Repetir*
+  (a prancha tem "Voltar ao fundo", que não existe no programa; "Parar no fim" é a opção que já
+  existia em Configurações › Vídeos e imagens e vale para todos os vídeos). Com mais de 6 versões
+  da Bíblia, a troca de versão vira lista de escolha. Tempos no formato do programa (0:42).
+- **Esperando aprovação:** a linha "Também no ar" da 16c (o que fica embaixo do que está por cima)
+  ficou de fora, porque mostra a ordem das camadas ao operador.
+
+Conferir no programa instalado (`npx tauri dev`):
+
+- Linha do tempo do vídeo no WebKitGTK (os quadros são tirados com um `<video>` escondido) e com um
+  vídeo grande (1080p, vários minutos).
+- "Som sai em" do vídeo trocando o aparelho com o vídeo tocando.
+- Contagem pausada num telão nativo (o número fica parado) e no celular como tela.
 
 ## Celular como tela e botões menores no app (21/12/2026, à noite)
 

@@ -107,6 +107,10 @@ pub enum Command {
         #[serde(default)]
         subtitle: String,
     },
+    /// Soma (ou tira) segundos da contagem.
+    CountdownAdd { seconds: i32 },
+    /// Pausa ou continua a contagem.
+    CountdownPause { paused: bool },
     QuizLoad { quiz: crate::interactive::QuizDef },
     QuizGoto { index: usize },
     QuizNext,
@@ -1061,6 +1065,8 @@ fn apply_to_state(s: &mut LiveState, cmd: Command, new_item: Option<ServiceItem>
         }
         Command::SetSpeaker { name } => s.scene_set.speaker = name.trim().chars().take(60).collect(),
         Command::CountdownStart { .. }
+        | Command::CountdownAdd { .. }
+        | Command::CountdownPause { .. }
         | Command::QuizLoad { .. }
         | Command::QuizGoto { .. }
         | Command::QuizNext
@@ -1072,6 +1078,8 @@ fn apply_to_state(s: &mut LiveState, cmd: Command, new_item: Option<ServiceItem>
             use crate::interactive::InteractiveCommand as I;
             let c = match cmd {
                 Command::CountdownStart { seconds, title, subtitle } => I::CountdownStart { seconds, title, subtitle },
+                Command::CountdownAdd { seconds } => I::CountdownAdd { seconds },
+                Command::CountdownPause { paused } => I::CountdownPause { paused },
                 Command::QuizLoad { quiz } => I::QuizLoad { quiz },
                 Command::QuizGoto { index } => I::QuizGoto { index },
                 Command::QuizNext => I::QuizNext,
