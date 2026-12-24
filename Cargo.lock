@@ -2595,7 +2595,7 @@ checksum = "5d15f86d12da44cd8d4ec3c73984537eb7f4cadcb9776a575a0a8a05ca11005c"
 
 [[package]]
 name = "lumen-core"
-version = "0.1.0"
+version = "0.2.0"
 dependencies = [
  "flate2",
  "rusqlite",
@@ -2610,7 +2610,7 @@ dependencies = [
 
 [[package]]
 name = "lumen-desktop"
-version = "0.1.0"
+version = "0.2.0"
 dependencies = [
  "chrono",
  "dbus",
@@ -2642,14 +2642,14 @@ dependencies = [
 
 [[package]]
 name = "lumen-frames"
-version = "0.1.0"
+version = "0.2.0"
 dependencies = [
  "image",
 ]
 
 [[package]]
 name = "lumen-render"
-version = "0.1.0"
+version = "0.2.0"
 dependencies = [
  "anyhow",
  "bytemuck",
@@ -2670,7 +2670,7 @@ dependencies = [
 
 [[package]]
 name = "lumen-server"
-version = "0.1.0"
+version = "0.2.0"
 dependencies = [
  "anyhow",
  "axum",

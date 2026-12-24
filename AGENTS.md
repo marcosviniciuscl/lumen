@@ -441,8 +441,9 @@ Launcher no desenvolvimento (no `tauri dev` ele não entra): compile os dois e a
 
 Atualização automática: a chave é criada uma vez com `scripts/chave-atualizacao.sh` (a secreta fica
 fora do repositório e vai para o segredo `LUMEN_UPDATE_KEY` do GitHub; a pública, para
-`src-tauri/chave-atualizacao.pub`). Ao publicar uma tag `v*` (igual à versão do `tauri.conf.json` e
-do `Cargo.toml`), o workflow assina o JSON (`scripts/assinar-atualizacao.sh`) e publica a versão em
+`src-tauri/chave-atualizacao.pub`). Ao publicar uma tag `v*` anotada (igual à versão do `tauri.conf.json`,
+do `Cargo.toml` e do `package.json`; a mensagem da tag é o "o que mudou" que o Lumen mostra), o
+workflow assina o JSON (`scripts/assinar-atualizacao.sh`) e publica a versão em
 Releases.
 
 Variáveis úteis no app: `LUMEN_OPEN_SCREENS=main,retorno` abre telas ao iniciar (com um monitor só,
