@@ -63,7 +63,7 @@ pub struct StreamConfig {
 }
 
 #[derive(Default)]
-pub struct Streaming(Mutex<Option<(Child, u64)>>);
+pub struct Streaming(Mutex<Option<(Child, u64)>>, Mutex<Option<String>>);
 
 #[derive(Serialize)]
 pub struct StreamStatus {
@@ -137,39 +137,69 @@ pub fn stream_start(app: AppHandle, st: State<Streaming>, cfg: StreamConfig) -> 
         }
     })?;
     *slot = Some((child, now_ms()));
-    Ok(())
-}
-
-#[tauri::command]
-pub fn stream_stop(st: State<Streaming>) -> CmdResult<()> {
-    if let Some((mut c, _)) = st.0.lock().map_err(err)?.take() {
-        let _ = c.kill();
-        let _ = c.wait();
-    }
-    Ok(())
-}
-
-#[tauri::command]
-pub fn stream_status(st: State<Streaming>) -> StreamStatus {
-    let mut slot = match st.0.lock() {
-        Ok(s) => s,
-        Err(e) => return StreamStatus { running: false, since_ms: None, error: Some(e.to_string()) },
-    };
-    let Some((child, since)) = slot.as_mut() else { return StreamStatus { running: false, since_ms: None, error: None } };
-    match child.try_wait() {
-        Ok(None) => StreamStatus { running: true, since_ms: Some(*since), error: None },
-        _ => {
-            // Parou sozinho (rede caiu, chave errada…): conta o porquê.
-            let mut msg = String::new();
-            if let Some(mut e) = child.stderr.take() {
-                use std::io::Read;
-                let _ = e.read_to_string(&mut msg);
-            }
-            *slot = None;
-            let last = msg.lines().rev().find(|l| !l.trim().is_empty()).unwrap_or("o ffmpeg parou").to_string();
-            StreamStatus { running: false, since_ms: None, error: Some(last) }
+    drop(slot);
+    *st.1.lock().map_err(err)? = None;
+    crate::notices::add(&app, crate::notices::Level::Ok, "stream", "Transmissão começou", "", false);
+    // Confere sozinho se caiu (a tela Transmissão pode nem estar aberta).
+    let handle = app.clone();
+    std::thread::spawn(move || loop {
+        std::thread::sleep(std::time::Duration::from_secs(2));
+        let Some(st) = handle.try_state::<Streaming>() else { break };
+        if !check(&handle, &st) {
+            break;
         }
+    });
+    Ok(())
+}
+
+#[tauri::command]
+pub fn stream_stop(app: AppHandle, st: State<Streaming>) -> CmdResult<()> {
+    if stop(&st)? {
+        crate::notices::add(&app, crate::notices::Level::Info, "stream", "Transmissão encerrada", "", false);
     }
+    Ok(())
+}
+
+/// Para o ffmpeg; `true` se estava transmitindo.
+fn stop(st: &Streaming) -> CmdResult<bool> {
+    let Some((mut c, _)) = st.0.lock().map_err(err)?.take() else { return Ok(false) };
+    let _ = c.kill();
+    let _ = c.wait();
+    Ok(true)
+}
+
+#[tauri::command]
+pub fn stream_status(app: AppHandle, st: State<Streaming>) -> StreamStatus {
+    if !check(&app, &st) {
+        // Caiu: o motivo fica para a tela Transmissão mostrar uma vez.
+        let error = st.1.lock().ok().and_then(|mut e| e.take());
+        return StreamStatus { running: false, since_ms: None, error };
+    }
+    let since = st.0.lock().ok().and_then(|s| s.as_ref().map(|(_, t)| *t));
+    StreamStatus { running: true, since_ms: since, error: None }
+}
+
+/// `true` se está transmitindo. Se o ffmpeg parou sozinho, guarda o porquê e avisa.
+fn check(app: &AppHandle, st: &Streaming) -> bool {
+    let Ok(mut slot) = st.0.lock() else { return false };
+    let Some((child, _)) = slot.as_mut() else { return false };
+    if let Ok(None) = child.try_wait() {
+        return true;
+    }
+    // Parou sozinho (rede caiu, chave errada…): conta o porquê.
+    let mut msg = String::new();
+    if let Some(mut e) = child.stderr.take() {
+        use std::io::Read;
+        let _ = e.read_to_string(&mut msg);
+    }
+    *slot = None;
+    drop(slot);
+    let last = msg.lines().rev().find(|l| !l.trim().is_empty()).unwrap_or("o ffmpeg parou").to_string();
+    crate::notices::add(app, crate::notices::Level::Error, "stream", "A transmissão caiu", &last, true);
+    if let Ok(mut e) = st.1.lock() {
+        *e = Some(last);
+    }
+    false
 }
 
 /// O NDI precisa do NDI Runtime (gratuito, da Vizrt) instalado.
@@ -188,7 +218,7 @@ pub fn ndi_runtime() -> bool {
 /// Para a transmissão ao fechar o programa.
 pub fn stop_all(app: &AppHandle) {
     if let Some(st) = app.try_state::<Streaming>() {
-        let _ = stream_stop(st);
+        let _ = stop(&st);
     }
 }
 

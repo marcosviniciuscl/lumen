@@ -2,8 +2,9 @@
 //! retorno…) montam a imagem a partir de camadas (câmeras, projeção,
 //! legenda, nome do pregador, logo).
 //!
-//! - As cenas usam **vagas** de câmera ("câmera principal", "câmera 2"…), não
-//!   câmeras fixas: trocar a câmera de uma vaga muda todas as cenas que a usam.
+//! - Uma camada de câmera mostra uma **fonte fixa** (`source`: celular, webcam,
+//!   tela, janela, página…, qualquer uma) ou uma **vaga** ("câmera principal",
+//!   "câmera 2"…): trocar a câmera de uma vaga muda todas as cenas que a usam.
 //! - Cada saída tem a sua **prévia** e o seu **ar** (como numa mesa de corte):
 //!   monta na prévia e manda ao ar com corte seco ou transição.
 //! - Uma cena pode entrar sozinha numa saída quando algo é projetado
@@ -20,8 +21,14 @@ const MAX_LAYERS: usize = 16;
 #[derive(Debug, Clone, PartialEq, Serialize, Deserialize)]
 #[serde(tag = "type", rename_all = "snake_case")]
 pub enum LayerKind {
-    /// Câmera da vaga `slot` (0 = principal).
-    Camera { slot: u8 },
+    /// Câmera: a fonte `source` (id da câmera) ou, sem ela, a câmera da vaga
+    /// `slot` (0 = principal).
+    Camera {
+        #[serde(default)]
+        slot: u8,
+        #[serde(default, skip_serializing_if = "Option::is_none")]
+        source: Option<String>,
+    },
     /// O que o telão mostra (letra, Bíblia, mídia).
     Projection,
     /// Faixa com a letra/versículo no ar (lower third).
@@ -219,7 +226,7 @@ fn rounded(mut l: Layer, radius: u16, shadow: Strength) -> Layer {
 
 /// Modelos que já vêm no Lumen.
 pub fn templates() -> Vec<SceneDef> {
-    let cam = |slot| LayerKind::Camera { slot };
+    let cam = |slot| LayerKind::Camera { slot, source: None };
     let def = |id: &str, name: &str, layers: Vec<Layer>| SceneDef {
         id: id.into(),
         name: name.into(),
@@ -290,8 +297,11 @@ impl SceneSet {
             l.h = l.h.clamp(1.0, 200.0);
             l.radius = l.radius.min(540);
             l.enter_ms = l.enter_ms.min(3000);
-            if let LayerKind::Camera { slot } = &mut l.kind {
+            if let LayerKind::Camera { slot, source } = &mut l.kind {
                 *slot = (*slot).min(SLOTS as u8 - 1);
+                if source.as_ref().is_some_and(|x| x.trim().is_empty() || x.len() > 200) {
+                    *source = None;
+                }
             }
         }
         scene.auto.dedup();
@@ -320,6 +330,15 @@ impl SceneSet {
         true
     }
 
+    /// Câmera que uma camada mostra: a fonte fixa ou a da vaga.
+    pub fn camera_of<'a>(&'a self, kind: &'a LayerKind) -> Option<&'a str> {
+        match kind {
+            LayerKind::Camera { source: Some(id), .. } => Some(id),
+            LayerKind::Camera { slot, .. } => self.slots.get(*slot as usize)?.as_deref(),
+            _ => None,
+        }
+    }
+
     /// Corrige dados antigos/estranhos ao carregar.
     pub fn sane(mut self) -> Self {
         self.slots.resize(SLOTS, None);
@@ -328,6 +347,30 @@ impl SceneSet {
         }
         self
     }
+}
+
+/// Câmeras que aparecem agora em alguma saída: a do nível 1 (se o telão
+/// mostra a mídia) e as das cenas no ar das saídas `scene_outputs`. Uma página
+/// do navegador só toca o som enquanto está aqui, como no OBS.
+pub fn cameras_on_air(s: &crate::model::LiveState, scene_outputs: &[String]) -> Vec<String> {
+    use crate::model::OutputMode;
+    let mut out = Vec::new();
+    if let Some(id) = &s.live_camera {
+        if matches!(s.mode, OutputMode::Normal | OutputMode::Clear) {
+            out.push(id.clone());
+        }
+    }
+    for b in s.buses.iter().filter(|b| scene_outputs.contains(&b.output)) {
+        let Some(sc) = s.scene_set.get(&b.program) else { continue };
+        for l in sc.layers.iter().filter(|l| l.visible) {
+            if let Some(id) = s.scene_set.camera_of(&l.kind) {
+                if !out.iter().any(|x| x == id) {
+                    out.push(id.to_string());
+                }
+            }
+        }
+    }
+    out
 }
 
 #[cfg(test)]
@@ -365,13 +408,13 @@ mod tests {
         let mut s = set.get("pastor").unwrap().clone();
         s.name = "  Pastor grande  ".into();
         s.layers[0].w = 9999.0;
-        s.layers[0].kind = LayerKind::Camera { slot: 9 };
+        s.layers[0].kind = LayerKind::Camera { slot: 9, source: Some(" ".into()) };
         s.auto.push(Auto { on: Trigger::Bible, output: "fora".into() });
         set.save(s).unwrap();
         let got = set.get("pastor").unwrap();
         assert_eq!(got.name, "Pastor grande");
         assert_eq!(got.layers[0].w, 200.0);
-        assert_eq!(got.layers[0].kind, LayerKind::Camera { slot: 2 });
+        assert_eq!(got.layers[0].kind, LayerKind::Camera { slot: 2, source: None });
         assert_eq!(set.auto_for(Trigger::Bible), vec![("fora".to_string(), "pastor".to_string())]);
 
         assert!(set.restore("pastor"));
@@ -385,11 +428,43 @@ mod tests {
 
     #[test]
     fn layer_json_is_flat() {
-        let l = layer("c", LayerKind::Camera { slot: 1 }, 0.0, 0.0, 50.0, 50.0);
+        let l = layer("c", LayerKind::Camera { slot: 1, source: None }, 0.0, 0.0, 50.0, 50.0);
         let j = serde_json::to_value(&l).unwrap();
         assert_eq!(j["type"], "camera");
         assert_eq!(j["slot"], 1);
+        assert!(j.get("source").is_none(), "sem fonte fixa, nem aparece no JSON");
+        let fixed: Layer = serde_json::from_value(serde_json::json!({"id":"c","type":"camera","source":"pc-tela-0","x":0,"y":0,"w":50,"h":50})).unwrap();
+        assert_eq!(fixed.kind, LayerKind::Camera { slot: 0, source: Some("pc-tela-0".into()) });
         let back: Layer = serde_json::from_value(serde_json::json!({"id":"p","type":"projection","x":0,"y":0,"w":100,"h":100})).unwrap();
         assert!(back.visible && back.enter_ms == 400);
+    }
+
+    #[test]
+    fn cameras_on_air_follow_the_scene_and_the_screen() {
+        use crate::model::{LiveState, OutputMode};
+        let mut s = LiveState::default();
+        s.scene_set.slots[0] = Some("cel".into());
+        let mut web = layer("web", LayerKind::Camera { slot: 0, source: Some("pc-web-1".into()) }, 0.0, 0.0, 30.0, 30.0);
+        let mut sc = s.scene_set.get("pastor").unwrap().clone();
+        sc.layers.push(web.clone());
+        s.scene_set.save(sc).unwrap();
+        s.buses.push(Bus { output: "fora".into(), program: "pastor".into(), preview: "logo".into(), transition_ms: 0, last_ms: 0 });
+        let outs = vec!["fora".to_string()];
+        assert_eq!(cameras_on_air(&s, &outs), vec!["cel".to_string(), "pc-web-1".to_string()]);
+        assert!(cameras_on_air(&s, &[]).is_empty(), "saída que não segue as cenas não conta");
+        // Trocou a cena: a página saiu do ar.
+        s.buses[0].program = "logo".into();
+        assert!(cameras_on_air(&s, &outs).is_empty());
+        // Camada escondida não conta.
+        web.visible = false;
+        let mut sc = s.scene_set.get("logo").unwrap().clone();
+        sc.layers.push(web);
+        s.scene_set.save(sc).unwrap();
+        assert!(cameras_on_air(&s, &outs).is_empty());
+        // Câmera no telão (nível 1), menos com o telão no logo ou no preto.
+        s.live_camera = Some("pc-web-2".into());
+        assert_eq!(cameras_on_air(&s, &outs), vec!["pc-web-2".to_string()]);
+        s.mode = OutputMode::Logo;
+        assert!(cameras_on_air(&s, &outs).is_empty());
     }
 }

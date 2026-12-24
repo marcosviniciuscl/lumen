@@ -40,6 +40,14 @@
   color-scheme: light;
 }
 
+/* Janela do operador sem a moldura do sistema (WindowControls): uma borda fina
+   marca a beira da janela; maximizada, some. */
+html.frameless:not(.win-max) body::after {
+  content: ""; position: fixed; inset: 0; z-index: 2147483646; pointer-events: none;
+  border: 1px solid rgba(255, 255, 255, 0.1);
+}
+html.frameless[data-theme="light"]:not(.win-max) body::after { border-color: rgba(0, 0, 0, 0.16); }
+
 * { box-sizing: border-box; }
 html, body, #app { margin: 0; height: 100%; overflow: hidden; }
 button, input, select, textarea { font: inherit; color: inherit; }

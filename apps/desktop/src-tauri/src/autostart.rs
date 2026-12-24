@@ -22,7 +22,7 @@ fn exe() -> Result<String, String> {
 mod sys {
     use std::path::PathBuf;
 
-    fn file() -> Option<PathBuf> {
+    pub fn file() -> Option<PathBuf> {
         let base = std::env::var_os("XDG_CONFIG_HOME")
             .map(PathBuf::from)
             .filter(|p| p.is_absolute())
@@ -113,6 +113,19 @@ pub fn enabled() -> bool {
 
 pub fn set(on: bool) -> Result<(), String> {
     sys::set(on)
+}
+
+/// O programa mudou de lugar (o AppImage foi instalado): se abre ao ligar o
+/// computador, passa a abrir o novo.
+pub fn repoint(path: &str) {
+    #[cfg(target_os = "linux")]
+    if enabled() && !path.is_empty() {
+        if let Some(f) = sys::file() {
+            let _ = std::fs::write(f, sys::entry(path));
+        }
+    }
+    #[cfg(not(target_os = "linux"))]
+    let _ = path;
 }
 
 #[tauri::command]

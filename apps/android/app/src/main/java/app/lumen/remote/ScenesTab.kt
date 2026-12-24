@@ -123,7 +123,7 @@ fun ScenesTab(client: LumenClient, s: LiveState) {
                     Text("toque para ver grande", color = C.dim, fontSize = 13.sp)
                 }
                 val onAir = s.scene(bus.program)?.layers.orEmpty().filter { it.visible && it.type == "camera" }
-                    .mapNotNull { s.sceneSet.slots.getOrNull(it.slot) }
+                    .mapNotNull { s.sceneSet.cameraOf(it) }
                 Row(Modifier.horizontalScroll(rememberScrollState()).padding(horizontal = 16.dp), horizontalArrangement = Arrangement.spacedBy(10.dp)) {
                     s.cameras.forEach { c ->
                         val air = c.id in onAir
@@ -242,7 +242,7 @@ fun SceneThumb(client: LumenClient, s: LiveState, sc: SceneDef?, modifier: Modif
                         }
                     }
                     "camera" -> {
-                        val id = s.sceneSet.slots.getOrNull(l.slot)?.takeIf { c -> s.cameras.any { it.id == c } }
+                        val id = s.sceneSet.cameraOf(l)?.takeIf { c -> s.cameras.any { it.id == c } }
                         if (id != null && live) CameraThumb(client, id, Modifier.fillMaxSize().graphicsLayer { if (l.mirror) scaleX = -1f })
                         else Box(
                             Modifier.fillMaxSize().background(Brush.verticalGradient(listOf(Color(0xFF3A2E1C), Color(0xFF14161D)))),
@@ -327,9 +327,10 @@ private fun detect(sc: SceneDef): String {
     }
 }
 
-private fun rebuild(sc: SceneDef, layout: String, withName: Boolean, withProj: Boolean, withLogo: Boolean): SceneDef {
-    val camSlot = sc.layers.firstOrNull { it.type == "camera" }?.slot ?: 0
-    val cam = { x: Float, y: Float, w: Float, h: Float, r: Int, sh: String -> layerOf("camera", "camera", x, y, w, h, r, sh).copy(slot = camSlot) }
+private fun rebuild(sc: SceneDef, layout: String, withName: Boolean, withProj: Boolean, withLogo: Boolean, source: String?): SceneDef {
+    val first = sc.layers.firstOrNull { it.type == "camera" }
+    val camSlot = first?.slot ?: 0
+    val cam = { x: Float, y: Float, w: Float, h: Float, r: Int, sh: String -> layerOf("camera", "camera", x, y, w, h, r, sh).copy(slot = camSlot, source = source) }
     val main = buildList {
         when (layout) {
             "full" -> {
@@ -353,7 +354,7 @@ private fun rebuild(sc: SceneDef, layout: String, withName: Boolean, withProj: B
         }
     }
     // Camadas que o ajuste rápido não mexe (legenda, outras câmeras) continuam.
-    val kept = sc.layers.filter { it.type == "caption" || (it.type == "camera" && it.slot != camSlot) }
+    val kept = sc.layers.filter { it.type == "caption" || (it.type == "camera" && (it.slot != camSlot || it.source != first?.source)) }
     val name = sc.layers.firstOrNull { it.type == "name" }
         ?: layerOf("nome", "name", if (layout == "side") 3.5f else 4f, if (layout == "side") 62f else 80f, 34f, 9f, enter = "slide_left")
     val logo = sc.layers.firstOrNull { it.type == "logo" && it.w < 50 } ?: layerOf("logo-canto", "logo", 88f, 4f, 9f, 16f)
@@ -368,8 +369,11 @@ private fun QuickAdjust(client: LumenClient, s: LiveState, sc: SceneDef, out: Ou
     var name by remember { mutableStateOf(sc.layers.any { it.type == "name" && it.visible }) }
     var proj by remember { mutableStateOf(sc.layers.any { it.type == "projection" && it.visible }) }
     var logo by remember { mutableStateOf(sc.layers.any { it.type == "logo" && it.visible && it.w < 50 }) }
-    val slot = sc.layers.firstOrNull { it.type == "camera" }?.slot ?: 0
-    var camera by remember { mutableStateOf(s.sceneSet.slots.getOrNull(slot)) }
+    val first = sc.layers.firstOrNull { it.type == "camera" }
+    val slot = first?.slot ?: 0
+    // Camada com fonte fixa: a escolha muda só esta cena; com vaga, muda a vaga.
+    val fixed = first?.source != null
+    var camera by remember { mutableStateOf(first?.let { s.sceneSet.cameraOf(it) } ?: s.sceneSet.slots.getOrNull(slot)) }
 
     ModalBottomSheet(onDismissRequest = onClose, sheetState = sheet, containerColor = C.s1) {
         Column(Modifier.verticalScroll(rememberScrollState()).padding(20.dp, 0.dp, 20.dp, 24.dp), verticalArrangement = Arrangement.spacedBy(12.dp)) {
@@ -391,7 +395,7 @@ private fun QuickAdjust(client: LumenClient, s: LiveState, sc: SceneDef, out: Ou
                 }
             }
             if (s.cameras.isNotEmpty()) {
-                SectionLabel("Câmera da vaga ${if (slot == 0) "principal" else "${slot + 1}"}", modifier = Modifier.padding(top = 8.dp))
+                SectionLabel(if (fixed) "Câmera desta cena" else "Câmera da vaga ${if (slot == 0) "principal" else "${slot + 1}"}", modifier = Modifier.padding(top = 8.dp))
                 Row(Modifier.horizontalScroll(rememberScrollState()), horizontalArrangement = Arrangement.spacedBy(10.dp)) {
                     s.cameras.forEach { c ->
                         val on = camera == c.id
@@ -420,8 +424,8 @@ private fun QuickAdjust(client: LumenClient, s: LiveState, sc: SceneDef, out: Ou
             Row(horizontalArrangement = Arrangement.spacedBy(10.dp), modifier = Modifier.padding(top = 4.dp)) {
                 FlatButton("Cancelar", Modifier.weight(0.7f).height(46.dp)) { onClose() }
                 FlatButton("Aplicar na prévia", Modifier.weight(1f).height(46.dp), primary = true) {
-                    if (camera != s.sceneSet.slots.getOrNull(slot)) client.send(cmd("set_camera_slot", "slot" to slot, "camera" to camera))
-                    val next = rebuild(sc, layout, name, proj, logo)
+                    if (!fixed && camera != s.sceneSet.slots.getOrNull(slot)) client.send(cmd("set_camera_slot", "slot" to slot, "camera" to camera))
+                    val next = rebuild(sc, layout, name, proj, logo, if (fixed) camera else null)
                     client.send(cmd("save_scene", "scene" to LumenJson.encodeToJsonElement(next)))
                     client.send(cmd("scene_preview", "output" to out.id, "scene" to sc.id))
                     onClose()

@@ -2,6 +2,183 @@
 
 Leia antes o `AGENTS.md` (regras, estrutura, comandos).
 
+## Instalação e atualização pelo launcher (23/12/2026)
+
+- **Instalar:** a pergunta saiu da janela do operador e foi para a janelinha de abertura (nada do
+  programa aparece atrás). Instalou: este Lumen fecha e abre o instalado (antes continuava o
+  arquivo baixado). Os dados nunca se perdem: ficam em `~/.local/share/app.lumen.desktop`, usados
+  por qualquer cópia.
+- **Abrir o AppImage baixado de novo:** igual ao instalado, abre o instalado e avisa ("Esta versão já
+  está instalada"); mais antigo, abre o instalado; mais novo (ou mesma versão, outro arquivo),
+  pergunta se atualiza, guardando a versão de antes e o banco, com volta automática.
+- **Atualização automática:** procura, botão Atualizar no cabeçalho, baixa só com o clique, confere
+  assinatura e SHA-256, entra ao abrir de novo ou em "Reiniciar agora", volta sozinha se a nova não
+  abrir em 2 min. 28 testes do launcher (servidor HTTP local, assinatura com a chave do RFC 8032 e
+  com o `openssl`, versão nova que abre, que cai e que trava).
+- **Chave criada (23/12/2026):** a pública está em `src-tauri/chave-atualizacao.pub`; a secreta, em
+  `~/.config/lumen/chave-atualizacao.pem` no computador do desenvolvedor (guardar uma cópia fora
+  dele) e no segredo `LUMEN_UPDATE_KEY` do GitHub. **Falta:** commit da chave pública e publicar
+  uma tag `v*` com a versão aumentada no `tauri.conf.json`, no `Cargo.toml` e no `package.json`. Só
+  os pacotes feitos depois disso procuram atualizações (os de antes não têm a chave).
+- **Falta conferir no programa de verdade:** a pergunta na janelinha (AppImage solto), "Agora não"
+  mostrando a janela, a troca para o instalado, o aviso de "já está instalada", e uma atualização
+  inteira (duas tags publicadas, ou `LUMEN_UPDATE_URL` apontando para um servidor local com um
+  build de depuração e `LUMEN_UPDATE_KEY`).
+- Windows: nada disso ainda (o launcher não entra lá). O .deb atualiza pelo apt, não por aqui.
+- Não está no Penpot: janelinha com a pergunta, botão e painel Atualizar, cartão Programa.
+
+## Notificações e launcher (23/12/2026)
+
+- **Notificações:** sino no cabeçalho com o painel (celular que conecta, sai, pareia ou erra o PIN;
+  tela pela rede; mídia do celular; telão na versão web; transmissão; erros; quedas). Conferido no
+  navegador (modo demonstração) e com testes no Rust (servidor, repetição, guardar). Falta ver no
+  programa de verdade com um celular conectando. Não está no Penpot.
+- **Launcher** (`src/bin/lumen-launcher.rs`): reabre o Lumen se ele cair ou travar, com os telões
+  que estavam abertos, grava o relatório e avisa nas notificações; 3 quedas em 5 min: para e
+  pergunta. AppImage solto: oferece instalar (pasta pessoal + atalho no menu com o ícone) e
+  remover em Configurações › Geral. Testado com testes automáticos (instalar, remover, atalho da
+  pessoa intocado, reabrir após queda, parar após 3). **Falta conferir num AppImage de verdade**
+  (`npx tauri build --bundles appimage`): oferta, atalho e ícone no dock do GNOME, queda de verdade
+  (ex.: `kill -SEGV` no `lumen-desktop`) e travamento.
+- No Windows o launcher vai junto no instalador, mas o Lumen ainda não passa a vez para ele (falta
+  testar lá; a caixa "tentar de novo" também não existe lá ainda).
+- O .deb fica para depois.
+- Limpar, Fundo, Logo e Preto saíram do cabeçalho (pedido do usuário): Ocultar e o "⋯" do painel
+  Ao vivo; a prancha 16a ainda tem os quatro no cabeçalho.
+
+## Janela sem a moldura do sistema (23/12/2026)
+
+- O cabeçalho do Lumen virou a barra da janela, com minimizar, maximizar e fechar
+  (`WindowControls.svelte`). Conferido no Linux (GNOME, X11) com cliques de verdade: arrastar pelo
+  cabeçalho, dois cliques para maximizar e voltar, os três botões, puxar a borda para mudar o
+  tamanho, fechar salvando o tamanho. Não está no Penpot.
+- Falta conferir: Windows e Wayland.
+
+## Logo novo: o amanhecer (23/12/2026)
+
+- Logo novo em todo lugar: ícones do programa (Linux e Windows), cabeçalho, assistente inicial,
+  favicon, abertura animada e Android (ícone e tela de conectar; versão 0.9.3). Ainda não está no
+  Penpot (prancha 00 tem o sol antigo).
+- Falta conferir: o ícone no menu do sistema depois de instalar o .deb/AppImage, e no Windows.
+
+## Tela de abertura e tamanho da janela (23/12/2026)
+
+- A janela do operador volta com o tamanho, o lugar e o "maximizada" da última vez
+  (`src-tauri/src/main_window.rs`). Conferido no Linux (X11): mudar o tamanho, fechar e abrir;
+  maximizar, fechar e abrir (volta maximizada e, ao tirar do maximizado, volta ao tamanho de antes).
+- Tela de abertura: uma janelinha de 600×280 no meio da tela (`splash.html`) com o logo animado, a
+  lista do que está carregando (programa, tela, configurações, culto, mídia) e a barra; a janela do
+  programa carrega escondida e aparece inteira quando fica pronta. Não existe no Penpot.
+- Falta conferir no programa de verdade a janelinha de abertura (visual conferido só no navegador):
+  que ela aparece logo, que os ✓ chegam e que some quando o programa abre.
+- Falta conferir: Windows (WebView2) e Wayland (lá o sistema não diz a posição; só o tamanho volta).
+
+## Vídeo engasgando no monitor do operador (23/12/2026)
+
+- O usuário mandou uma gravação: o vídeo no monitor "Ao vivo" parecia voltar. Medido quadro a
+  quadro contra o arquivo: a cada 15 quadros aparecia um de 0,47 s antes. A causa era o
+  decodificador da NVIDIA no GStreamer (nvcodec), escolhido pela WebView num notebook com Intel +
+  NVIDIA. Desligando só ele (`GST_PLUGIN_FEATURE_RANK` em `main.rs`), o defeito sumiu: o vídeo
+  HEVC 1080×1920 e o H.264 de 60 quadros a 28 Mbps tocaram sem nenhum quadro velho no Lumen de
+  verdade. O telão nativo (libmpv) não tinha o defeito.
+- Achado no caminho e corrigido: os quadrinhos da "Linha do tempo" (Ao vivo) e as miniaturas dos
+  vídeos na Mídia saíam pretos com qualquer decodificador. O WebKitGTK não desenha um `<video>`
+  fora da página; agora ele entra na página com 2 px (`frameVideo` em `src/lib/media.ts`). Ao
+  abrir, o Lumen refaz uma vez as miniaturas pretas ou que faltam (`repairVideoThumbs`, com
+  `black_video_thumbs` no Rust). Conferido no Lumen de verdade: as 4 miniaturas da Mídia do
+  usuário voltaram e a linha do tempo mostra os 8 quadros. Falta ver no Windows (WebView2), onde
+  o vídeo na página não deve mudar nada.
+
+## Fontes que voltam sozinhas (22/12/2026, noite)
+
+- Como no OBS, as fontes deste computador ligadas (tela, janela, página do navegador, webcam)
+  ficam guardadas e voltam sozinhas ao abrir o Lumen. Só sai da lista quem o operador desliga
+  ("Desligar" no cartão, ou "Esquecer").
+- A janela ganhou um id que não muda: vem do programa (`pc-janela-google-chrome`), não do número
+  da janela no sistema. Fechou o programa: a fonte espera; abriu de novo, ela volta em até 3 s e
+  as cenas que a usam continuam funcionando. A janela é achada pelo mesmo título; se o título
+  mudou (navegador trocando de aba), pela janela do mesmo programa que não está minimizada.
+- Na tela Cenas, a fonte guardada que ainda não voltou aparece com "esperando a janela abrir
+  (volta sozinha)", "a câmera não abriu" ou "a página não abriu", com **Tentar de novo** e
+  **Esquecer**. No editor de cena, a camada mostra o nome dela e "esperando voltar".
+- Testado no programa de verdade (dados separados, `XDG_DATA_HOME`): tela e janela voltaram ao
+  abrir, a janela com outro título foi achada pelo programa, e a janela fechada e aberta de novo
+  voltou em 3 s com o mesmo id. O código do Windows (nome do .exe) compila sem avisos, mas não foi
+  rodado num Windows.
+- Falta conferir: webcam e página voltando ao abrir (o caminho é o mesmo do botão Ligar); uma
+  fonte de janela antiga (`pc-janela-<número>`) numa cena salva antes desta versão precisa ser
+  escolhida de novo uma vez.
+
+## Fontes como no OBS, mixer e editor de cena (22/12/2026, à noite)
+
+- **Adicionar fonte** abre a lista de tipos (Celular, Webcam ou placa de captura, Tela inteira,
+  Janela, Navegador) e cada tipo abre uma janela para configurar (`AddSource.svelte`). Tela e
+  janela aparecem com miniatura (`screen_thumb`). A webcam também ganhou "Desligar" no cartão.
+- **Cena com qualquer fonte:** a camada de câmera pode ser uma fonte fixa (`source`) além das 3
+  vagas. No editor, *Adicionar* lista todas as fontes ligadas, e a camada tem a lista **Fonte**. Os
+  layouts rápidos mantêm a câmera escolhida. O app Android (0.9.2) entende e preserva a fonte fixa
+  no ajuste rápido.
+- **Som das páginas como no OBS:** só toca quando a página está no ar (cena no ar de uma saída que
+  segue as cenas, ou no telão); trocou de cena, fica muda, com uma descida de 250 ms. Volume de 0 a
+  100% salvo por página. Funciona em qualquer site e dentro de iframes (testado: áudio da página,
+  YouTube embutido, Vimeo embutido).
+- **Mixer de áudio** embaixo das fontes, na tela Cenas: vídeo do Lumen, música e cada página
+  ligada, com volume, mudo, "no ar / fora do ar" e a luz de "tocando som". A prévia da página
+  (Mexer na página e Ao vivo) tem o mesmo volume.
+- **Setas no editor de cena** só mexem a camada (não passam mais o slide); Enter/Espaço num botão do
+  editor também não mandam a prévia ao ar.
+- **Diferente do OBS:** o volume é em %, não em dB; não há medidor de nível (o Electron não dá o
+  nível do som); a janela de configurar não mostra a fonte ao vivo antes de adicionar (só a
+  miniatura).
+
+Falta conferir no `npx tauri dev`: a página trocando de som ao mudar de cena numa saída de cenas e
+ao pôr no telão; a miniatura das janelas; o ajuste rápido do celular numa cena com fonte fixa.
+
+A sugestão de lembrar as fontes e dar à janela um id fixo foi feita (seção acima).
+
+## Tela, janela e navegador nas fontes (22/12/2026)
+
+Cenas › Fontes › *Adicionar fonte* ganhou duas partes além de Câmera. As duas entram como mais uma
+câmera (`pc-tela-…`, `pc-janela-…`, `pc-web-…`): vaga nas cenas, Ao vivo, telão nativo e web,
+retornos e celular, sem nada a mais. Nada depende de programa instalado no computador.
+
+- **Tela ou janela deste computador** (`src-tauri/src/screencap.rs`): no Linux lê a imagem direto
+  do X11 (MIT-SHM; janelas pelo Composite, então podem ficar atrás de outras, mas não minimizadas);
+  no Windows, BitBlt (telas) e PrintWindow (janelas). O cursor nunca aparece. As janelas do próprio
+  Lumen ficam fora da lista. O JPEG sai do `crates/lumen-frames` (pacote à parte para sair otimizado
+  também no desenvolvimento): só codifica quando a imagem muda, em dois núcleos, em 1280×720
+  (1920×1080 no perfil completo; 15 quadros por segundo no leve). Medido aqui: uns 50 ms de
+  processador por quadro em 1080p.
+- **Navegador** (`src-tauri/src/browser.rs` + `src-tauri/browser/main.js`): o Electron 45.8.2 vai
+  junto do Lumen (`scripts/vendor-electron.sh`, conferido pelo SHA-256 oficial) e roda escondido,
+  sem janela, só enquanto alguma página está ligada. Cada página é desenhada fora da tela (1920×1080
+  a 30 quadros; 1280×720 a 15 no perfil leve) e os quadros JPEG chegam por TCP local. Páginas salvas
+  em `browser_sources`; cookies e logins dos sites em `<dados>/navegador`. "Mexer na página" (no
+  cartão da fonte) e o Ao vivo com a página no ar têm endereço, voltar/avançar/recarregar, **Só o
+  vídeo** (põe o maior vídeo da página em tela cheia dentro do quadro) e som. Clique, rodinha e
+  teclado na imagem vão para a página; as teclas não passam slide. Sites não podem usar câmera,
+  microfone nem localização.
+- **Som do navegador:** no Linux sai pelo aparelho de Configurações › Vídeos e imagens (`PULSE_SINK`
+  ao abrir o Electron; trocar o aparelho reabre as páginas sozinho). No Windows sai pelo aparelho
+  padrão do sistema.
+
+Testado: testes automáticos (captura real da tela e da janela; o Electron de verdade abrindo uma
+página e mandando quadros pelo código do Lumen; um vídeo do YouTube a 25–30 quadros por segundo
+com "Só o vídeo"), o código do Windows compilando para Windows, e a interface na demonstração.
+Falta conferir no `npx tauri dev`:
+
+- Ligar uma tela e uma janela (ex.: o Chrome com uma live) e pôr numa vaga de cena e no Ao vivo;
+  ver o uso do processador com vídeo tocando na janela.
+- Adicionar uma página (ex.: a live do YouTube), mexer nela pela prévia, "Só o vídeo", tirar o som.
+- Trocar o aparelho de som com uma página tocando.
+- Gerar o pacote (`npx tauri build --bundles deb,appimage`) e ver se o Electron abre de dentro do
+  AppImage (a proteção do Chromium pode não funcionar ali: o Lumen tenta de novo sem ela).
+- No Windows: captura de tela e de janela e o navegador.
+
+Ficou para depois: captura no Wayland (precisa do portal de captura do sistema; hoje aparece um aviso
+para entrar na sessão "GNOME no Xorg"); som do navegador no aparelho escolhido no Windows; bloqueio
+de anúncios do YouTube.
+
 ## Feito em 21/12/2026 (as 6 tarefas pedidas)
 
 1. **"Fundos" saiu do menu.** Fundo da Bíblia em Configurações › Bíblia: *Sem fundo* (preto liso)

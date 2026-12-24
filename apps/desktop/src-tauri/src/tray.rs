@@ -24,6 +24,7 @@ pub struct Tray {
 
 /// Traz a janela do operador de volta (escondida na bandeja ou minimizada).
 pub fn show_main(app: &AppHandle) {
+    crate::main_window::reveal(app);
     if let Some(w) = app.get_webview_window("main") {
         let _ = w.show();
         let _ = w.unminimize();

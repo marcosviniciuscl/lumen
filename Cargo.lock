@@ -2614,12 +2614,17 @@ version = "0.1.0"
 dependencies = [
  "chrono",
  "dbus",
+ "gtk",
+ "image",
+ "libc",
  "lumen-core",
+ "lumen-frames",
  "lumen-render",
  "lumen-server",
  "qrcode 0.14.1",
  "serde",
  "serde_json",
+ "soup3",
  "sysinfo",
  "tauri",
  "tauri-build",
@@ -2632,6 +2637,14 @@ dependencies = [
  "uuid",
  "windows 0.61.3",
  "winit",
+ "x11rb",
+]
+
+[[package]]
+name = "lumen-frames"
+version = "0.1.0"
+dependencies = [
+ "image",
 ]
 
 [[package]]

@@ -2,17 +2,23 @@
 #![cfg_attr(not(debug_assertions), windows_subsystem = "windows")]
 
 mod autostart;
+mod browser;
 mod debug;
 mod sound;
 mod capture;
 mod config;
 mod hardware;
+mod launch;
+mod launcher_link;
+mod main_window;
 mod media;
 mod midi;
 mod native;
+mod notices;
 mod present;
 mod stream;
 mod screens;
+mod screencap;
 mod tray;
 
 use lumen_core::perf::{self, PerfSettings, Recommendation};
@@ -279,6 +285,9 @@ async fn set_general(app: AppHandle, settings: GeneralSettings) -> CmdResult<()>
     config::apply_log(&settings);
     config::set_interface(settings.network.interface.clone());
     sound::set_device(&app, settings.audio_device.clone());
+    if before.audio_device != settings.audio_device {
+        browser::audio_changed(&app);
+    }
     app.emit("general", &settings).map_err(err)?;
     settings_changed(&app);
     let server_changed = before.remote_enabled != settings.remote_enabled
@@ -359,6 +368,8 @@ async fn restart_server(app: AppHandle) {
         on_upload: Some({
             let app = app.clone();
             std::sync::Arc::new(move |m: &lumen_core::MediaItem| {
+                // O balão "Chegou do celular" a interface mostra.
+                notices::add(&app, notices::Level::Info, "media", &format!("Chegou do celular: {}", m.name), "", false);
                 // A janela do operador gera a miniatura e descobre a duração.
                 let _ = app.emit("media_uploaded", m.clone());
                 let _ = app.emit("media", ());
@@ -366,9 +377,16 @@ async fn restart_server(app: AppHandle) {
         }),
         on_presentation: Some({
             let app = app.clone();
-            std::sync::Arc::new(move |_: &lumen_core::present::Presentation| {
+            std::sync::Arc::new(move |p: &lumen_core::present::Presentation| {
+                notices::add(&app, notices::Level::Info, "media", &format!("Apresentação chegou do celular: {}", p.title), "Está em Mídia › Apresentações.", true);
                 let _ = app.emit("presentations", ());
             })
+        }),
+        // Celulares e telas que conectam: central de notificações.
+        on_event: Some({
+            let app = app.clone();
+            let engine = st.engine.clone();
+            std::sync::Arc::new(move |ev: lumen_server::NetEvent| net_notice(&app, &engine, ev))
         }),
         // Celular entrou no modo tela: aparece já em Telas e saídas.
         on_outputs: Some({
@@ -388,6 +406,10 @@ async fn restart_server(app: AppHandle) {
         }
         Err(e) => tracing::error!("servidor de rede não iniciou: {e}"),
     }
+    // Na primeira vez (com o servidor no ar, se ele subiu): religa as fontes
+    // deste computador que estavam ligadas quando o Lumen fechou, como o OBS.
+    static RESTORED: std::sync::Once = std::sync::Once::new();
+    RESTORED.call_once(|| capture::restore(&app));
 }
 
 // ---------- Desempenho ----------
@@ -462,13 +484,60 @@ fn seed(db: &Db) {
 }
 
 /// Para câmeras e transmissão e fecha o programa.
+/// Evento da rede → notificação.
+fn net_notice(app: &AppHandle, engine: &Engine, ev: lumen_server::NetEvent) {
+    use lumen_server::NetEvent::*;
+    use notices::Level;
+    let screen = |id: &str| {
+        let outputs = lumen_core::stage::load_outputs(&engine.db()).unwrap_or_default();
+        outputs.into_iter().find(|o| o.id == id).map(|o| o.name).filter(|n| !n.is_empty()).unwrap_or_else(|| id.to_string())
+    };
+    let who = |name: &str| if name.trim().is_empty() { "Um celular".to_string() } else { format!("“{}”", name.trim()) };
+    match ev {
+        DeviceIn { name, role } => notices::arrived(app, &format!("dev:{name}"), Level::Ok, "phone", &format!("{} conectou ({})", who(&name), role.to_lowercase())),
+        DeviceOut { name, .. } => notices::left(app, &format!("dev:{name}"), Level::Info, "phone", &format!("{} desconectou", who(&name))),
+        ScreenIn { id } => notices::arrived(app, &format!("tela:{id}"), Level::Ok, "screen", &format!("Tela “{}” conectou pela rede", screen(&id))),
+        ScreenOut { id } => notices::left(app, &format!("tela:{id}"), Level::Info, "screen", &format!("Tela “{}” desconectou", screen(&id))),
+        Paired { name } => notices::add(app, Level::Ok, "phone", &format!("Celular novo pareado: {}", who(&name)), "Está em Configurações › Controle remoto, onde dá para mudar a função dele.", true),
+        PinRefused { name } => notices::add(app, Level::Warn, "phone", "PIN errado", &format!("{} tentou parear com o código errado.", who(&name)), true),
+    }
+}
+
 pub(crate) fn quit(app: &AppHandle) {
+    launcher_link::bye(app);
+    main_window::save(app);
     capture::stop_all(app);
+    browser::stop_all(app);
     stream::stop_all(app);
     app.exit(0);
 }
 
+/// Decodificadores da NVIDIA no GStreamer (nvcodec). Na WebView eles mostram
+/// um quadro velho a cada meio segundo: o vídeo parece voltar e engasga
+/// (medido num notebook com Intel + NVIDIA, vídeo HEVC 1080×1920). Com eles
+/// fora, o GStreamer usa o da Intel/AMD (VA-API) ou o por software, sem o
+/// defeito. O telão nativo toca pela libmpv e não passa por aqui.
+#[cfg(target_os = "linux")]
+const NVIDIA_DECODERS: &[&str] = &[
+    "nvh264dec", "nvh265dec", "nvh264sldec", "nvh265sldec", "nvav1dec", "nvvp8dec", "nvvp9dec",
+    "nvmpegvideodec", "nvmpeg2videodec", "nvmpeg4videodec", "nvjpegdec",
+];
+
+/// `GST_PLUGIN_FEATURE_RANK` com os decodificadores da NVIDIA desligados. O que
+/// a pessoa já tiver posto vem depois e vale mais.
+#[cfg(target_os = "linux")]
+fn gst_feature_rank(current: Option<String>) -> String {
+    let ours = NVIDIA_DECODERS.iter().map(|d| format!("{d}:NONE")).collect::<Vec<_>>().join(",");
+    match current.filter(|c| !c.trim().is_empty()) {
+        Some(c) => format!("{ours},{c}"),
+        None => ours,
+    }
+}
+
 fn main() {
+    // O launcher (se veio junto) abre o Lumen e reabre se ele cair.
+    #[cfg(target_os = "linux")]
+    launch::hand_off();
     // Linux sem placa de vídeo: a WebView fica com tela branca se tentar usar
     // aceleração. Desliga antes de abrir qualquer janela.
     #[cfg(target_os = "linux")]
@@ -476,6 +545,8 @@ fn main() {
         std::env::set_var("WEBKIT_DISABLE_DMABUF_RENDERER", "1");
         std::env::set_var("WEBKIT_DISABLE_COMPOSITING_MODE", "1");
     }
+    #[cfg(target_os = "linux")]
+    std::env::set_var("GST_PLUGIN_FEATURE_RANK", gst_feature_rank(std::env::var("GST_PLUGIN_FEATURE_RANK").ok()));
 
     config::init_logging();
 
@@ -488,17 +559,29 @@ fn main() {
             config::open_log_file(app.handle());
             std::fs::create_dir_all(&dir)?;
             config::apply_pending_restore(&dir);
+            app.manage(notices::Notices::default());
+            notices::init(app.handle(), &dir);
+            app.manage(launcher_link::Link::default());
+            launcher_link::connect(app.handle());
             let db = Db::open(&dir.join("lumen.db"))?;
             seed(&db);
-            {
+            let theme = {
                 let g = GeneralSettings::load(&db).unwrap_or_default();
                 config::apply_log(&g);
                 config::set_interface(g.network.interface.clone());
-            }
+                g.theme
+            };
+            // A janela do operador começa escondida, já com o tamanho da última
+            // vez; aparece quando a interface carregar (janelinha de abertura
+            // enquanto isso).
+            app.manage(main_window::MainWindow::default());
+            main_window::restore(app.handle(), theme);
             let engine = Engine::new(db);
             app.manage(AppState { engine: engine.clone(), server: Mutex::new(None) });
             app.manage(screens::SysState::default());
             app.manage(capture::Captures::default());
+            app.manage(browser::Browsers::default());
+            browser::start(app.handle());
             app.manage(stream::Streaming::default());
             app.manage(native::Native::default());
             native::forward_states(app.handle());
@@ -560,8 +643,12 @@ fn main() {
             // esconde se a pessoa escolheu continuar na bandeja (Configurações ›
             // Geral) e o ícone da bandeja apareceu.
             if window.label() == "main" {
+                if let tauri::WindowEvent::Moved(_) | tauri::WindowEvent::Resized(_) = event {
+                    main_window::changed(window.app_handle());
+                }
                 if let tauri::WindowEvent::CloseRequested { api, .. } = event {
                     let app = window.app_handle();
+                    main_window::save(app);
                     let to_tray =
                         GeneralSettings::load(&app.state::<AppState>().engine.db()).is_ok_and(|g| g.close_to_tray) && tray::visible(app);
                     if to_tray {
@@ -598,6 +685,24 @@ fn main() {
             media::builtin_background,
             media::set_media_info,
             media::save_media_thumb,
+            media::black_video_thumbs,
+            notices::notices_list,
+            notices::notices_read,
+            notices::notices_clear,
+            notices::notice_add,
+            launcher_link::launcher_info,
+            launcher_link::launcher_install,
+            launcher_link::launcher_switch,
+            launcher_link::launcher_decline,
+            launcher_link::launcher_uninstall,
+            launcher_link::launcher_check,
+            launcher_link::launcher_download,
+            launcher_link::launcher_skip,
+            launcher_link::launcher_restart,
+            launcher_link::launcher_auto,
+            main_window::splash_step,
+            main_window::splash_state,
+            main_window::app_ready,
             media::rename_media,
             media::set_media_flags,
             media::delete_media,
@@ -621,6 +726,18 @@ fn main() {
             screens::android_app,
             capture::local_cameras,
             capture::set_local_camera,
+            capture::waiting_sources,
+            capture::forget_source,
+            screencap::screen_sources,
+            screencap::set_screen_source,
+            screencap::screen_thumb,
+            browser::browser_list,
+            browser::browser_save,
+            browser::browser_remove,
+            browser::browser_set_on,
+            browser::browser_control,
+            browser::browser_audio,
+            browser::browser_input,
             detect_hardware,
             get_perf,
             set_perf,
@@ -658,4 +775,18 @@ fn main() {
         ])
         .run(tauri::generate_context!())
         .expect("erro ao iniciar o Lumen");
+}
+
+#[cfg(test)]
+mod tests {
+    #[test]
+    #[cfg(target_os = "linux")]
+    fn nvidia_decoders_are_off_but_the_user_wins() {
+        let r = super::gst_feature_rank(None);
+        assert!(r.starts_with("nvh264dec:NONE,nvh265dec:NONE"));
+        assert!(!r.ends_with(','));
+        let r = super::gst_feature_rank(Some("nvh265dec:MAX".into()));
+        assert!(r.ends_with(",nvh265dec:MAX"), "o da pessoa vem por último e vale mais");
+        assert_eq!(super::gst_feature_rank(Some(" ".into())), super::gst_feature_rank(None));
+    }
 }

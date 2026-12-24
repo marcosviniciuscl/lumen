@@ -182,6 +182,24 @@ export type Transition = "cut" | "fade";
 export type Camera = { id: string; name: string };
 /** Câmera ligada neste computador (webcam, placa de captura). */
 export type LocalCamera = { device: string; name: string; id: string; on: boolean };
+/** Tela inteira ou janela deste computador que dá para capturar (`screencap.rs`). */
+export type ScreenSource = { key: string; kind: "screen" | "window"; name: string; detail: string; id: string; on: boolean };
+/** `note`: por que não dá para capturar aqui (Wayland, por exemplo). */
+export type ScreenSources = { list: ScreenSource[]; note: string | null };
+/** Página do navegador embutido (`browser.rs`). */
+/** Fonte guardada esperando voltar (janela de programa fechado, câmera desconectada). */
+export type WaitingSource = { device: string; name: string; camera: string };
+export type BrowserDef = { id: string; name: string; url: string; muted: boolean; /** 0–100 (mixer). */ volume: number };
+export type BrowserPageState = { url: string; title: string; loading: boolean; can_back: boolean; can_forward: boolean; audible: boolean; video_only: boolean };
+/** `camera`: id da câmera no estado ao vivo; `state` só quando ligada. */
+export type BrowserInfo = BrowserDef & { camera: string; on: boolean; /** No ar: só então o som toca (como no OBS). */ air: boolean; state: BrowserPageState | null };
+/** `available`: o Electron veio junto deste Lumen. */
+export type BrowserList = { available: boolean; note: string | null; sources: BrowserInfo[] };
+/** Mouse e teclado da prévia do navegador (x e y de 0 a 1). */
+export type BrowserInput =
+  | { type: "move" | "down" | "up" | "leave"; x: number; y: number; button?: "left" | "middle" | "right"; clicks?: number; mods?: string[] }
+  | { type: "wheel"; x: number; y: number; dx: number; dy: number; mods?: string[] }
+  | { type: "key"; key: string; text?: string; mods?: string[] };
 /** App Android que este computador distribui (QR para instalar). */
 export type AndroidApp = { version_name: string; version_code: number; size: number; url: string | null; qr: string | null };
 
@@ -391,6 +409,8 @@ export const api = {
   builtinBackground: (id: string) => invoke<MediaItem>("builtin_background", { id }),
   setMediaInfo: (id: number, info: MediaInfo) => invoke<void>("set_media_info", { id, info }),
   saveMediaThumb: (id: number, jpeg: number[]) => invoke<void>("save_media_thumb", { id, jpeg }),
+  /** Vídeos sem miniatura ou com ela toda preta (para refazer). */
+  blackVideoThumbs: () => invoke<number[]>("black_video_thumbs"),
   renameMedia: (id: number, name: string) => invoke<void>("rename_media", { id, name }),
   setMediaFlags: (id: number, background: boolean, looped: boolean) =>
     invoke<void>("set_media_flags", { id, background, looped }),
@@ -418,6 +438,29 @@ export const api = {
   deleteSong: (id: number) => invoke<void>("delete_song", { id }),
   bibleVersions: () => invoke<BibleVersion[]>("bible_versions"),
   /** Abrir ao ligar o computador (Linux e Windows): o estado vem do sistema. */
+  // Central de notificações (só no app; na demonstração fica tudo na tela).
+  listNotices: () => (inTauri ? invoke<Notice[]>("notices_list") : Promise.resolve([] as Notice[])),
+  readNotices: () => (inTauri ? invoke<void>("notices_read") : Promise.resolve()),
+  clearNotices: () => (inTauri ? invoke<void>("notices_clear") : Promise.resolve()),
+  addNotice: (level: NoticeLevel, kind: string, title: string, body = "") =>
+    inTauri ? invoke<void>("notice_add", { level, kind, title, body }) : Promise.resolve(),
+  // Launcher: vigia quedas, instala o AppImage no computador e atualiza.
+  launcherInfo: () =>
+    inTauri
+      ? invoke<LauncherInfo>("launcher_info")
+      : Promise.resolve<LauncherInfo>({ supervised: false, install: { state: "none", path: "", installed: "" }, update: NO_UPDATE }),
+  launcherInstall: () => invoke<Install>("launcher_install"),
+  /** Depois de instalar: fecha este e abre o programa instalado. */
+  launcherSwitch: () => invoke<void>("launcher_switch"),
+  launcherDecline: () => invoke<Install>("launcher_decline"),
+  launcherUninstall: () => invoke<Install>("launcher_uninstall"),
+  /** Procurar atualização agora (a resposta vem por `onLauncher`). */
+  launcherCheck: () => invoke<void>("launcher_check"),
+  launcherDownload: () => invoke<void>("launcher_download"),
+  launcherSkip: () => invoke<void>("launcher_skip"),
+  /** Fecha agora e abre já na versão baixada. */
+  launcherRestart: () => invoke<void>("launcher_restart"),
+  launcherAuto: (on: boolean) => invoke<void>("launcher_auto", { on }),
   autostartEnabled: () => invoke<boolean>("autostart_enabled"),
   setAutostart: (on: boolean) => invoke<boolean>("set_autostart", { on }),
   /** O ícone da bandeja tem onde aparecer (no GNOME, só com a extensão AppIndicator). */
@@ -453,6 +496,31 @@ export const api = {
   networkInfo: () => invoke<NetworkInfo>("network_info"),
   localCameras: () => invoke<LocalCamera[]>("local_cameras"),
   setLocalCamera: (device: string, name: string, on: boolean) => invoke<void>("set_local_camera", { device, name, on }),
+  screenSources: () => invoke<ScreenSources>("screen_sources"),
+  setScreenSource: (key: string, name: string, on: boolean) => invoke<void>("set_screen_source", { key, name, on }),
+  waitingSources: () => invoke<WaitingSource[]>("waiting_sources"),
+  forgetSource: (device: string) => invoke<void>("forget_source", { device }),
+  /** Miniatura (endereço de imagem) de uma tela ou janela; null se não deu. */
+  screenThumb: async (key: string): Promise<string | null> => {
+    if (!inTauri) return null;
+    try {
+      const buf = await invoke<ArrayBuffer>("screen_thumb", { key });
+      return URL.createObjectURL(new Blob([buf], { type: "image/jpeg" }));
+    } catch {
+      return null;
+    }
+  },
+  browserList: () => invoke<BrowserList>("browser_list"),
+  browserSave: (def: BrowserDef) => invoke<BrowserInfo>("browser_save", { def }),
+  browserRemove: (id: string) => invoke<void>("browser_remove", { id }),
+  browserSetOn: (id: string, on: boolean) => invoke<void>("browser_set_on", { id, on }),
+  /** `nav` (com `url`), `back`, `forward`, `reload`, `video` (só o vídeo) e `mute` (com `muted`). */
+  browserControl: (id: string, op: "nav" | "back" | "forward" | "reload" | "video" | "mute", extra?: { url?: string; muted?: boolean }) =>
+    invoke<void>("browser_control", { id, op, url: extra?.url ?? null, muted: extra?.muted ?? null }),
+  browserInput: (id: string, ev: BrowserInput) => invoke<void>("browser_input", { id, ev }),
+  /** Volume (0–100) e mudo da página (mixer). */
+  browserAudio: (id: string, a: { volume?: number; muted?: boolean }) =>
+    invoke<void>("browser_audio", { id, volume: a.volume ?? null, muted: a.muted ?? null }),
   androidApp: () => invoke<AndroidApp | null>("android_app"),
   serverInfo: () => invoke<{ port: number | null; ip: string | null }>("server_info"),
   getGeneral: () => invoke<GeneralSettings>("get_general"),
@@ -473,7 +541,60 @@ export const api = {
 
 export type BackupInfo = { dir: string | null; default_dir: string | null; last_ms: number; files: [string, number][] };
 
+/** As páginas do navegador embutido mudaram (ligou, navegou, carregou). */
+export async function onBrowser(cb: (l: BrowserList) => void) {
+  if (inTauri) await listen<BrowserList>("browser", (e) => cb(e.payload));
+}
+
+/** Erro numa página do navegador embutido (não abriu, travou). */
+export async function onBrowserError(cb: (e: { id: string; message: string }) => void) {
+  if (inTauri) await listen<{ id: string; message: string }>("browser-error", (e) => cb(e.payload));
+}
+
 /** Mensagem MIDI do controle (pedaleira, teclado): "note:1:60", "cc:1:64"… */
 export async function onMidi(cb: (m: { device: string; message: string }) => void) {
   if (inTauri) await listen<{ device: string; message: string }>("midi", (e) => cb(e.payload));
+}
+
+/** Notificação (src-tauri/src/notices.rs): o sino no cabeçalho do operador. */
+export type NoticeLevel = "info" | "ok" | "warn" | "error";
+export type Notice = {
+  id: number;
+  at_ms: number;
+  level: NoticeLevel;
+  /** Assunto, para o ícone: phone, screen, stream, media, crash, error… */
+  kind: string;
+  title: string;
+  body: string;
+  read: boolean;
+  /** O mesmo aviso repetido em seguida vira um só. */
+  count: number;
+};
+
+/** Notificação nova (ou a mesma repetida, com o mesmo id). `toast`: mostrar o balão. */
+export async function onNotice(cb: (n: Notice, toast: boolean) => void) {
+  if (inTauri) await listen<{ notice: Notice; toast: boolean }>("notice", (e) => cb(e.payload.notice, e.payload.toast));
+}
+
+/** Instalação pelo launcher (src/bin/lumen-launcher/install.rs). */
+export type InstallState = "none" | "offer" | "upgrade" | "declined" | "installed";
+/** `installed`: versão do programa instalado ("" se não se sabe). */
+export type Install = { state: InstallState; path: string; installed: string };
+/** Atualização automática (src/bin/lumen-launcher/update.rs). `off`: não se atualiza por aqui. */
+export type UpdateState = "off" | "idle" | "checking" | "latest" | "available" | "downloading" | "ready" | "failed";
+export type Update = {
+  state: UpdateState;
+  version: string;
+  notes: string;
+  size: number;
+  done: number;
+  message: string;
+  auto: boolean;
+  checked_ms: number;
+};
+export const NO_UPDATE: Update = { state: "off", version: "", notes: "", size: 0, done: 0, message: "", auto: true, checked_ms: 0 };
+export type LauncherInfo = { supervised: boolean; install: Install; update: Update };
+
+export async function onLauncher(cb: (i: LauncherInfo) => void) {
+  if (inTauri) await listen<LauncherInfo>("launcher", (e) => cb(e.payload));
 }

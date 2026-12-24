@@ -1,9 +1,9 @@
 package app.lumen.remote
 
+import androidx.compose.foundation.Image
 import androidx.compose.foundation.background
 import androidx.compose.foundation.clickable
 import androidx.compose.foundation.layout.Arrangement
-import androidx.compose.foundation.layout.Box
 import androidx.compose.foundation.layout.Column
 import androidx.compose.foundation.layout.Row
 import androidx.compose.foundation.layout.Spacer
@@ -20,7 +20,6 @@ import androidx.compose.foundation.text.KeyboardOptions
 import androidx.compose.foundation.verticalScroll
 import androidx.compose.material.icons.Icons
 import androidx.compose.material.icons.filled.Computer
-import androidx.compose.material.icons.filled.WbSunny
 import androidx.compose.material3.Button
 import androidx.compose.material3.CircularProgressIndicator
 import androidx.compose.material3.Icon
@@ -34,9 +33,8 @@ import androidx.compose.runtime.setValue
 import androidx.compose.ui.Alignment
 import androidx.compose.ui.Modifier
 import androidx.compose.ui.draw.clip
-import androidx.compose.ui.graphics.Brush
-import androidx.compose.ui.graphics.Color
 import androidx.compose.ui.platform.LocalContext
+import androidx.compose.ui.res.painterResource
 import androidx.compose.ui.text.font.FontWeight
 import androidx.compose.ui.text.input.ImeAction
 import androidx.compose.ui.text.input.KeyboardType
@@ -57,11 +55,10 @@ fun ConnectScreen(onConnect: (Host) -> Unit) {
         verticalArrangement = Arrangement.spacedBy(16.dp),
     ) {
         Spacer(Modifier.height(24.dp))
-        Box(
-            Modifier.size(64.dp).clip(RoundedCornerShape(18.dp))
-                .background(Brush.linearGradient(listOf(Color(0xFF9B7BFF), Color(0xFF5B3FE0)))),
-            contentAlignment = Alignment.Center,
-        ) { Icon(Icons.Filled.WbSunny, null, tint = Color.White, modifier = Modifier.size(34.dp)) }
+        Image(
+            painterResource(R.drawable.ic_launcher), null,
+            Modifier.size(64.dp).clip(RoundedCornerShape(16.dp)),
+        )
         Text("Lumen", fontSize = 30.sp, fontWeight = FontWeight.ExtraBold)
         Text(
             "Controle a projeção pelo celular. O celular e o computador precisam estar na mesma rede Wi-Fi.",

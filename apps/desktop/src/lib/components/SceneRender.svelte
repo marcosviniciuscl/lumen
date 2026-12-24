@@ -4,7 +4,7 @@
   import type { OutputConfig, Slide } from "../api";
   import { live } from "../live.svelte";
   import { visibleFooter } from "../settings";
-  import { hasCrop, NO_CROP, slotLabel, sourceBox, type Layer, type SceneDef } from "../scenes";
+  import { cameraOf, hasCrop, layerTitle, NO_CROP, sourceBox, type Layer, type SceneDef } from "../scenes";
   import SlideView from "./SlideView.svelte";
   import CameraFeed from "./CameraFeed.svelte";
   import Icon from "./Icon.svelte";
@@ -38,8 +38,8 @@
   let width = $state(0);
   const scale = $derived(width / 1920);
 
-  const camId = (slot: number) => {
-    const id = s.scene_set.slots[slot];
+  const camId = (l: Layer) => {
+    const id = cameraOf(s.scene_set, l);
     return id && s.cameras.some((c) => c.id === id) ? id : null;
   };
   // Tamanho da projeção dentro da caixa, conforme o enquadramento.
@@ -96,12 +96,12 @@
                   videoBackground={live.perf.video_backgrounds} />
               </div>
             {:else if l.type === "camera"}
-              {#if camId(l.slot)}
+              {#if camId(l)}
                 <div class={["cam", { mirror: l.mirror, fit: l.fit === "fit" }]}>
-                  <CameraFeed id={camId(l.slot)!} live={motion} cover={l.fit !== "fit"} />
+                  <CameraFeed id={camId(l)!} live={motion} cover={l.fit !== "fit"} />
                 </div>
               {:else}
-                <div class="nocam"><Icon name="camera" size={64} /><span>{slotLabel(l.slot)}</span><small>sem câmera</small></div>
+                <div class="nocam"><Icon name="camera" size={64} /><span>{layerTitle(l, s.cameras)}</span><small>{l.source ? "desligada" : "sem câmera"}</small></div>
               {/if}
             {:else if l.type === "caption"}
               {#if slide?.text.trim()}

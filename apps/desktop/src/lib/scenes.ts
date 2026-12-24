@@ -5,7 +5,9 @@ import type { LiveState } from "./api";
 export const SLOTS = 3;
 
 export type LayerKind =
-  | { type: "camera"; slot: number }
+  /** Fonte fixa (`source`, id da câmera: celular, webcam, tela, janela, página…)
+   * ou, sem ela, a câmera da vaga `slot`. */
+  | { type: "camera"; slot: number; source?: string | null }
   | { type: "projection" }
   | { type: "caption" }
   | { type: "name" }
@@ -69,7 +71,17 @@ export const layerLabel: Record<LayerKind["type"], string> = {
   background: "Fundo",
 };
 export const slotLabel = (slot: number) => (slot === 0 ? "Câmera principal" : `Câmera ${slot + 1}`);
-export const layerTitle = (l: LayerKind) => (l.type === "camera" ? slotLabel(l.slot) : layerLabel[l.type]);
+/** Câmera que a camada mostra: a fonte fixa ou a da vaga. */
+export const cameraOf = (set: SceneSet, l: LayerKind) =>
+  l.type !== "camera" ? null : l.source ? l.source : (set.slots[l.slot] ?? null);
+/** Título da camada. Com a lista de câmeras, a fonte fixa aparece pelo nome. */
+export const layerTitle = (l: LayerKind, cameras: { id: string; name: string }[] = []) =>
+  l.type !== "camera" ? layerLabel[l.type]
+  : l.source ? (cameras.find((c) => c.id === l.source)?.name ?? "Fonte desligada")
+  : slotLabel(l.slot);
+/** A camada usa esta câmera (pela fonte fixa ou pela vaga em que ela está). */
+export const usesCamera = (set: SceneSet, id: string) => (l: Layer) =>
+  l.visible && l.type === "camera" && cameraOf(set, l) === id;
 export const triggerLabel: Record<Trigger, string> = { bible: "projetar Bíblia", song: "projetar música", video: "tocar vídeo", black: "tela preta" };
 
 export function layer(id: string, kind: LayerKind, x: number, y: number, w: number, h: number, extra: Partial<Layer> = {}): Layer {
@@ -160,7 +172,10 @@ export function applySceneCommand(s: LiveState, cmd: { type: string } & Record<s
       if (!sc.name) throw new Error("dê um nome à cena");
       for (const l of sc.layers) {
         l.w = clamp(l.w, 1, 200); l.h = clamp(l.h, 1, 200);
-        if (l.type === "camera") l.slot = clamp(l.slot, 0, SLOTS - 1);
+        if (l.type === "camera") {
+          l.slot = clamp(l.slot ?? 0, 0, SLOTS - 1);
+          if (!l.source?.trim()) delete l.source;
+        }
       }
       const i = set.scenes.findIndex((x) => x.id === sc.id);
       if (i >= 0) set.scenes[i] = sc;

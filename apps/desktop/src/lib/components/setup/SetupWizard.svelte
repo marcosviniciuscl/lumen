@@ -1,10 +1,10 @@
 <script lang="ts">
   // Assistente da primeira vez: deixa o Lumen pronto para o culto em poucos passos.
   import { onMount } from "svelte";
-  import { api, type GeneralSettings } from "../../api";
+  import { api, inTauri, type GeneralSettings } from "../../api";
+  import WindowControls from "../WindowControls.svelte";
   import { live } from "../../live.svelte";
   import { PROFILE_INFO, type PerfSettings } from "../../perf";
-  import Icon from "../Icon.svelte";
   import StepChurch from "./StepChurch.svelte";
   import StepPerformance from "./StepPerformance.svelte";
   import StepScreens from "./StepScreens.svelte";
@@ -50,8 +50,12 @@
 </script>
 
 <dialog bind:this={dialog} oncancel={(e) => e.preventDefault()}>
+  {#if inTauri}
+    <!-- O assistente cobre a janela (que não tem moldura): arrastar e os botões dela. -->
+    <div class="winbar" data-tauri-drag-region="deep"><WindowControls /></div>
+  {/if}
   <aside>
-    <div class="brand"><div class="logo"><Icon name="sun" size={18} stroke={2.2} /></div><strong>Lumen</strong></div>
+    <div class="brand"><img class="logo" src="/logo.svg" alt="" /><strong>Lumen</strong></div>
     <ol>
       {#each steps as s, i}
         <li class={{ on: i === step, done: i < step }}>
@@ -111,11 +115,11 @@
     background: var(--s1); color: var(--tx); border: 1px solid var(--bd); border-radius: 18px; overflow: hidden;
   }
   dialog:not([open]) { display: none; }
+  .winbar { position: fixed; top: 0; left: 0; right: 0; height: 48px; padding: 0 12px; display: flex; align-items: center; justify-content: flex-end; }
   dialog::backdrop { background: rgba(5, 6, 10, 0.85); }
   aside { width: 240px; flex: none; background: var(--bg); padding: 24px 18px; }
   .brand { display: flex; align-items: center; gap: 10px; margin-bottom: 32px; font-size: 17px; }
-  .logo { width: 30px; height: 30px; border-radius: 9px; color: #fff; display: grid; place-items: center;
-    background: linear-gradient(135deg, #9b7bff, #5b3fe0); }
+  .logo { width: 34px; height: 34px; flex-shrink: 0; display: block; }
   ol { list-style: none; margin: 0; padding: 0; display: flex; flex-direction: column; gap: 4px; }
   li { display: flex; align-items: center; gap: 12px; padding: 10px; border-radius: 10px; color: var(--dim); font-weight: 600; }
   li.on { background: var(--s2); color: var(--tx); }

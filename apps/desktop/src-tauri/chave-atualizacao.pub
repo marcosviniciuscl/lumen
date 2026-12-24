@@ -1,0 +1,5 @@
+# Chave pública das atualizações automáticas (Ed25519, em base64).
+# Quem cria é scripts/chave-atualizacao.sh; a chave secreta fica fora do
+# repositório (no GitHub, como o segredo LUMEN_UPDATE_KEY).
+# Sem chave aqui, o Lumen não procura atualizações.
+KZZXxedCzdgkXi8sKmmzzy9jMRhqNGwjBfOj6W0dTBE=

@@ -3,7 +3,9 @@
     "resources": {
       "android/*": "android/",
       "vendor/windows/libmpv-2.dll": "libmpv-2.dll",
-      "vendor/windows/COPYRIGHT-libmpv.txt": "COPYRIGHT-libmpv.txt"
+      "vendor/windows/COPYRIGHT-libmpv.txt": "COPYRIGHT-libmpv.txt",
+      "vendor/windows/electron": "electron",
+      "browser": "electron/resources/app"
     }
   }
 }

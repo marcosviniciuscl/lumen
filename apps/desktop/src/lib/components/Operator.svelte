@@ -27,10 +27,13 @@
   import SettingsView from "./settings/SettingsView.svelte";
   import { sui } from "./settings/ui.svelte";
   import type { PageId } from "../settings";
-  import { actionForKey, comboOf, midi, setActionHandler, worksWhileTyping, type ActionId } from "../controls.svelte";
+  import { actionForKey, comboOf, keyIsOwned, midi, setActionHandler, worksWhileTyping, type ActionId } from "../controls.svelte";
   import { dlog } from "../debug";
   import { api, inTauri, onMediaUploaded } from "../api";
-  import { processMedia } from "../media";
+  import NotificationBell from "./NotificationBell.svelte";
+  import UpdateButton from "./UpdateButton.svelte";
+  import WindowControls from "./WindowControls.svelte";
+  import { processMedia, repairVideoThumbs } from "../media";
   import { onMount, untrack } from "svelte";
 
   type View = "live" | "songs" | "bible" | "media" | "scenes" | "screens" | "interactive" | "stream" | "plugins" | "settings";
@@ -89,6 +92,9 @@
   // o arquivo). Um por vez, como na importação.
   let uploads = Promise.resolve();
   onMount(() => {
+    // Miniaturas de vídeo pretas (feitas antes da correção): refaz uma vez,
+    // depois que a janela já abriu.
+    const repair = setTimeout(() => void repairVideoThumbs(), 4000);
     void onMediaUploaded((m) => {
       live.showInfo(`Chegou do celular: ${m.name}`);
       uploads = uploads.then(() =>
@@ -97,6 +103,7 @@
         }),
       );
     });
+    return () => clearTimeout(repair);
   });
 
   // Itens do menu que pertencem a um módulo (Plugins pode desligar).
@@ -110,13 +117,6 @@
     { id: "interactive", icon: "clock", label: "Interativos" },
     { id: "stream", icon: "radio", label: "Transmissão" },
     { id: null, icon: "bell", label: "Avisos" },
-  ];
-
-  const quick: { mode: OutputMode; label: string; key: string }[] = [
-    { mode: "clear", label: "Limpar", key: "F1" },
-    { mode: "background", label: "Fundo", key: "F2" },
-    { mode: "logo", label: "Logo", key: "F3" },
-    { mode: "black", label: "Preto", key: "F4" },
   ];
 
   function typing(e: KeyboardEvent) {
@@ -181,6 +181,7 @@
     const id = actionForKey(combo, live.general?.controls);
     if (!id) return;
     if (!worksWhileTyping(combo) && (typing(e) || document.querySelector("dialog[open]"))) return;
+    if (keyIsOwned(e)) return;
     e.preventDefault();
     dlog(`tecla ${combo} → ${id}`);
     run(id);
@@ -201,9 +202,9 @@
   onsong={(id) => { selectedId = id; view = "songs"; }} />
 
 <div class={["shell", { "no-service": !showService }]}>
-  <header class="topbar">
+  <header class="topbar" data-tauri-drag-region="deep">
     <div class="brand">
-      <div class="logo"><Icon name="sun" size={18} stroke={2.2} /></div>
+      <img class="logo" src="/logo.svg" alt="" />
       <strong>Lumen</strong>
       <span class="muted">{live.general?.church_name || live.state?.service.name || ""}</span>
       {#if live.perf.profile === "light"}
@@ -230,14 +231,10 @@
       <button class={["screens", { on: view === "screens" }]} onclick={() => (view = view === "screens" ? "live" : "screens")}>
         <Icon name="monitor" size={16} /> Telas
       </button>
-      {#each quick as q}
-        <button
-          class={["quick", { on: live.state?.mode === q.mode }]}
-          onclick={() => live.send({ type: "toggle_mode", mode: q.mode })}>
-          <span>{q.label}</span><small>{q.key}</small>
-        </button>
-      {/each}
     </div>
+    <UpdateButton />
+    <NotificationBell />
+    {#if inTauri}<span class="winsep"></span><WindowControls />{/if}
   </header>
 
   <nav class="rail">
@@ -345,8 +342,6 @@
     .search kbd { display: none; }
   }
   @media (max-width: 1100px) {
-    .quick { min-width: 0; padding: 0 8px; }
-    .quick small { display: none; }
     .search { display: none; }
     .right { margin-left: auto; }
   }
@@ -360,12 +355,9 @@
     border-bottom: 1px solid var(--bd);
   }
   .brand { display: flex; align-items: center; gap: 10px; min-width: 260px; }
+  .winsep { width: 1px; height: 24px; background: var(--bd); flex-shrink: 0; }
   .brand strong { font-size: 17px; }
-  .logo {
-    width: 28px; height: 28px; border-radius: 8px; color: #fff;
-    display: grid; place-items: center;
-    background: linear-gradient(135deg, #9b7bff, #5b3fe0);
-  }
+  .logo { width: 32px; height: 32px; flex-shrink: 0; display: block; }
   .search {
     flex: 1; max-width: 560px; margin: 0 auto; justify-content: flex-start;
     background: var(--bg); color: var(--dim); font-weight: 400; border: 1px solid var(--bd);
@@ -373,10 +365,6 @@
   .search span { flex: 1; text-align: left; }
   kbd { background: var(--s3); color: var(--mu); border-radius: 6px; padding: 2px 7px; font: 600 11px inherit; }
   .right { display: flex; gap: 6px; align-items: center; }
-  .quick { flex-direction: column; gap: 0; height: 38px; min-width: 62px; padding: 0 10px; line-height: 1.1; font-size: 12px; }
-  .quick small { color: var(--dim); font-size: 10px; }
-  .quick.on { background: var(--live); color: #fff; }
-  .quick.on small { color: #fff; }
   .badge { min-width: 18px; height: 18px; padding: 0 5px; border-radius: 999px; font-size: 11px; font-weight: 700;
     display: inline-grid; place-items: center; background: var(--pr); color: #fff; }
 

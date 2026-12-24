@@ -14,3 +14,6 @@ apps/desktop/src-tauri/android/output-metadata.json
 
 # Bibliotecas baixadas para empacotar (libmpv etc.)
 apps/desktop/src-tauri/vendor/
+
+# Chave secreta das atualizações (scripts/chave-atualizacao.sh): nunca no repositório
+*.pem

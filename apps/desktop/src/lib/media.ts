@@ -128,28 +128,17 @@ export async function processMedia(m: MediaItem): Promise<void> {
     await api.setMediaInfo(m.id, { width: 0, height: 0, duration_ms: ms });
     return;
   }
-  let source: CanvasImageSource;
-  let w: number;
-  let h: number;
-  let duration = 0;
   if (m.kind === "image") {
     const img = new Image();
     img.decoding = "async";
     img.src = url;
     await img.decode();
-    source = img;
-    w = img.naturalWidth;
-    h = img.naturalHeight;
-  } else {
-    const v = document.createElement("video");
-    v.muted = true;
-    v.preload = "auto";
-    v.src = url;
-    await new Promise<void>((ok, fail) => {
-      v.onloadedmetadata = () => ok();
-      v.onerror = () => fail(new Error("vídeo não abre"));
-      setTimeout(() => fail(new Error("tempo esgotado")), 15000);
-    });
+    await saveThumb(m, img, img.naturalWidth, img.naturalHeight, 0);
+    return;
+  }
+  const v = frameVideo(url);
+  try {
+    await waitMetadata(v);
     // WebM gravado por navegador/celular às vezes não informa a duração:
     // pular para o fim obriga o navegador a calcular.
     if (!Number.isFinite(v.duration)) {
@@ -159,19 +148,17 @@ export async function processMedia(m: MediaItem): Promise<void> {
         setTimeout(ok, 4000);
       });
     }
-    duration = Number.isFinite(v.duration) ? Math.round(v.duration * 1000) : 0;
-    v.currentTime = Math.min(1, v.duration / 10 || 0);
-    await new Promise<void>((ok) => {
-      v.onseeked = () => ok();
-      setTimeout(ok, 4000);
-    });
-    source = v;
-    w = v.videoWidth;
-    h = v.videoHeight;
-    if (!w) throw new Error("sem imagem");
+    const duration = Number.isFinite(v.duration) ? Math.round(v.duration * 1000) : 0;
+    await seek(v, Math.min(1, v.duration / 10 || 0));
+    if (!v.videoWidth) throw new Error("sem imagem");
+    await saveThumb(m, v, v.videoWidth, v.videoHeight, duration);
+  } finally {
+    dropVideo(v);
   }
-  await api.setMediaInfo(m.id, { width: w, height: h, duration_ms: duration });
+}
 
+async function saveThumb(m: MediaItem, source: CanvasImageSource, w: number, h: number, duration: number) {
+  await api.setMediaInfo(m.id, { width: w, height: h, duration_ms: duration });
   const tw = 320;
   const th = Math.round((tw * h) / w) || 180;
   const canvas = document.createElement("canvas");
@@ -180,7 +167,71 @@ export async function processMedia(m: MediaItem): Promise<void> {
   canvas.getContext("2d")!.drawImage(source, 0, 0, tw, th);
   const blob = await new Promise<Blob | null>((r) => canvas.toBlob(r, "image/jpeg", 0.8));
   if (blob) await api.saveMediaThumb(m.id, [...new Uint8Array(await blob.arrayBuffer())]);
-  if (source instanceof HTMLVideoElement) source.removeAttribute("src");
+}
+
+/**
+ * `<video>` só para tirar quadros (miniatura, linha do tempo). Fica dentro da
+ * página, num canto, com 2 px e quase transparente: o WebKitGTK (Linux) não
+ * desenha os quadros de um vídeo fora da página, e no canvas eles saem pretos.
+ */
+function frameVideo(url: string): HTMLVideoElement {
+  const v = document.createElement("video");
+  v.muted = true;
+  v.preload = "auto";
+  v.playsInline = true;
+  v.setAttribute("aria-hidden", "true");
+  v.style.cssText = "position:fixed;left:0;top:0;width:2px;height:2px;opacity:0.01;pointer-events:none;z-index:-1";
+  document.body.appendChild(v);
+  v.src = url;
+  return v;
+}
+
+function dropVideo(v: HTMLVideoElement) {
+  v.removeAttribute("src");
+  v.load();
+  v.remove();
+}
+
+function waitMetadata(v: HTMLVideoElement): Promise<void> {
+  return new Promise<void>((ok, fail) => {
+    if (v.readyState >= 1) return ok();
+    v.onloadedmetadata = () => ok();
+    v.onerror = () => fail(new Error("vídeo não abre"));
+    setTimeout(() => fail(new Error("tempo esgotado")), 15000);
+  });
+}
+
+function seek(v: HTMLVideoElement, t: number): Promise<void> {
+  return new Promise<void>((ok) => {
+    v.onseeked = () => ok();
+    v.currentTime = t;
+    setTimeout(ok, 4000);
+  });
+}
+
+/**
+ * Refaz, uma vez, a miniatura dos vídeos que ficaram sem ela ou com ela preta
+ * (antes, no Linux, o quadro saía sempre preto). Um por vez, sem pressa.
+ */
+export async function repairVideoThumbs() {
+  if (!inTauri) return;
+  await initMedia();
+  const KEY = "lumen-thumbs-repaired";
+  const done = new Set<string>(JSON.parse(localStorage.getItem(KEY) || "[]"));
+  const bad = new Set(await api.blackVideoThumbs().catch(() => [] as number[]));
+  if (!bad.size) return;
+  const videos = await api.listMedia("videos", "").catch(() => [] as MediaItem[]);
+  for (const m of videos) {
+    const id = `${m.id}:${m.file}`;
+    if (!bad.has(m.id) || done.has(id)) continue;
+    try {
+      await processMedia(m);
+    } catch {
+      // Vídeo que não abre: a Mídia já avisa; não tenta de novo.
+    }
+    done.add(id);
+    localStorage.setItem(KEY, JSON.stringify([...done]));
+  }
 }
 
 /**
@@ -223,16 +274,9 @@ export function videoFrames(file: string, n = 8): Promise<string[]> {
 }
 
 async function grabFrames(url: string, n: number): Promise<string[]> {
-  const v = document.createElement("video");
-  v.muted = true;
-  v.preload = "auto";
-  v.src = url;
+  const v = frameVideo(url);
   try {
-    await new Promise<void>((ok, fail) => {
-      v.onloadedmetadata = () => ok();
-      v.onerror = () => fail(new Error("vídeo não abre"));
-      setTimeout(() => fail(new Error("tempo esgotado")), 15000);
-    });
+    await waitMetadata(v);
     const d = v.duration;
     if (!Number.isFinite(d) || d <= 0 || !v.videoWidth) throw new Error("sem duração");
     const canvas = document.createElement("canvas");
@@ -241,17 +285,12 @@ async function grabFrames(url: string, n: number): Promise<string[]> {
     const ctx = canvas.getContext("2d")!;
     const out: string[] = [];
     for (let i = 0; i < n; i++) {
-      v.currentTime = (d * (i + 0.5)) / n;
-      await new Promise<void>((ok) => {
-        v.onseeked = () => ok();
-        setTimeout(ok, 4000);
-      });
+      await seek(v, (d * (i + 0.5)) / n);
       ctx.drawImage(v, 0, 0, canvas.width, canvas.height);
       out.push(canvas.toDataURL("image/jpeg", 0.7));
     }
     return out;
   } finally {
-    v.removeAttribute("src");
-    v.load();
+    dropVideo(v);
   }
 }

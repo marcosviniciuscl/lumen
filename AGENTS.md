@@ -21,7 +21,8 @@ https://github.com/marcosviniciuscl/lumen
   na máquina do desenvolvedor e está no `.gitignore`. Só as versões de domínio público vão embutidas
   (`crates/lumen-core/src/builtin.rs`).
 - **Segredos nunca entram no repositório:** `apps/android/keystore.properties`, `*.jks`,
-  `*.keystore` e `local.properties` (já estão no `.gitignore` do Android).
+  `*.keystore` e `local.properties` (já estão no `.gitignore` do Android), e a chave secreta das
+  atualizações (`*.pem`; fica no segredo `LUMEN_UPDATE_KEY` do GitHub).
 - **Sem `sudo`.** Se faltar um pacote do sistema, diga ao usuário qual comando ele deve rodar.
 - Commit e push só quando o usuário pedir. As mensagens de commit são em pt-BR.
 - Programa para leigos: escreva textos curtos e diretos, sem jargão. Os padrões devem funcionar
@@ -63,15 +64,22 @@ crates/lumen-server/    Servidor HTTP/WebSocket (axum), porta 7070: app Android,
   examples/demo.rs      Servidor de demonstração sem interface (para testar o Android)
 crates/lumen-render/    Renderizador nativo dos telões HDMI (prancha 12): wgpu compõe as camadas,
                         libmpv toca os vídeos (carregada em tempo de execução, sem nada na compilação)
+crates/lumen-frames/    Quadros da captura de tela: BGRA → RGB reduzido → JPEG (otimizado também no
+                        desenvolvimento, `[profile.dev.package.lumen-frames]`)
 apps/desktop/           Programa do computador: Tauri 2 + Svelte 5 + TypeScript (Vite)
   src-tauri/src/        Lado Rust do app (comandos Tauri)
+  src-tauri/browser/    O app do navegador embutido (main.js), que roda dentro do Electron
   src/lib/              Interface: api.ts, live.svelte.ts, mock.ts, components/
 apps/android/           App Android em Kotlin + Jetpack Compose (pacote app.lumen.remote)
 docs/design/            PNGs das pranchas do Penpot (a referência visual)
 scripts/android-app.sh  Compila o APK e o copia para apps/desktop/src-tauri/android/
 scripts/vendor-libmpv.sh  Põe a libmpv em apps/desktop/src-tauri/vendor/ (vai dentro dos pacotes)
+scripts/vendor-electron.sh  Põe o Electron (navegador embutido) em src-tauri/vendor/<sistema>/electron/
 scripts/fundos-biblia.py  Desenha os fundos prontos da Bíblia (src-tauri/fundos/ e src/lib/assets/fundos/)
-.github/workflows/release.yml  Pacotes: AppImage e .deb (Ubuntu 22.04), .exe e .msi (Windows)
+scripts/chave-atualizacao.sh  Cria a chave das atualizações automáticas (uma vez só)
+scripts/assinar-atualizacao.sh  Gera e assina o lumen-atualizacao.json de uma versão (o workflow usa)
+.github/workflows/release.yml  Pacotes: AppImage e .deb (Ubuntu 22.04), .exe e .msi (Windows); com a tag,
+                        publica em Releases com o JSON assinado da atualização
 ```
 
 ### Núcleo (`crates/lumen-core`)
@@ -84,7 +92,9 @@ scripts/fundos-biblia.py  Desenha os fundos prontos da Bíblia (src-tauri/fundos
   `OutputConfig`…). O serde usa `snake_case`.
 - `scenes.rs`: cenas por camadas, com posição em % de um quadro 1920×1080.
   - Camadas: câmera, projeção, legenda, nome, logo e fundo.
-  - Câmeras ocupam vagas (`SLOTS = 3`).
+  - Camada de câmera: uma fonte fixa (`source`: qualquer câmera, tela, janela ou página) ou uma
+    vaga (`slot`; `SLOTS = 3`). `SceneSet::camera_of` resolve. Câmera nova entra sozinha numa vaga
+    livre. `cameras_on_air` diz que fontes aparecem agora (cenas no ar + câmera no telão).
   - Cada saída tem um `Bus` com prévia, no ar e transição.
   - Existem modelos prontos (`templates()`) e automações (Bíblia, música, vídeo, tela preta).
   - As cenas ficam salvas na chave `"scenes"` das configurações.
@@ -179,7 +189,7 @@ scripts/fundos-biblia.py  Desenha os fundos prontos da Bíblia (src-tauri/fundos
   | `MediaView` | Mídia: abas Vídeos, Imagens, Áudios e Apresentações ("Usar como fundo da Bíblia" no menu de uma imagem) | — |
   | `QuickSearch` | busca geral do Ctrl+K: Bíblia, músicas, mídia, apresentações, cenas, ações, configurações, telas | — |
   | `PresentationsView`, `ImportView` | Mídia › Apresentações: lista e painel de importar | 09 |
-  | `ScenesView`, `SceneEditor` | cenas | 14, 15 |
+  | `ScenesView`, `SceneEditor` | cenas; "Adicionar fonte" abre os tipos e a janela de configurar (`AddSource`); `AudioMixer` embaixo (vídeo, música e páginas) | 14, 15 |
   | `InteractiveView` | interativos | 10 |
   | `TransmissionView` | transmissão | 08 |
   | `PluginsView` | plugins | 04 |
@@ -187,6 +197,12 @@ scripts/fundos-biblia.py  Desenha os fundos prontos da Bíblia (src-tauri/fundos
   | `settings/SettingsView` | Configurações: barra lateral, busca, gravação automática; uma `Page*.svelte` por página | 13a, 13b, 13c |
   | `setup/SetupWizard` | assistente inicial | — |
 
+- Cabeçalho do operador: Culto, Telas, o sino das notificações e os botões da janela. Limpar,
+  Fundo, Logo e Preto saíram de lá (a prancha 16a ainda os mostra): o Limpar é o "Ocultar" do
+  painel Ao vivo e os outros três ficam no "⋯" ao lado dele (`OutputsPanel.svelte`); as teclas
+  F1–F4 continuam, e o modo ligado aparece ao lado de "Ao vivo".
+- Telas que usam as próprias teclas (as setas no editor de cena) chamam `ownKeys` de
+  `controls.svelte.ts`: enquanto a função disser que a tecla é dela, o atalho global não roda.
 - Listas de escolha: use `components/Select.svelte` (tema escuro, teclado, abre por cima de
   diálogos com o `popover`), nunca `<select>`. Atalhos globais devem ignorar teclas vindas de
   `[role=combobox]`, como já fazem `Operator.svelte` (`typing()`), `ScenesView` e `SceneEditor`.
@@ -207,13 +223,95 @@ scripts/fundos-biblia.py  Desenha os fundos prontos da Bíblia (src-tauri/fundos
 - `src-tauri/src`:
   - `main.rs`: comandos e janelas; fechar a janela sai do programa ou esconde na bandeja
     (`general.close_to_tray`, só se o ícone tem onde aparecer);
+  - `main_window.rs`: a janela do operador abre com o tamanho, o lugar e o "maximizada" da última
+    vez (`janela.json` na pasta de dados); se a tela onde ela estava sumiu (projetor), volta para a
+    primeira. Ela carrega escondida (`"visible": false` no `tauri.conf.json`) enquanto a janelinha
+    de abertura (janela `splash`, 600×280 no meio da tela: `splash.html` + `src/splash.ts`) mostra o
+    logo e o que já carregou. A interface marca cada parte com `splashStep` (`src/lib/splash.ts` →
+    comando `splash_step`, que repassa à janelinha) e, pronta, chama `appReady`: a janela aparece
+    inteira e a janelinha fecha (`reveal`; se não vier em 20 s, aparece assim mesmo). Parte nova
+    que demora ao abrir: ponha um `<li data-step>` no `splash.html` e marque com `splashStep`.
+    A janela não tem a moldura do sistema (`"decorations": false`): o cabeçalho do operador é a
+    barra (`data-tauri-drag-region="deep"`) e `components/WindowControls.svelte` tem minimizar,
+    maximizar e fechar. Ele mesmo trata a área de arrastar: só move quando o mouse anda com o botão
+    apertado e conta o duplo clique para maximizar (no Linux, o script do Tauri começa a mover no
+    primeiro clique e o sistema engole o segundo). Redimensionar pelas bordas é do Tauri. O
+    assistente inicial cobre a janela e tem a própria faixa de arrastar com os botões;
+  - `notices.rs`: central de notificações (o sino no cabeçalho, `NotificationBell.svelte` +
+    `src/lib/notices.svelte.ts`). `notices::add` guarda (últimas 200 em `avisos.json`; o mesmo aviso
+    repetido em menos de 1 min vira um só, com a contagem) e manda o evento `notice` à janela do
+    operador (`toast` = também o balão). `arrived`/`left` são para quem conecta e sai (celular,
+    tela pela rede): avisa uma vez e só avisa a saída se não voltar em 20 s. Hoje avisam: celular
+    que conecta, sai, pareia ou erra o PIN (`lumen_server::NetEvent`, pelo `Config::on_event`),
+    tela pela rede, mídia e apresentação vindas do celular, telão que abriu na versão web,
+    transmissão (começou, encerrou, caiu: `stream.rs` confere sozinho a cada 2 s), os erros que a
+    interface mostra (`live.showError`) e os recados do launcher. Evento novo importante: chame
+    `notices::add` (Rust) ou `notices.record` (interface);
+  - `launch.rs`, `launcher_link.rs` e `bin/lumen-launcher/` (`main.rs` vigia, `install.rs`
+    instalação, `update.rs` atualização): o **launcher**. São dois executáveis no mesmo pacote
+    (`default-run = "lumen-desktop"`; o Tauri leva os dois nos pacotes). No Linux, compilação de
+    produção, o `lumen-desktop` passa a vez ao launcher logo no começo do `main`
+    (`launch::hand_off`, um `exec`); o launcher abre o Lumen com `LUMEN_LAUNCHER=endereço senha` e
+    conversa por TCP local, uma linha JSON por mensagem (`ToLauncher`/`FromLauncher`; mudou o
+    protocolo, mude os dois lados). O launcher fica pequeno de propósito e só usa o `launch.rs`.
+    - **Vigia:** o Lumen avisa quando a tela abriu (`Ready`, de `main_window::reveal`), dá sinal de
+      vida a cada 5 s com os telões abertos (`Alive`, só se a linha principal responder) e avisa
+      quando o operador manda sair (`Bye`). Queda (código de erro, sinal do sistema, 60 s sem sinal
+      com a tela aberta): grava `logs/relatorios/lumen-queda-*.txt` com o fim do `lumen.log`, deixa
+      um recado em `avisos-do-launcher.jsonl` (o Lumen lê ao abrir; `toast` = balão quando a tela
+      aparecer, `notices::show_waiting`) e reabre com `LUMEN_OPEN_SCREENS`; 3 quedas em 5 min: para e
+      pergunta (caixa do GTK). Com o Lumen aberto, avisos vão na hora (`FromLauncher::Notice`).
+    - **Instalação (AppImage solto):** a pergunta aparece na **janelinha de abertura**
+      (`splash.ts`), antes da janela do operador, que espera a resposta
+      (`launcher_link::asking`). Instalar copia para `~/.local/share/lumen/Lumen.AppImage`, grava o
+      ícone e o atalho `~/.local/share/applications/lumen-desktop.desktop` (mesmo nome da janela,
+      para o dock mostrar o ícone; marcado com `X-Lumen-Launcher=true`, atalho sem a marca ele não
+      mexe) e então este Lumen fecha (`Switch`) e o launcher abre o instalado (`install::spawn`, sem
+      as variáveis do AppImage de agora). Arquivo mais novo que o instalado (ou mesma versão e outro
+      arquivo): pergunta se atualiza; igual ou mais antigo: abre direto o instalado e avisa por quê
+      (`Installer::startup`). A versão instalada fica anotada em `launcher.json` (pasta de dados),
+      com "Agora não", versões puladas e a atualização em andamento. Remover: Configurações › Geral.
+      Só um launcher por vez mexe no programa (`launcher.lock`, `install::take_lock`).
+    - **Atualização automática** (só o instalado, no Linux): procura um minuto depois de abrir e a
+      cada 6 h (desligável em Configurações › Geral), ou no botão. Baixa o
+      `lumen-atualizacao.json` da última versão em Releases (`update::MANIFEST_URL`) e a assinatura
+      `.sig`, conferida com a chave pública `src-tauri/chave-atualizacao.pub` (Ed25519; vazia = não
+      procura). HTTPS pela libsoup e a assinatura pela nettle, que já vão dentro do AppImage. Achou:
+      notificação e o botão **Atualizar** no cabeçalho (`UpdateButton.svelte`, estado em
+      `src/lib/launcher.svelte.ts`). Nada é baixado sem a pessoa apertar Baixar; o arquivo é
+      conferido pelo SHA-256 do JSON assinado. A versão baixada entra ao abrir de novo ou em
+      "Reiniciar agora": o launcher da versão de agora copia o banco
+      (`copias-antes-de-atualizar/`, as 3 últimas), guarda o programa como
+      `Lumen.anterior.AppImage`, abre o novo e espera ele abrir a tela (o launcher novo tira o
+      `pending`). Não abriu em 2 min ou caiu antes: volta o programa e o banco, marca a versão como
+      falha (nunca mais oferecida), abre a anterior e avisa. Trocar pelo arquivo baixado usa a mesma
+      proteção. `LUMEN_UPDATE_URL` troca o endereço do JSON; `LUMEN_UPDATE_KEY` troca a chave (só no
+      desenvolvimento);
   - `tray.rs`: ícone e menu da bandeja (`tray-icon` do Tauri). `tray::visible` diz se o painel
     mostra o ícone (no Linux, pergunta ao D-Bus se há `org.kde.StatusNotifierWatcher`; o GNOME só
     tem com a extensão AppIndicator);
   - `autostart.rs`: abrir ao ligar o computador, sem plugin: `~/.config/autostart/lumen.desktop`
     no Linux (usa `APPIMAGE` se existir) e `reg.exe` na chave `Run` do usuário no Windows;
   - `screens.rs`: monitores e telas, mais `qr_svg`;
-  - `capture.rs`: webcams e placas de captura via ffmpeg;
+  - `capture.rs`: webcams e placas de captura via ffmpeg, e o registro de todas as fontes deste
+    computador (`Captures`, `Worker`: câmera, tela/janela e página do navegador entram como câmera
+    no servidor). Como no OBS, a fonte ligada fica guardada (`pc_sources` nas configurações,
+    `remember`/`forget`) e `restore` a religa ao abrir o Lumen; só "Desligar"/"Esquecer" tira da
+    lista. `waiting_sources` lista as guardadas que ainda não voltaram;
+  - `screencap.rs`: tela inteira ou janela como fonte (`pc-tela-<n>`, `pc-janela-<programa>`), sem
+    programa de fora: X11 (MIT-SHM e Composite) no Linux, GDI no Windows; Wayland ainda não. Só
+    codifica quando a imagem muda, em dois fios (`lumen-frames`). O id da janela vem do programa
+    (classe no X11, .exe no Windows), não do número do sistema, que muda: `window_device` dá o id,
+    `find_window` acha a janela de novo (mesmo título; senão a do mesmo programa) e `watch_saved`
+    (a cada 3 s, só com fonte esperando) religa a janela que fechou e abriu de novo;
+  - `browser.rs`: navegador embutido (`pc-web-<id>`). Abre o Electron de `resource_dir/electron`
+    (o `browser/` vai dentro dele, em `resources/app`; no desenvolvimento o Tauri copia os dois para
+    `target/debug`) só enquanto há página ligada. Conversa por TCP local (4 bytes de tamanho, 1 de
+    tipo: 1 = JSON, 2 = quadro JPEG). Páginas (nome, endereço, volume, mudo) na configuração
+    `browser_sources`; no Linux o som vai pelo `PULSE_SINK` do aparelho escolhido. Som como no OBS:
+    `start` acompanha o estado e a página fora do ar fica muda. O volume entra pela
+    `browser/preload.js` (em todos os quadros da página, qualquer site): multiplica o volume de cada
+    `<video>`/`<audio>`; o mudo é o do Electron;
   - `media.rs`: biblioteca. `builtin_background` põe um fundo pronto da Bíblia na Mídia (as imagens
     vão dentro do programa com `include_bytes!`; a lista é a mesma de `src/lib/backgrounds.ts`);
   - `sound.rs`: saída de som. Dois players da libmpv sem imagem (`lumen_render::sound::Track`) tocam
@@ -334,21 +432,48 @@ libmpv e do ffmpeg). Com `LUMEN_RENDER_PNG=pasta`, grava cada quadro em PNG:
 ~/.cargo/bin/cargo test -p lumen-render
 ```
 
+Launcher no desenvolvimento (no `tauri dev` ele não entra): compile os dois e abra com
+`LUMEN_LAUNCHER_DEV=1`. `LUMEN_NO_LAUNCHER=1` abre o Lumen sem ele, mesmo no programa instalado.
+
+```bash
+~/.cargo/bin/cargo build -p lumen-desktop --bins && LUMEN_LAUNCHER_DEV=1 target/debug/lumen-desktop
+```
+
+Atualização automática: a chave é criada uma vez com `scripts/chave-atualizacao.sh` (a secreta fica
+fora do repositório e vai para o segredo `LUMEN_UPDATE_KEY` do GitHub; a pública, para
+`src-tauri/chave-atualizacao.pub`). Ao publicar uma tag `v*` (igual à versão do `tauri.conf.json` e
+do `Cargo.toml`), o workflow assina o JSON (`scripts/assinar-atualizacao.sh`) e publica a versão em
+Releases.
+
 Variáveis úteis no app: `LUMEN_OPEN_SCREENS=main,retorno` abre telas ao iniciar (com um monitor só,
 nada abre sozinho); `LUMEN_RENDER=web` força a versão web; `LUMEN_LIBMPV=/caminho` escolhe a libmpv;
-`XDG_DATA_HOME=pasta` usa outro banco (testes sem mexer nos dados de verdade).
+`XDG_DATA_HOME=pasta` usa outro banco (testes sem mexer nos dados de verdade);
+`LUMEN_ELECTRON=/caminho/electron` escolhe o Electron do navegador embutido (com o app em
+`resources/app`).
 
-Pacotes (a libmpv vai dentro do AppImage e do instalador do Windows; o .deb depende de `libmpv2`):
+Testes que precisam da área de trabalho ou do Electron baixado (ficam de fora do `cargo test` comum):
+
+```bash
+~/.cargo/bin/cargo test -p lumen-desktop screencap browser -- --ignored --nocapture
+```
+
+Pacotes (a libmpv vai dentro do AppImage e do instalador do Windows; o .deb depende de `libmpv2`;
+o Electron vai dentro de todos):
 
 ```bash
 scripts/vendor-libmpv.sh linux
 ```
 
 ```bash
+scripts/vendor-electron.sh linux
+```
+
+```bash
 cd apps/desktop && npx tauri build --bundles deb,appimage
 ```
 
-No Windows, `scripts/vendor-libmpv.sh windows` (Git Bash, com 7-Zip) e `npx tauri build`. O
+No Windows, `scripts/vendor-libmpv.sh windows` e `scripts/vendor-electron.sh windows` (Git Bash,
+com 7-Zip) e `npx tauri build`. O
 workflow `Pacotes` faz tudo isso no GitHub ao publicar uma tag `v*`.
 
 **Antes de entregar:** `cargo test --workspace` e `npx svelte-check` sem erros nem avisos. Se mexeu
@@ -366,6 +491,10 @@ dependências, HTTP na rede local, um recurso sem uso). Não crie avisos novos.
 - **GStreamer** (`gstreamer1.0-plugins-good`, `-bad`, `-libav`): vídeo na WebView no Linux (versão web
   dos telões).
 - **NDI Runtime:** só é detectado. O envio NDI ainda não existe.
+- **Electron** (navegador embutido): vem dentro dos pacotes (`scripts/vendor-electron.sh`, que o
+  workflow roda). Sem ele o programa funciona e a parte Navegador avisa que não veio junto. No .deb,
+  depende de `libnss3`, `libgbm1`, `libasound2` e `libcups2` (já estão em qualquer desktop).
+- Captura de tela e de janela: nada de fora (X11 no Linux, GDI no Windows).
 
 ## Como adicionar um comando novo
 
@@ -397,6 +526,16 @@ dependências, HTTP na rede local, um recurso sem uso). Não crie avisos novos.
   - um papel de parede salvo como blob fica inválido depois de recarregar a página.
   - a Bíblia da demonstração só tem Salmos 23 e 24 e João 3 da BPM (`src/lib/demoBible.ts`, gerado do
     `bpm.tsv.gz`); importar PowerPoint/PDF não funciona (a apresentação de exemplo é em texto).
+- **Vídeo na WebView do Linux com placa NVIDIA:** os decodificadores da NVIDIA no GStreamer
+  (`nvh265dec`, `nvh264dec`…) mostram um quadro velho a cada meio segundo (o vídeo parece voltar).
+  `main.rs` os desliga com `GST_PLUGIN_FEATURE_RANK` antes de abrir a janela
+  (`gst_feature_rank`; o que a pessoa já tiver na variável vale mais). Fica o da Intel/AMD
+  (VA-API) ou o por software. Não tire.
+- **Quadro de vídeo no canvas (Linux):** o WebKitGTK não desenha os quadros de um `<video>` fora
+  da página: no canvas saem pretos. Para tirar quadros (miniatura da Mídia, linha do tempo do Ao
+  vivo) use `frameVideo`/`dropVideo` de `src/lib/media.ts`, que põem o vídeo na página com 2 px e
+  quase transparente. `repairVideoThumbs` refaz uma vez as miniaturas pretas antigas
+  (`black_video_thumbs` no Rust diz quais).
 - **libmpv:** `mpv_create` falha se `LC_NUMERIC` não for "C" (o GTK põe o do português). `mpv::api()`
   ajusta isso ao carregar; não chame `setlocale(LC_ALL, ...)` depois.
 - **Testes do renderizador:** o primeiro quadro de um fade tem opacidade 0. Use `Transition::Cut`.
@@ -417,7 +556,8 @@ dependências, HTTP na rede local, um recurso sem uso). Não crie avisos novos.
 - Anotações de depuração usam `tracing::debug!` com um destes destinos, que dizem de onde vem a linha:
   `lumen::comando` (cada comando, tempo e resumo do estado), `lumen::rede` (celulares e telas: quem
   conectou, cada comando e o que o porteiro decidiu), `lumen::telao`, `lumen::video` (libmpv),
-  `lumen::camera`, `lumen::transmissao`, `lumen::config` (o que mudou nas configurações),
+  `lumen::camera` (também a captura de tela), `lumen::navegador` (o Electron: abrir, páginas,
+  o que ele escreve), `lumen::transmissao`, `lumen::config` (o que mudou nas configurações),
   `lumen::som` (aparelhos encontrados e quem toca o som do vídeo),
   `lumen::bandeja`, `lumen::tela` (vindo da interface), `lumen::relatorio` e `lumen::falha`
   (o programa travou: o panic vai ao log com o backtrace).
@@ -426,6 +566,18 @@ dependências, HTTP na rede local, um recurso sem uso). Não crie avisos novos.
   `debug::redact`/`debug::changes`.
 - Na interface, `src/lib/debug.ts`: `dlog()` só anota com o modo ligado (teclas, MIDI, busca, telas,
   chamadas que falharam); `elog()` e os erros do JavaScript vão sempre. Na demonstração, só o console.
+
+## Logo
+
+- O logo é o **amanhecer**: sol nascendo no horizonte, dois anéis de luz e o reflexo dourado, num
+  quadrado roxo. A fonte é `apps/desktop/public/logo.svg` (também é o favicon e o logo do
+  cabeçalho e do assistente inicial, via `/logo.svg`).
+- Ícones do programa: `cd apps/desktop && npx tauri icon public/logo.svg` e depois apague
+  `src-tauri/icons/ios` (não usamos). Os ícones entram no programa na compilação: toque o
+  `main.rs` se o cargo não recompilar.
+- O mesmo desenho está, animado, na abertura (`splash.html`, classes `lg-*`) e, no Android, em
+  `res/drawable/ic_launcher.xml` (também usado na tela de conectar). Mudou um, mude os outros.
+- Vídeo da animação: `docs/logo/lumen-logo-animacao.mp4`; o logo em PNG: `docs/logo/lumen-logo.png`.
 
 ## Pranchas de design (`docs/design`)
 
@@ -462,5 +614,8 @@ Abra o PNG correspondente antes de mexer numa tela.
   versão web).
 - NDI e Chromecast.
 - Chroma key e desfoque de fundo nas cenas; medidores de áudio das fontes.
+- Captura de tela no Wayland (aparece um aviso); som do navegador embutido no aparelho escolhido
+  no Windows (sai no padrão do sistema); bloqueio de anúncios no navegador; medidor de nível no
+  mixer (só a luz de "tocando som").
 - Extras do Interativos (fundo da contagem, avisos rotativos, sorteio "presentes no culto") e do
   Importar (notas do orador, vídeo embutido).

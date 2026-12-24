@@ -182,6 +182,23 @@ pub type UploadFn = Arc<dyn Fn(&MediaItem) + Send + Sync>;
 pub type PresentationFn = Arc<dyn Fn(&lumen_core::present::Presentation) + Send + Sync>;
 /// As telas mudaram por um aparelho (celular entrou no modo tela).
 pub type OutputsFn = Arc<dyn Fn(&[OutputConfig]) + Send + Sync>;
+/// Algo que o operador deve saber aconteceu na rede (central de notificações).
+pub type EventFn = Arc<dyn Fn(NetEvent) + Send + Sync>;
+
+/// O que acontece na rede e vira notificação no programa.
+#[derive(Clone, Debug, PartialEq, Eq)]
+pub enum NetEvent {
+    /// Um aparelho pareado conectou: nome e função.
+    DeviceIn { name: String, role: String },
+    DeviceOut { name: String, role: String },
+    /// Tela pela rede (TV, outro computador, celular no modo tela), pelo id.
+    ScreenIn { id: String },
+    ScreenOut { id: String },
+    /// Um celular novo pareou com o PIN.
+    Paired { name: String },
+    /// Alguém errou o PIN.
+    PinRefused { name: String },
+}
 
 /// Tamanho máximo de um arquivo enviado pelo celular.
 pub const MAX_UPLOAD: u64 = 4 * 1024 * 1024 * 1024;
@@ -235,13 +252,14 @@ pub struct Config {
     pub on_upload: Option<UploadFn>,
     pub on_presentation: Option<PresentationFn>,
     pub on_outputs: Option<OutputsFn>,
+    pub on_event: Option<EventFn>,
     /// Pasta com o APK do app (veja [`android_release`]).
     pub android: Option<PathBuf>,
 }
 
 impl Config {
     pub fn new(name: &str, port: u16) -> Self {
-        Self { name: name.into(), port, bind: std::net::Ipv4Addr::UNSPECIFIED.into(), announce: false, media_dir: None, assets: None, on_upload: None, on_presentation: None, on_outputs: None, android: None }
+        Self { name: name.into(), port, bind: std::net::Ipv4Addr::UNSPECIFIED.into(), announce: false, media_dir: None, assets: None, on_upload: None, on_presentation: None, on_outputs: None, on_event: None, android: None }
     }
 }
 
@@ -334,6 +352,7 @@ struct AppState {
     on_upload: Option<UploadFn>,
     on_presentation: Option<PresentationFn>,
     on_outputs: Option<OutputsFn>,
+    on_event: Option<EventFn>,
     cameras: Cameras,
     android: Option<PathBuf>,
     /// Quem pôs cada mídia no ar: arquivo → (token, nome do aparelho).
@@ -343,14 +362,41 @@ struct AppState {
 }
 
 /// O que fazer com um comando vindo de um aparelho.
-/// Registra o fim de uma conexão, saia ela por onde sair.
-struct Bye(Option<String>);
+/// Registra o fim de uma conexão, saia ela por onde sair, e avisa o programa.
+struct Bye {
+    screen: Option<String>,
+    /// Aparelho pareado: nome e função.
+    who: Option<(String, String)>,
+    on_event: Option<EventFn>,
+}
+
+impl Bye {
+    fn emit(&self, ev: NetEvent) {
+        if let Some(cb) = &self.on_event {
+            cb(ev);
+        }
+    }
+
+    /// Conectou: tela pela rede ou aparelho pareado.
+    fn hello(&self) {
+        match (&self.screen, &self.who) {
+            (Some(id), _) => self.emit(NetEvent::ScreenIn { id: id.clone() }),
+            (None, Some((name, role))) => self.emit(NetEvent::DeviceIn { name: name.clone(), role: role.clone() }),
+            _ => {}
+        }
+    }
+}
 
 impl Drop for Bye {
     fn drop(&mut self) {
-        match &self.0 {
+        match &self.screen {
             Some(s) => tracing::debug!(target: "lumen::rede", "desconectou: tela “{s}”"),
             None => tracing::debug!(target: "lumen::rede", "desconectou: aparelho"),
+        }
+        match (&self.screen, &self.who) {
+            (Some(id), _) => self.emit(NetEvent::ScreenOut { id: id.clone() }),
+            (None, Some((name, role))) => self.emit(NetEvent::DeviceOut { name: name.clone(), role: role.clone() }),
+            _ => {}
         }
     }
 }
@@ -468,6 +514,13 @@ impl AppState {
         }
         let (role, name) = self.who(token.as_deref(), &self.general());
         format!("“{name}” ({})", role.label())
+    }
+
+    /// Nome e função do aparelho, se ele está pareado.
+    fn paired(&self, token: &Option<String>) -> Option<(String, String)> {
+        let name = self.pairing().device(token.as_deref())?.name.clone();
+        let (role, _) = self.who(token.as_deref(), &self.general());
+        Some((name, role.label().to_string()))
     }
 
     /// `gate`, registrando a decisão no modo de depuração.
@@ -652,6 +705,7 @@ pub async fn start(engine: Arc<Engine>, cfg: Config) -> anyhow::Result<ServerHan
         on_upload: cfg.on_upload,
         on_presentation: cfg.on_presentation,
         on_outputs: cfg.on_outputs,
+        on_event: cfg.on_event,
         cameras: Arc::default(),
         android: cfg.android,
         owners: Arc::default(),
@@ -1156,7 +1210,8 @@ impl Drop for Presence {
 
 async fn client(socket: WebSocket, st: AppState, screen: Option<String>, mut token: Option<String>) {
     tracing::debug!(target: "lumen::rede", "conectou: {}", st.device_label(&token, &screen));
-    let _bye = Bye(screen.clone());
+    let mut bye = Bye { screen: screen.clone(), who: st.paired(&token), on_event: st.on_event.clone() };
+    bye.hello();
     let _presence = Presence::new(st.screens.clone(), screen.clone());
     let pairing = st.pairing();
     let paired = pairing.valid(token.as_deref());
@@ -1225,11 +1280,17 @@ async fn client(socket: WebSocket, st: AppState, screen: Option<String>, mut tok
                             Ok(t) => {
                                 tracing::debug!(target: "lumen::rede", "pareou: “{name}”");
                                 token = Some(t.clone());
+                                bye.emit(NetEvent::Paired { name: name.clone() });
+                                if bye.screen.is_none() && bye.who.is_none() {
+                                    bye.who = st.paired(&token);
+                                    bye.hello();
+                                }
                                 out.push(ServerMsg::Paired { token: t });
                                 out.push(st.auth(&token));
                             }
                             Err(message) => {
                                 tracing::debug!(target: "lumen::rede", "PIN recusado para “{name}”: {message}");
+                                bye.emit(NetEvent::PinRefused { name: name.clone() });
                                 out.push(ServerMsg::PairFailed { message })
                             }
                         },
@@ -1373,6 +1434,60 @@ mod tests {
         next_msg(&mut ws2).await; // state
         ws2.send(TMsg::Text(r#"{"type":"next"}"#.into())).await.unwrap();
         assert!(matches!(next_msg(&mut ws2).await, ServerMsg::Error { .. }));
+    }
+
+    #[tokio::test]
+    async fn network_events_for_the_notification_center() {
+        let engine = Engine::new(Db::open_in_memory().unwrap());
+        let seen: Arc<Mutex<Vec<NetEvent>>> = Arc::default();
+        let s = seen.clone();
+        let cfg = Config { on_event: Some(Arc::new(move |e| s.lock().unwrap().push(e))), ..Config::new("T", 0) };
+        let server = start(engine.clone(), cfg).await.unwrap();
+        let settle = || tokio::time::sleep(std::time::Duration::from_millis(200));
+
+        // Sem parear não é ninguém: nada a avisar.
+        let (mut ws, _) = connect_async(format!("ws://{}/ws", server.addr)).await.unwrap();
+        for _ in 0..4 {
+            next_msg(&mut ws).await;
+        }
+        assert!(seen.lock().unwrap().is_empty());
+        let pin = Pairing::load(&engine.db()).unwrap().pin;
+        let wrong = if pin == "0000" { "1111" } else { "0000" };
+        ws.send(TMsg::Text(format!(r#"{{"type":"pair","pin":"{wrong}","name":"Galaxy"}}"#).into())).await.unwrap();
+        next_msg(&mut ws).await;
+        ws.send(TMsg::Text(format!(r#"{{"type":"pair","pin":"{pin}","name":"Galaxy"}}"#).into())).await.unwrap();
+        let ServerMsg::Paired { token } = next_msg(&mut ws).await else { panic!() };
+        drop(ws);
+        settle().await;
+        let galaxy = || ("Galaxy".to_string(), "Operador".to_string());
+        assert_eq!(
+            *seen.lock().unwrap(),
+            vec![
+                NetEvent::PinRefused { name: "Galaxy".into() },
+                NetEvent::Paired { name: "Galaxy".into() },
+                NetEvent::DeviceIn { name: galaxy().0, role: galaxy().1 },
+                NetEvent::DeviceOut { name: galaxy().0, role: galaxy().1 },
+            ]
+        );
+        seen.lock().unwrap().clear();
+
+        // Voltando com o token, e uma tela pela rede.
+        let (ws, _) = connect_async(format!("ws://{}/ws?token={token}", server.addr)).await.unwrap();
+        let (tv, _) = connect_async(format!("ws://{}/ws?screen=tv1", server.addr)).await.unwrap();
+        settle().await;
+        drop(tv);
+        settle().await;
+        drop(ws);
+        settle().await;
+        assert_eq!(
+            *seen.lock().unwrap(),
+            vec![
+                NetEvent::DeviceIn { name: galaxy().0, role: galaxy().1 },
+                NetEvent::ScreenIn { id: "tv1".into() },
+                NetEvent::ScreenOut { id: "tv1".into() },
+                NetEvent::DeviceOut { name: galaxy().0, role: galaxy().1 },
+            ]
+        );
     }
 
     #[tokio::test]

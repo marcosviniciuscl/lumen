@@ -2,6 +2,7 @@
   // Geral: nome da igreja e deste computador, o que acontece ao abrir.
   import { onMount } from "svelte";
   import { api, inTauri, onAutostart } from "../../api";
+  import { launcher, mb } from "../../launcher.svelte";
   import { live } from "../../live.svelte";
   import { DEFAULT_GENERAL } from "../../settings";
   import Card from "./Card.svelte";
@@ -25,6 +26,53 @@
     onAutostart((on) => (autostart = on));
   });
   // Relatório de erro: grava um .txt na pasta de registro, para mandar a quem cuida do Lumen.
+  // Instalado pelo launcher (AppImage na pasta pessoal): versão, atualização
+  // automática e remover.
+  let confirmRemove = $state(false);
+  let removing = $state(false);
+  let removed = $state(false);
+  onMount(() => launcher.init());
+  const up = $derived(launcher.info.update);
+  const upPct = $derived(up.size > 0 ? Math.min(100, Math.round((up.done / up.size) * 100)) : 0);
+  const checkedAt = $derived(
+    up.checked_ms ? new Date(up.checked_ms).toLocaleString("pt-BR", { day: "2-digit", month: "2-digit", hour: "2-digit", minute: "2-digit" }) : "",
+  );
+  const upText = $derived.by(() => {
+    switch (up.state) {
+      case "checking":
+        return "Procurando…";
+      case "latest":
+        return `Você está na versão mais nova.${checkedAt ? ` Procurou em ${checkedAt}.` : ""}`;
+      case "available":
+        return `A versão ${up.version} está disponível (${mb(up.size)}).`;
+      case "downloading":
+        return `Baixando a versão ${up.version}: ${upPct}% (pode continuar usando).`;
+      case "ready":
+        return `A versão ${up.version} está pronta: entra quando o Lumen abrir de novo.`;
+      case "failed":
+        return up.message || "Não deu para procurar.";
+      case "off":
+        return "Esta versão não procura atualizações sozinha.";
+      default:
+        return "Procura ao abrir o Lumen e a cada 6 horas. Nada é baixado sem você aceitar.";
+    }
+  });
+  const run = (f: () => Promise<void>) => f().catch((e) => live.showError(String(e)));
+
+  async function uninstall() {
+    removing = true;
+    try {
+      await api.launcherUninstall();
+      removed = true;
+      autostart = await api.autostartEnabled().catch(() => false);
+    } catch (e) {
+      live.showError(String(e));
+    } finally {
+      removing = false;
+      confirmRemove = false;
+    }
+  }
+
   let note = $state("");
   let reporting = $state(false);
   let report = $state<{ path: string; text: string } | null>(null);
@@ -110,6 +158,47 @@
     </Row>
   </Card>
 
+  {#if launcher.info.install.state === "installed" || removed}
+    <Card title="Programa">
+      {#if removed}
+        <p class="gnote">Removido. Quando você fechar, o Lumen some do menu de aplicativos. Músicas, cultos e configurações ficaram guardados.</p>
+      {:else}
+        <Row label={`Lumen ${launcher.info.install.installed}`} hint={upText} stack>
+          <div class="gupd">
+            {#if up.state === "available" || (up.state === "failed" && up.size > 0)}
+              <button class="primary" onclick={() => run(api.launcherDownload)}>Baixar a versão {up.version}</button>
+            {:else if up.state === "ready"}
+              <button class="primary" onclick={() => run(api.launcherRestart)}>Reiniciar agora</button>
+            {:else if up.state === "downloading"}
+              <div class="gtrack"><i style:width={`${upPct}%`}></i></div>
+            {/if}
+            {#if up.state !== "off" && up.state !== "downloading"}
+              <button disabled={up.state === "checking"} onclick={() => run(api.launcherCheck)}>
+                {up.state === "checking" ? "Procurando…" : "Procurar atualização"}
+              </button>
+            {/if}
+          </div>
+        </Row>
+        {#if up.state !== "off"}
+          <Row label="Procurar atualizações sozinho" hint="Só avisa: baixar e instalar continua sendo com você.">
+            <input type="checkbox" class="switch" checked={up.auto} onchange={(e) => run(() => api.launcherAuto(e.currentTarget.checked))} />
+          </Row>
+        {/if}
+        <Row label="Instalado neste computador" hint={launcher.info.install.path} stack>
+          {#if confirmRemove}
+            <div class="gconfirm">
+              <span>Tirar o Lumen do computador e do menu?</span>
+              <button class="ghost" disabled={removing} onclick={() => (confirmRemove = false)}>Cancelar</button>
+              <button class="gdanger" disabled={removing} onclick={uninstall}>{removing ? "Removendo…" : "Remover"}</button>
+            </div>
+          {:else}
+            <button onclick={() => (confirmRemove = true)}>Remover do computador</button>
+          {/if}
+        </Row>
+      {/if}
+    </Card>
+  {/if}
+
   <Card title="Relatar um problema" onrestore={() => (g.debug_mode = DEFAULT_GENERAL.debug_mode)}>
     <Row label="Modo de depuração" changed={g.debug_mode !== DEFAULT_GENERAL.debug_mode}
       hint="Anota tudo o que o Lumen faz: comandos, celulares, telões, câmeras, vídeos e erros da tela. Ligue, repita o problema e gere o relatório. Depois desligue: o registro cresce rápido.">
@@ -155,4 +244,12 @@
   .gwarn code { font-size: 11px; padding: 1px 5px; border-radius: 5px; background: var(--s2); color: var(--tx); user-select: all; }
   .grid { display: grid; grid-template-columns: repeat(auto-fit, minmax(420px, 1fr)); gap: 22px; align-items: start; }
   .wide { width: 100%; height: 42px !important; font-size: 15px; }
+  .gnote { margin: 4px 0; color: var(--mu); font-size: 13.5px; line-height: 1.5; }
+  .gconfirm { display: flex; align-items: center; gap: 8px; flex-wrap: wrap; }
+  .gconfirm span { color: var(--mu); font-size: 13.5px; margin-right: 4px; }
+  .gdanger { background: var(--live); color: #fff; }
+  .gdanger:hover { background: color-mix(in srgb, var(--live) 85%, #fff); }
+  .gupd { display: flex; align-items: center; gap: 8px; flex-wrap: wrap; }
+  .gtrack { width: 220px; height: 6px; border-radius: 6px; background: var(--s3); overflow: hidden; }
+  .gtrack i { display: block; height: 100%; background: linear-gradient(90deg, var(--pr), #ffc66b); transition: width 0.3s; }
 </style>

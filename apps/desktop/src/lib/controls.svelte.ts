@@ -77,6 +77,15 @@ export function actionForKey(combo: string, c: Controls | undefined): ActionId |
   return ACTIONS.find((a) => keysFor(a.id, c).includes(combo))?.id ?? null;
 }
 
+/** Telas que usam as próprias teclas (ex.: as setas movem a camada no editor
+ * de cena): enquanto uma delas disser que a tecla é dela, o atalho não roda. */
+const keyOwners = new Set<(e: KeyboardEvent) => boolean>();
+export function ownKeys(f: (e: KeyboardEvent) => boolean) {
+  keyOwners.add(f);
+  return () => void keyOwners.delete(f);
+}
+export const keyIsOwned = (e: KeyboardEvent) => [...keyOwners].some((f) => f(e));
+
 /** Funciona mesmo digitando num campo (F1–F4, Ctrl+…). */
 export function worksWhileTyping(combo: string) {
   return /^(Ctrl|Alt)\+/.test(combo) || /^F\d+$/.test(combo);

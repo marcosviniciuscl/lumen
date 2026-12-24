@@ -21,6 +21,8 @@
   import LiveImage from "./live/LiveImage.svelte";
   import LiveInteractive from "./live/LiveInteractive.svelte";
   import LiveCamera from "./live/LiveCamera.svelte";
+  import { browsers } from "../browsers.svelte";
+  import { shortUrl, sourceKind, SOURCE_TAG } from "../sources";
   import LiveIdle from "./live/LiveIdle.svelte";
   import LiveHidden from "./live/LiveHidden.svelte";
   import LiveRecent from "./live/LiveRecent.svelte";
@@ -130,13 +132,18 @@
           off: () => live.send({ type: "clear_media" }),
         };
       }
-      case "camera":
+      case "camera": {
+        const k = sourceKind(o.id);
+        const web = browsers.byCamera(o.id);
+        const what = { phone: "Câmera do celular", pc: "Câmera do computador", screen: "Tela deste computador", window: "Janela deste computador",
+          browser: `Navegador · ${shortUrl(web?.state?.url || web?.url || "")}` }[k];
         return {
-          title: camName(o.id), tag: "Câmera", color: CAMERA_COLOR,
-          info: [o.id.startsWith("pc-") ? "Câmera do computador" : "Câmera do celular"],
+          title: camName(o.id), tag: SOURCE_TAG[k], color: CAMERA_COLOR,
+          info: [what, web?.state?.title && web.state.title !== web.name ? web.state.title : ""].filter(Boolean),
           open: { label: "Abrir em Cenas", run: () => onopen("scenes") },
           off: () => live.send({ type: "hide_camera" }),
         };
+      }
       case "interactive": {
         const it = s.interactive;
         const base = { tag: "Interativo", color: INTERACTIVE_COLOR, open: { label: "Abrir em Interativos", run: () => onopen("interactive") },

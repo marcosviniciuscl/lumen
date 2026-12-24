@@ -1,0 +1,9 @@
+[package]
+name = "lumen-frames"
+description = "Quadros das fontes do Lumen (captura de tela): BGRA → JPEG"
+version.workspace = true
+edition.workspace = true
+license.workspace = true
+
+[dependencies]
+image = { version = "0.25.10", default-features = false, features = ["jpeg"] }

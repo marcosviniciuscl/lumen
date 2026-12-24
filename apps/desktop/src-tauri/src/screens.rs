@@ -101,7 +101,17 @@ pub fn show(app: &AppHandle, cfg: &OutputConfig, target: Option<Monitor>) -> Cmd
                 }
                 return Ok(full);
             }
-            Err(e) => tracing::warn!("telão nativo indisponível ({e}); usando a versão web"),
+            Err(e) => {
+                tracing::warn!("telão nativo indisponível ({e}); usando a versão web");
+                crate::notices::add(
+                    app,
+                    crate::notices::Level::Warn,
+                    "screen",
+                    &format!("Tela “{}” abriu na versão web", cfg.name),
+                    &format!("O telão nativo não abriu: {e}"),
+                    true,
+                );
+            }
         }
     }
     app.state::<crate::native::Native>().close(&cfg.id);

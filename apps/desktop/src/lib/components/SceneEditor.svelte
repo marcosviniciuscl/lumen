@@ -1,8 +1,10 @@
 <script lang="ts">
   // Editor de cena (prancha 15): camadas arrastáveis num quadro 1920×1080,
   // layouts rápidos, vagas de câmera, automação e propriedades da camada.
-  import type { OutputConfig, Slide } from "../api";
+  import { api, inNet, type OutputConfig, type Slide, type WaitingSource } from "../api";
   import { live } from "../live.svelte";
+  import { ownKeys } from "../controls.svelte";
+  import { SOURCE_DETAIL, sourceKind } from "../sources";
   import {
     NO_CROP, SLOTS, hasCrop, layer, layerTitle, slotLabel, sourceBox, templates, triggerLabel,
     type Crop, type Enter, type Fit, type Layer, type LayerKind, type SceneDef, type Strength, type Trigger,
@@ -15,6 +17,12 @@
     $props();
 
   const s = $derived(live.state!);
+  // Fontes guardadas que ainda não voltaram: mostram o nome na camada.
+  let waiting = $state<WaitingSource[]>([]);
+  $effect(() => {
+    if (!inNet) api.waitingSources().then((w) => (waiting = w)).catch(() => {});
+  });
+  const named = $derived([...s.cameras, ...waiting.map((w) => ({ id: w.camera, name: w.name }))]);
   // svelte-ignore state_referenced_locally
   let draft = $state<SceneDef>(JSON.parse(JSON.stringify(scene)));
   // svelte-ignore state_referenced_locally
@@ -85,14 +93,19 @@
 
   // ---- Layouts rápidos ----
   const cam = (slot: number): LayerKind => ({ type: "camera", slot });
+  // A câmera principal dos layouts rápidos é a que a cena já usa (fonte ou vaga).
+  const cam0 = (): LayerKind => {
+    const c = draft.layers.find((l) => l.type === "camera");
+    return c?.type === "camera" ? (c.source ? { type: "camera", slot: c.slot, source: c.source } : cam(c.slot)) : cam(0);
+  };
   const proj: LayerKind = { type: "projection" };
   const bg = () => layer("fundo", { type: "background" }, 0, 0, 100, 100);
   const quick: { id: string; label: string; make: () => Layer[] }[] = [
-    { id: "full", label: "Tela cheia", make: () => [layer("camera", cam(0), 0, 0, 100, 100)] },
-    { id: "side", label: "Lado a lado", make: () => [bg(), layer("camera", cam(0), 2, 26.5, 47, 47, { radius: 16, shadow: "soft" }), layer("projecao", proj, 51, 26.5, 47, 47, { radius: 16, shadow: "soft" })] },
-    { id: "6040", label: "60 / 40", make: () => [bg(), layer("projecao", proj, 2, 20, 60, 60, { radius: 16, shadow: "soft" }), layer("camera", cam(0), 64, 32, 34, 34, { radius: 16, shadow: "soft" })] },
-    { id: "corner", label: "Canto", make: () => [layer("projecao", proj, 0, 0, 100, 100), layer("camera", cam(0), 71, 69, 26, 26, { radius: 14, shadow: "strong" })] },
-    { id: "lower", label: "Terço inferior", make: () => [layer("camera", cam(0), 0, 0, 100, 100), layer("legenda", { type: "caption" }, 6, 76, 88, 17)] },
+    { id: "full", label: "Tela cheia", make: () => [layer("camera", cam0(), 0, 0, 100, 100)] },
+    { id: "side", label: "Lado a lado", make: () => [bg(), layer("camera", cam0(), 2, 26.5, 47, 47, { radius: 16, shadow: "soft" }), layer("projecao", proj, 51, 26.5, 47, 47, { radius: 16, shadow: "soft" })] },
+    { id: "6040", label: "60 / 40", make: () => [bg(), layer("projecao", proj, 2, 20, 60, 60, { radius: 16, shadow: "soft" }), layer("camera", cam0(), 64, 32, 34, 34, { radius: 16, shadow: "soft" })] },
+    { id: "corner", label: "Canto", make: () => [layer("projecao", proj, 0, 0, 100, 100), layer("camera", cam0(), 71, 69, 26, 26, { radius: 14, shadow: "strong" })] },
+    { id: "lower", label: "Terço inferior", make: () => [layer("camera", cam0(), 0, 0, 100, 100), layer("legenda", { type: "caption" }, 6, 76, 88, 17)] },
     { id: "three", label: "Três câmeras", make: () => [bg(), layer("camera", cam(0), 2, 18, 64, 64, { radius: 14 }), layer("camera-2", cam(1), 68, 18, 30, 30, { radius: 14 }), layer("camera-3", cam(2), 68, 52, 30, 30, { radius: 14 })] },
   ];
   function applyQuick(q: (typeof quick)[number]) {
@@ -105,16 +118,21 @@
 
   // ---- Camadas ----
   let addOpen = $state(false);
-  const addable: { label: string; kind: LayerKind; box: [number, number, number, number] }[] = [
-    ...Array.from({ length: SLOTS }, (_, i) => ({ label: slotLabel(i), kind: cam(i), box: [60, 55, 36, 36] as [number, number, number, number] })),
-    { label: "Projeção", kind: proj, box: [0, 0, 100, 100] },
+  type Addable = { label: string; kind: LayerKind; box: [number, number, number, number]; group?: string };
+  // Qualquer fonte ligada (celular, webcam, tela, janela, página), as vagas e o resto.
+  const addable = $derived<Addable[]>([
+    ...s.cameras.map((c): Addable => ({ label: c.name, kind: { type: "camera", slot: 0, source: c.id }, box: [60, 55, 36, 36], group: "Fontes" })),
+    ...Array.from({ length: SLOTS }, (_, i): Addable => ({ label: `${slotLabel(i)} (vaga)`, kind: cam(i), box: [60, 55, 36, 36], group: "Vagas" })),
+    { label: "Projeção", kind: proj, box: [0, 0, 100, 100], group: "Outras camadas" },
     { label: "Legenda (letra/versículo)", kind: { type: "caption" }, box: [6, 76, 88, 17] },
     { label: "Nome do pregador", kind: { type: "name" }, box: [4, 80, 34, 9] },
     { label: "Logo", kind: { type: "logo" }, box: [0, 0, 100, 100] },
     { label: "Logo no canto", kind: { type: "logo" }, box: [88, 4, 9, 16] },
-    { label: "Fundo escuro", kind: { type: "background" }, box: [0, 0, 100, 100] },
-  ];
-  function addLayer(a: (typeof addable)[number]) {
+    { label: "Fundo escuro", kind: { type: "background" }, box: [0, 0, 100, 100], group: "Outras camadas" },
+  ]);
+  const gname = (i: number) => addable[i]?.group ?? "Outras camadas";
+  const groupOf = (i: number) => (i === 0 || gname(i) !== gname(i - 1) ? gname(i) : null);
+  function addLayer(a: Addable) {
     addOpen = false;
     change(() => {
       const id = `${a.kind.type}-${Math.random().toString(36).slice(2, 6)}`;
@@ -135,6 +153,10 @@
   const subtitle = (l: Layer) => {
     switch (l.type) {
       case "camera": {
+        if (l.source) {
+          const off = s.cameras.some((c) => c.id === l.source) ? "" : waiting.some((w) => w.camera === l.source) ? " · esperando voltar" : " · desligada";
+          return `${SOURCE_DETAIL[sourceKind(l.source)]}${off}`;
+        }
         const id = s.scene_set.slots[l.slot];
         return `vaga → ${s.cameras.find((c) => c.id === id)?.name ?? "sem câmera"}`;
       }
@@ -145,6 +167,30 @@
       case "background": return "degradê escuro";
     }
   };
+  const srcIcon = (id: string) => ({ phone: "phone", pc: "video", screen: "monitor", window: "monitor", browser: "globe" })[sourceKind(id)];
+  // Fonte da camada de câmera: qualquer fonte ligada ou uma vaga.
+  function sourceOptions(l: Layer) {
+    if (l.type !== "camera") return [];
+    const opts = s.cameras.map((c) => ({ value: `src:${c.id}`, label: c.name }));
+    if (l.source && !s.cameras.some((c) => c.id === l.source)) opts.push({ value: `src:${l.source}`, label: `${layerTitle(l, named)} (desligada)` });
+    for (let i = 0; i < SLOTS; i++) {
+      const now = s.cameras.find((c) => c.id === s.scene_set.slots[i])?.name;
+      opts.push({ value: `slot:${i}`, label: `Vaga: ${slotLabel(i)}${now ? ` (agora: ${now})` : ""}` });
+    }
+    return opts;
+  }
+  function setSource(v: string) {
+    change(() => {
+      for (const l of group) {
+        if (l.type !== "camera") continue;
+        if (v.startsWith("src:")) l.source = v.slice(4);
+        else {
+          delete l.source;
+          l.slot = Number(v.slice(5));
+        }
+      }
+    });
+  }
   const kindIcon: Record<LayerKind["type"], string> = {
     camera: "video", projection: "monitor", caption: "type", name: "type", logo: "star", background: "image",
   };
@@ -366,6 +412,16 @@
       });
     }
   }
+  // As setas, Delete, e Enter/Espaço num botão do editor são do editor: não
+  // passam slide nem mandam a prévia ao ar (os atalhos do operador ficam quietos).
+  $effect(() =>
+    ownKeys((e) => {
+      const t = e.target as HTMLElement | null;
+      if (e.ctrlKey || e.metaKey || e.altKey) return false;
+      if (e.key.startsWith("Arrow") || e.key === "Delete" || e.key === "Backspace") return true;
+      return (e.key === "Enter" || e.key === " ") && !!t?.closest?.("button, a, [tabindex]");
+    }),
+  );
   const centered = (l: Layer) => Math.abs(l.x + l.w / 2 - 50) < 0.6 || Math.abs(l.y + l.h / 2 - 50) < 0.6;
 
   // ---- Prévia com conteúdo real ----
@@ -412,7 +468,11 @@
       </div>
       {#if addOpen}
         <div class="menu">
-          {#each addable as a}<button onclick={() => addLayer(a)}><Icon name={kindIcon[a.kind.type]} size={15} /> {a.label}</button>{/each}
+          {#each addable as a, i}
+            {#if groupOf(i)}<span class="mg">{groupOf(i)}</span>{/if}
+            <button onclick={() => addLayer(a)}><Icon name={a.kind.type === "camera" && a.kind.source ? srcIcon(a.kind.source) : kindIcon[a.kind.type]} size={15} /> {a.label}</button>
+          {/each}
+          {#if !s.cameras.length}<span class="mg muted">Nenhuma fonte ligada: ligue em Cenas › Fontes.</span>{/if}
         </div>
       {/if}
       <div class="layers">
@@ -427,7 +487,7 @@
             onkeydown={(e) => e.key === "Enter" && choose(l.id)}>
             <span class="grip"><Icon name="grip" size={14} /></span>
             <span class={["ic", l.type]}><Icon name={kindIcon[l.type]} size={16} /></span>
-            <span class="tx"><b>{layerTitle(l)}</b><small>{subtitle(l)}</small></span>
+            <span class="tx"><b>{layerTitle(l, named)}</b><small>{subtitle(l)}</small></span>
             <button class="eye" title={l.visible ? "Esconder" : "Mostrar"}
               onclick={(e) => { e.stopPropagation(); change(() => (l.visible = !l.visible)); }}>
               <Icon name={l.visible ? "eye" : "eyeOff"} size={16} />
@@ -515,14 +575,14 @@
     <aside class="right scroll">
       {#if sel}
         <div class="ph">
-          <b>{layerTitle(sel)}</b>
+          <b>{layerTitle(sel, named)}</b>
           <span class="muted small">{sel.type === "camera" ? "Camada de vídeo" : sel.type === "projection" ? "Saída do Lumen" : "Camada de texto e imagem"}</span>
         </div>
         {#if sel.type === "camera"}
-          <label class="field">Vaga
-            <Select value={String(sel.slot)} onchange={(v) => setSel("slot" as keyof Layer, Number(v) as never)}
-              options={Array.from({ length: SLOTS }, (_, i) => ({ value: String(i), label: slotLabel(i) }))} />
+          <label class="field">Fonte
+            <Select value={sel.source ? `src:${sel.source}` : `slot:${sel.slot}`} onchange={setSource} options={sourceOptions(sel)} />
           </label>
+          <p class="muted small">{sel.source ? "Esta camada mostra sempre esta fonte." : "A vaga mostra a câmera escolhida para ela; trocar a câmera da vaga muda todas as cenas que a usam."}</p>
         {/if}
         <span class="label">Posição e tamanho</span>
         <div class="xywh">
@@ -626,6 +686,7 @@
   .menu { display: flex; flex-direction: column; background: var(--s2); border-radius: 10px; padding: 4px; }
   .menu button { justify-content: flex-start; background: none; height: 34px; display: flex; align-items: center; gap: 8px; font-size: 13px; }
   .menu button:hover { background: var(--s3); }
+  .menu .mg { font-size: 11px; text-transform: uppercase; letter-spacing: .06em; color: var(--mu); padding: 8px 10px 2px; }
   .layers { display: flex; flex-direction: column; gap: 6px; }
   .ly { display: flex; align-items: center; gap: 10px; padding: 8px; border-radius: 10px; border: 2px solid transparent; cursor: pointer; }
   .ly:hover { background: var(--s2); }

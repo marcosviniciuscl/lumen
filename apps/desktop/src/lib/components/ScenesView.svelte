@@ -3,9 +3,14 @@
   // Ar, como numa mesa de corte. Monta na prévia e manda ao ar.
   import { onMount } from "svelte";
   import { live } from "../live.svelte";
-  import { api, inNet, type LocalCamera, type OutputConfig } from "../api";
+  import { api, inNet, type OutputConfig, type WaitingSource } from "../api";
+  import { browsers } from "../browsers.svelte";
+  import { browserIdOf, shortUrl, sourceKind, SOURCE_DETAIL } from "../sources";
+  import BrowserControl from "./BrowserControl.svelte";
+  import AddSource, { ADD_KINDS, type AddKind } from "./AddSource.svelte";
+  import AudioMixer from "./AudioMixer.svelte";
   import { screens } from "../screens.svelte";
-  import { busOf, layer, slotLabel, type SceneDef } from "../scenes";
+  import { busOf, layer, slotLabel, usesCamera, type SceneDef } from "../scenes";
   import Icon from "./Icon.svelte";
   import SceneRender from "./SceneRender.svelte";
   import CameraFeed from "./CameraFeed.svelte";
@@ -82,22 +87,67 @@
   }
 
   // ---- Fontes ----
-  let locals = $state<LocalCamera[]>([]);
-  let busy = $state<string | null>(null);
-  let addOpen = $state(false);
-  const loadLocals = () => api.localCameras().then((l) => (locals = l)).catch(() => {});
-  onMount(() => {
-    if (!inNet) loadLocals();
+  // "Adicionar fonte" abre a lista de tipos (como o "+" do OBS); o tipo
+  // escolhido abre a janela de configurar (AddSource).
+  let menuOpen = $state(false);
+  let adding = $state<AddKind | null>(null);
+  const kinds = $derived(ADD_KINDS.filter((k) => !inNet || !k.pc));
+  function startAdd(k: AddKind) {
+    menuOpen = false;
+    adding = k;
+  }
+  // Fontes guardadas que ainda não voltaram (janela de um programa fechado,
+  // câmera desconectada): voltam sozinhas; aqui dá para esquecer.
+  let waiting = $state<WaitingSource[]>([]);
+  $effect(() => {
+    void (s?.cameras ?? []).map((c) => c.id).join();
+    if (!inNet) api.waitingSources().then((w) => (waiting = w)).catch(() => {});
   });
-  async function toggleLocal(c: LocalCamera) {
-    busy = c.device;
+  const waitingText = (w: WaitingSource) =>
+    w.device.startsWith("janela:") ? "esperando a janela abrir (volta sozinha)"
+    : w.device.startsWith("tela:") ? "esperando a tela (volta sozinha)"
+    : w.device.startsWith("web:") ? "a página não abriu"
+    : "a câmera não abriu";
+  async function retry(w: WaitingSource) {
     try {
-      await api.setLocalCamera(c.device, c.name, !c.on);
+      if (w.device.startsWith("web:")) await api.browserSetOn(w.device.slice(4), true);
+      else await api.setLocalCamera(w.device, w.name, true);
     } catch (e) {
       live.showError(String(e));
-    } finally {
-      busy = null;
-      await loadLocals();
+    }
+  }
+  async function forgetSource(w: WaitingSource) {
+    await api.forgetSource(w.device).catch((e) => live.showError(String(e)));
+    waiting = waiting.filter((x) => x.device !== w.device);
+  }
+  // Navegador embutido: páginas salvas; ligada vira câmera.
+  onMount(() => {
+    if (!inNet) browsers.start();
+  });
+  // Janela para mexer na página.
+  let pageOpen = $state<string | null>(null);
+  const pageInfo = $derived(pageOpen ? (browsers.list?.sources.find((b) => b.id === pageOpen) ?? null) : null);
+  let pageDialog: HTMLDialogElement | undefined = $state();
+  $effect(() => {
+    if (pageInfo && pageDialog && !pageDialog.open) pageDialog.showModal();
+  });
+  const closePage = () => {
+    pageDialog?.close();
+    pageOpen = null;
+  };
+  /** Fonte deste computador que dá para desligar no cartão. */
+  async function turnOff(id: string) {
+    const kind = sourceKind(id);
+    const web = browserIdOf(id);
+    try {
+      if (web) await api.browserSetOn(web, false);
+      else if (kind === "screen" || kind === "window") await api.setScreenSource(id.replace(/^pc-(tela|janela)-/, "$1:"), "", false);
+      else if (kind === "pc") {
+        const cam = (await api.localCameras()).find((c) => c.id === id);
+        if (cam) await api.setLocalCamera(cam.device, cam.name, false);
+      }
+    } catch (e) {
+      live.showError(String(e));
     }
   }
   // Em quais telões uma vaga (ou a projeção) está no ar agora.
@@ -112,7 +162,8 @@
       .map((o) => o.name);
     return names.length ? `Em: ${names.join(", ")}` : "Fora do ar";
   }
-  const usesSlot = (slot: number) => (sc: SceneDef) => sc.layers.some((l) => l.visible && l.type === "camera" && l.slot === slot);
+  const usesCam = (id: string) => (sc: SceneDef) => !!s && sc.layers.some(usesCamera(s.scene_set, id));
+  const inScenes = (id: string) => !!s && s.scene_set.scenes.some(usesCam(id));
   const usesProjection = (sc: SceneDef) => sc.layers.some((l) => l.visible && l.type === "projection");
 
   function onKey(e: KeyboardEvent) {
@@ -214,29 +265,24 @@
     <div class="row-head">
       <span class="label">Fontes</span>
       <span class="grow"></span>
-      <button class="sm" onclick={() => { addOpen = !addOpen; if (addOpen && !inNet) loadLocals(); }}>
-        <Icon name="plus" size={14} /> Adicionar fonte
-      </button>
-    </div>
-    {#if addOpen}
-      <div class="addbox">
-        <p class="muted small">Celular: abra o app Lumen e toque em <b>Câmera do celular</b> (aba Mais). Ele aparece aqui sozinho.</p>
-        {#if !inNet}
-          {#each locals as c (c.device)}
-            <div class="local">
-              <Icon name="camera" size={16} />
-              <span class="grow">{c.name} <span class="muted small">{c.device === "test" ? "" : c.device}</span></span>
-              <button class={["sm", { primary: !c.on }]} disabled={busy === c.device} onclick={() => toggleLocal(c)}>
-                {busy === c.device ? "Abrindo…" : c.on ? "Desligar" : "Ligar"}
+      <div class="addwrap">
+        <button class="sm" aria-haspopup="menu" aria-expanded={menuOpen} onclick={() => (menuOpen = !menuOpen)}>
+          <Icon name="plus" size={14} /> Adicionar fonte
+        </button>
+        {#if menuOpen}
+          <!-- svelte-ignore a11y_click_events_have_key_events, a11y_no_static_element_interactions -->
+          <div class="menu-veil" onclick={() => (menuOpen = false)}></div>
+          <div class="addmenu" role="menu">
+            {#each kinds as k (k.kind)}
+              <button role="menuitem" onclick={() => startAdd(k.kind)}>
+                <Icon name={k.icon} size={16} />
+                <span class="am-tx"><b>{k.label}</b><small>{k.hint}</small></span>
               </button>
-            </div>
-          {:else}
-            <p class="muted small">Nenhuma webcam ou placa de captura encontrada neste computador.</p>
-          {/each}
-          <p class="muted small">Webcam ou placa de captura HDMI-USB (para ligar uma filmadora). Feche outros programas que estejam usando a câmera.</p>
+            {/each}
+          </div>
         {/if}
       </div>
-    {/if}
+    </div>
     <div class="sources">
       {#each s.cameras.map((c) => ({ c, slot: s.scene_set.slots.indexOf(c.id) })) as { c, slot } (c.id)}
         <div class="src">
@@ -244,17 +290,25 @@
             <span class="feed"><CameraFeed id={c.id} live={live.perf.live_thumbnails} cover /></span>
             <div class="info">
               <b>{c.name}</b>
-              <span class="muted small">{c.id.startsWith("pc-") ? "Câmera deste computador" : "App Lumen · celular"}</span>
+              <span class="muted small">{SOURCE_DETAIL[sourceKind(c.id)]}{#if browsers.byCamera(c.id)} · {shortUrl(browsers.byCamera(c.id)!.state?.url || browsers.byCamera(c.id)!.url)}{/if}</span>
               <span class="small"><span class="dot ok"></span> conectada</span>
             </div>
           </div>
+          {#if !inNet && sourceKind(c.id) !== "phone"}
+            <div class="src-act">
+              {#if browserIdOf(c.id)}
+                <button class="sm" onclick={() => (pageOpen = browserIdOf(c.id))}><Icon name="globe" size={13} /> Mexer na página</button>
+              {/if}
+              <button class="sm ghost" title="Desliga a fonte (ela não volta sozinha ao abrir o Lumen)" onclick={() => turnOff(c.id)}>Desligar</button>
+            </div>
+          {/if}
           <Select value={slot >= 0 ? String(slot) : ""} label="Vaga da câmera"
             onchange={(v) => {
               if (slot >= 0) send({ type: "set_camera_slot", slot, camera: null });
               if (v !== "") send({ type: "set_camera_slot", slot: Number(v), camera: c.id });
             }}
-            options={[{ value: "", label: "Sem vaga (não aparece nas cenas)" }, ...s.scene_set.slots.map((_, i) => ({ value: String(i), label: slotLabel(i) }))]} />
-          <span class="muted small">{slot >= 0 ? usedIn(usesSlot(slot)) : "Escolha uma vaga para usar nas cenas"}</span>
+            options={[{ value: "", label: "Sem vaga" }, ...s.scene_set.slots.map((_, i) => ({ value: String(i), label: slotLabel(i) }))]} />
+          <span class="muted small">{inScenes(c.id) ? usedIn(usesCam(c.id)) : "Em nenhuma cena: escolha uma vaga ou ponha numa cena (Editar cena › Adicionar)"}</span>
         </div>
       {/each}
       <div class="src">
@@ -268,8 +322,26 @@
         </div>
         <span class="muted small">{usedIn(usesProjection)}</span>
       </div>
+      {#each waiting as w (w.device)}
+        <div class="src off">
+          <div class="top">
+            <span class="feed empty"><Icon name={w.device.startsWith("web:") ? "globe" : w.device.startsWith("tela:") || w.device.startsWith("janela:") ? "monitor" : "camera"} size={22} /></span>
+            <div class="info">
+              <b>{w.name}</b>
+              <span class="muted small">{SOURCE_DETAIL[sourceKind(w.camera)]}</span>
+              <span class="small"><span class="dot"></span> {waitingText(w)}</span>
+            </div>
+          </div>
+          <div class="src-act">
+            {#if !w.device.startsWith("janela:") && !w.device.startsWith("tela:")}
+              <button class="sm" onclick={() => retry(w)}>Tentar de novo</button>
+            {/if}
+            <button class="sm ghost" title="Não volta mais sozinha" onclick={() => forgetSource(w)}>Esquecer</button>
+          </div>
+        </div>
+      {/each}
       {#each s.scene_set.slots as id, i}
-        {#if id && !s.cameras.some((c) => c.id === id)}
+        {#if id && !s.cameras.some((c) => c.id === id) && !waiting.some((w) => w.camera === id)}
           <div class="src off">
             <div class="top">
               <span class="feed empty"><Icon name="camera" size={22} /></span>
@@ -284,10 +356,26 @@
         {/if}
       {/each}
     </div>
+    <div class="row-head"><span class="label">Mixer de áudio</span></div>
+    <AudioMixer onopen={(id) => (pageOpen = id)} />
   {:else if s}
     <p class="muted">Nenhum telão de apresentação. Crie um em Telas e saídas.</p>
   {/if}
 </div>
+{/if}
+
+{#if adding}
+  <AddSource kind={adding} onclose={() => (adding = null)} />
+{/if}
+
+{#if pageInfo}
+  <dialog class="pg" bind:this={pageDialog} oncancel={(e) => { e.preventDefault(); closePage(); }}>
+    <header>
+      <h2>{pageInfo.name}</h2>
+      <button class="ghost pg-close" onclick={closePage} aria-label="Fechar"><Icon name="x" /></button>
+    </header>
+    <div class="pg-body"><BrowserControl src={pageInfo} /></div>
+  </dialog>
 {/if}
 
 <style>
@@ -344,8 +432,24 @@
   .num { color: var(--dim); font-size: 12px; }
   .card.new { align-items: center; justify-content: center; gap: 8px; min-height: 150px; height: auto; color: var(--mu);
     border: 2px dashed var(--bd); background: transparent; flex-direction: row; }
-  .addbox { display: flex; flex-direction: column; gap: 8px; padding: 14px; border-radius: 12px; background: var(--s1); max-width: 720px; }
-  .local { display: flex; align-items: center; gap: 10px; padding: 8px 10px; background: var(--s2); border-radius: 10px; }
+  .addwrap { position: relative; }
+  .menu-veil { position: fixed; inset: 0; z-index: 20; }
+  .addmenu { position: absolute; right: 0; top: calc(100% + 6px); z-index: 21; width: 300px; display: flex; flex-direction: column;
+    padding: 6px; border-radius: 12px; background: var(--s2); border: 1px solid var(--bd); box-shadow: 0 12px 32px rgba(0, 0, 0, 0.45); }
+  .addmenu button { display: flex; align-items: center; gap: 12px; padding: 8px 10px; height: auto; background: none; text-align: left; border-radius: 8px; }
+  .addmenu button:hover, .addmenu button:focus-visible { background: var(--s3); }
+  .am-tx { display: flex; flex-direction: column; gap: 2px; }
+  .am-tx b { font-size: 13px; }
+  .am-tx small { font-size: 12px; color: var(--mu); }
+  .src-act { display: flex; gap: 8px; }
+  .pg { width: min(1280px, 94vw); height: min(860px, 92vh); padding: 0; background: var(--s1); color: var(--tx);
+    border: 1px solid var(--bd); border-radius: 16px; display: flex; flex-direction: column; }
+  .pg:not([open]) { display: none; }
+  .pg::backdrop { background: rgba(0, 0, 0, 0.6); }
+  .pg header { display: flex; align-items: center; gap: 10px; padding: 16px 20px 8px; }
+  .pg h2 { margin: 0; flex: 1; font-size: 18px; }
+  .pg-close { width: 36px; padding: 0; }
+  .pg-body { flex: 1; min-height: 0; padding: 0 20px 20px; display: flex; flex-direction: column; }
   .sources { display: grid; grid-template-columns: repeat(auto-fill, minmax(300px, 1fr)); gap: 14px; }
   .src { display: flex; flex-direction: column; gap: 10px; padding: 8px 10px 12px 8px; border-radius: 12px; background: var(--s1); }
   .src.off { opacity: 0.7; }

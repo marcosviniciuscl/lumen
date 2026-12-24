@@ -18,7 +18,21 @@
         "height": 960,
         "minWidth": 1200,
         "minHeight": 720,
+        "visible": false,
+        "decorations": false,
         "backgroundColor": "#0B0D12"
+      },
+      {
+        "label": "splash",
+        "title": "Lumen",
+        "url": "splash.html",
+        "width": 600,
+        "height": 280,
+        "center": true,
+        "resizable": false,
+        "maximizable": false,
+        "decorations": false,
+        "backgroundColor": "#12151C"
       }
     ],
     "security": {

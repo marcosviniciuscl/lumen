@@ -1,18 +1,30 @@
 <script lang="ts">
   // Câmera no ar (prancha 16d): a imagem da câmera e os botões para trocar.
+  // Página do navegador embutido no ar: dá para mexer nela daqui.
+  import { inNet } from "../../api";
+  import { browsers } from "../../browsers.svelte";
   import { live } from "../../live.svelte";
+  import BrowserControl from "../BrowserControl.svelte";
   import CameraFeed from "../CameraFeed.svelte";
 
   let { id }: { id: string } = $props();
 
   const cams = $derived(live.state!.cameras);
+  $effect(() => {
+    if (!inNet) browsers.start();
+  });
+  const web = $derived(browsers.byCamera(id));
 </script>
 
 <div class="lc">
-  <div class="lc-feed">
-    <CameraFeed {id} />
-    <span class="lc-tag">● Ao vivo</span>
-  </div>
+  {#if web}
+    <BrowserControl src={web} />
+  {:else}
+    <div class="lc-feed">
+      <CameraFeed {id} />
+      <span class="lc-tag">● Ao vivo</span>
+    </div>
+  {/if}
   {#if cams.length > 1}
     <div class="lc-list">
       {#each cams as c (c.id)}

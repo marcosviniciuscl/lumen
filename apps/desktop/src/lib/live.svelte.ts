@@ -5,6 +5,8 @@ import { api, inNet, onGeneral, onPerf, onState, type Command, type GeneralSetti
 import { elog } from "./debug";
 import { forProfile, type PerfSettings } from "./perf";
 import { normalizeGeneral } from "./settings";
+import { notices } from "./notices.svelte";
+import { splashAfter } from "./splash";
 
 class Live {
   state = $state<LiveState | null>(null);
@@ -34,7 +36,11 @@ class Live {
       this.general = normalizeGeneral(g);
       this.needsSetup = !g.setup_done;
     });
-    const [state, perf, general] = await Promise.all([api.getState(), api.getPerf(), api.getGeneral(), initMedia()]);
+    const [state, [perf, general]] = await Promise.all([
+      splashAfter("state", api.getState()),
+      splashAfter("settings", Promise.all([api.getPerf(), api.getGeneral()])),
+      splashAfter("media", initMedia()),
+    ]);
     this.state = state;
     if (perf) this.perf = { ...forProfile("balanced"), ...perf };
     this.general = normalizeGeneral(general);
@@ -72,8 +78,16 @@ class Live {
   }
 
   showError(msg: string) {
-    // O operador viu um erro: vai ao registro mesmo com a depuração desligada.
+    // O operador viu um erro: vai ao registro mesmo com a depuração desligada,
+    // e fica na central de notificações.
     elog("aviso de erro mostrado", msg);
+    notices.record("error", "error", msg);
+    this.toast(msg, true);
+  }
+
+  /** Só o balão (a notificação já foi guardada). */
+  toast(msg: string, error = false) {
+    if (!error) return this.showInfo(msg);
     this.error = msg;
     clearTimeout(this.errorTimer);
     this.errorTimer = setTimeout(() => (this.error = null), 4000);

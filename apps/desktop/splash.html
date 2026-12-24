@@ -1,0 +1,236 @@
+<!doctype html>
+<html lang="pt-BR">
+  <head>
+    <meta charset="UTF-8" />
+    <title>Lumen</title>
+    <link rel="icon" type="image/svg+xml" href="/logo.svg" />
+    <script>
+      // Mesmo tema da tela do operador.
+      try {
+        var t = localStorage.getItem("lumen-theme") || "dark";
+        if (t === "system") t = matchMedia("(prefers-color-scheme: light)").matches ? "light" : "dark";
+        document.documentElement.dataset.theme = t;
+      } catch (e) {}
+    </script>
+    <style>
+      /* Janelinha de abertura (src-tauri: janela "splash"): aparece no meio da
+         tela enquanto a janela do operador carrega escondida. À esquerda o logo
+         em movimento; à direita o que está carregando (src/splash.ts) ou, num
+         AppImage solto, a pergunta se instala (ou atualiza) o Lumen. */
+      :root {
+        --bg: #12151c; --tx: #e8eaf0; --mu: #8a91a1; --dim: #5a6172; --pr: #7c5cff; --ok: #22c483;
+        --line: rgba(255, 255, 255, 0.1);
+        color-scheme: dark;
+      }
+      :root[data-theme="light"] {
+        --bg: #ffffff; --tx: #161a23; --mu: #596071; --dim: #8b92a2; --pr: #6a48f5; --ok: #0f9a63;
+        --line: rgba(0, 0, 0, 0.14);
+        color-scheme: light;
+      }
+      * { box-sizing: border-box; }
+      html, body { margin: 0; height: 100%; overflow: hidden; background: var(--bg); }
+      body {
+        display: flex; color: var(--tx); user-select: none; cursor: default;
+        font-family: "Inter", system-ui, -apple-system, "Segoe UI", Roboto, sans-serif;
+        border: 1px solid var(--line);
+      }
+      /* O logo, sempre sobre o roxo da marca. */
+      .art {
+        position: relative; width: 250px; flex-shrink: 0; overflow: hidden;
+        display: grid; place-items: center;
+        background: radial-gradient(circle at 30% 18%, #33208a, transparent 60%),
+          radial-gradient(circle at 80% 95%, rgba(255, 181, 71, 0.22), transparent 55%),
+          linear-gradient(160deg, #1d1450, #0d0a22);
+      }
+      .art::before {
+        content: ""; position: absolute; inset: 0;
+        background-image: radial-gradient(rgba(255, 255, 255, 0.12) 1px, transparent 1px); background-size: 18px 18px;
+        -webkit-mask-image: radial-gradient(circle at center, #000 0, transparent 70%);
+        mask-image: radial-gradient(circle at center, #000 0, transparent 70%);
+      }
+      .mark { position: relative; width: 148px; height: 148px; animation: pop 0.55s cubic-bezier(0.2, 0.9, 0.3, 1.2) both; }
+      .halo {
+        position: absolute; inset: -70px; border-radius: 50%;
+        background: radial-gradient(circle, rgba(255, 200, 120, 0.32), rgba(124, 92, 255, 0.25) 38%, rgba(124, 92, 255, 0) 66%);
+        animation: breathe 3s ease-in-out infinite;
+      }
+      .mark svg { position: relative; display: block; width: 100%; height: 100%; filter: drop-shadow(0 14px 28px rgba(0, 0, 0, 0.45)); }
+      .lg-fb { transform-box: fill-box; transform-origin: center; }
+      .lg-horizon, .lg-shadow { animation: lg-grow 0.45s cubic-bezier(0.2, 0.9, 0.3, 1.15) 0.12s both; }
+      .lg-sun { animation: lg-rise 0.7s cubic-bezier(0.2, 1.1, 0.35, 1) 0.28s both; }
+      .lg-glow { animation: lg-bloom 0.8s ease-out 0.35s both, lg-glow 3s ease-in-out 1.2s infinite; }
+      .lg-arc { animation: lg-draw 0.5s cubic-bezier(0.3, 0.7, 0.2, 1) 0.6s both; }
+      .lg-arc2 { animation: lg-draw 0.55s cubic-bezier(0.3, 0.7, 0.2, 1) 0.74s both, lg-lit 2.8s ease-in-out 1.3s infinite; }
+      .lg-ref { animation: lg-ref 0.5s ease-out 0.85s both, lg-shimmer 2.4s ease-in-out 1.4s infinite alternate; }
+      .lg-ref2 { animation-delay: 0.95s, 1.6s; }
+      .lg-wave { opacity: 0; animation: lg-wave 2.8s cubic-bezier(0.2, 0.6, 0.4, 1) 1.3s infinite; }
+
+      .info { position: relative; flex: 1; min-width: 0; display: flex; flex-direction: column; padding: 28px 30px 24px; }
+      .info > * { animation: rise 0.5s cubic-bezier(0.2, 0.8, 0.2, 1) both; }
+      .ver { position: absolute; top: 14px; right: 16px; font-size: 11px; color: var(--dim); font-variant-numeric: tabular-nums; }
+      .name {
+        font-size: 36px; font-weight: 700; letter-spacing: -0.02em; line-height: 1.1; animation-delay: 0.3s;
+        background: linear-gradient(100deg, var(--tx) 40%, #ffc66b 50%, var(--tx) 60%);
+        background-size: 260% 100%; -webkit-background-clip: text; background-clip: text; color: transparent;
+        animation: rise 0.5s cubic-bezier(0.2, 0.8, 0.2, 1) 0.3s both, shine 3.2s ease-in-out 0.9s infinite;
+      }
+      .tag { margin-top: 5px; font-size: 14px; color: var(--mu); animation-delay: 0.38s; }
+      .steps { list-style: none; margin: auto 0; padding: 14px 0;  display: grid; gap: 11px; font-size: 14px; animation-delay: 0.46s; }
+      .steps li { display: flex; align-items: center; gap: 10px; color: var(--mu); transition: color 0.25s; }
+      .steps li.done { color: var(--tx); }
+      .ic {
+        position: relative; flex-shrink: 0; width: 17px; height: 17px; border-radius: 50%;
+        border: 2px solid rgba(138, 145, 161, 0.3); border-top-color: var(--pr);
+        animation: spin 0.8s linear infinite;
+      }
+      li.done .ic { border: 0; background: var(--ok); animation: check 0.35s cubic-bezier(0.3, 1.6, 0.5, 1); }
+      li.done .ic::after {
+        content: ""; position: absolute; left: 6px; top: 3px; width: 4px; height: 8px;
+        border: solid #fff; border-width: 0 2px 2px 0; transform: rotate(45deg);
+      }
+      .foot { animation-delay: 0.54s; }
+      .track { height: 4px; border-radius: 4px; overflow: hidden; background: rgba(138, 145, 161, 0.2); }
+      .fill {
+        position: relative; height: 100%; width: 20%; border-radius: 4px; overflow: hidden;
+        background: linear-gradient(90deg, var(--pr), #ffc66b);
+        box-shadow: 0 0 12px rgba(124, 92, 255, 0.55);
+        transition: width 0.45s cubic-bezier(0.2, 0.8, 0.2, 1);
+      }
+      .fill::after {
+        content: ""; position: absolute; inset: 0; width: 60px;
+        background: linear-gradient(90deg, transparent, rgba(255, 255, 255, 0.55), transparent);
+        animation: sweep 1.3s ease-in-out infinite;
+      }
+      .status { display: flex; justify-content: space-between; margin-top: 10px; font-size: 13px; color: var(--mu); }
+      .status b { font-weight: 600; font-variant-numeric: tabular-nums; color: var(--tx); }
+
+      /* Pergunta de instalar: no lugar do nome e da lista. */
+      .ask { display: none; flex: 1; flex-direction: column; justify-content: center; animation-delay: 0.1s; }
+      body.asking .ask { display: flex; }
+      body.asking .name, body.asking .tag, body.asking .steps, body.asking .foot { display: none; }
+      .ask h1 { margin: 0; font-size: 22px; line-height: 1.25; letter-spacing: -0.01em; }
+      .vers { display: flex; align-items: center; gap: 8px; margin-top: 10px; font-size: 13px; color: var(--mu); }
+      .vers span, .vers b {
+        padding: 3px 9px; border-radius: 999px; border: 1px solid var(--line); font-variant-numeric: tabular-nums;
+      }
+      .vers b { color: var(--tx); border-color: var(--pr); }
+      .vers[hidden] { display: none; }
+      .ask p { margin: 10px 0 0; font-size: 13.5px; line-height: 1.5; color: var(--mu); }
+      .ask p.err { color: #ff5a6e; }
+      .acts { display: flex; justify-content: flex-end; gap: 8px; margin-top: 18px; }
+      .acts button {
+        height: 38px; min-width: 104px; padding: 0 16px; border-radius: 10px; cursor: pointer;
+        font: 600 14px inherit; font-family: inherit;
+      }
+      .acts button:disabled { opacity: 0.6; cursor: default; }
+      .acts .no { background: transparent; color: var(--mu); border: 1px solid var(--line); }
+      .acts .yes { background: var(--pr); color: #fff; border: 0; box-shadow: 0 6px 18px rgba(124, 92, 255, 0.35); }
+      .busy { display: none; align-items: center; gap: 10px; margin-top: 18px; font-size: 14px; color: var(--mu); }
+      body.working .busy { display: flex; }
+      body.working .acts { display: none; }
+      .busy .ic { position: relative; flex-shrink: 0; width: 17px; height: 17px; border-radius: 50%;
+        border: 2px solid rgba(138, 145, 161, 0.3); border-top-color: var(--pr); animation: spin 0.8s linear infinite; }
+
+      @keyframes rise { from { opacity: 0; transform: translateY(8px); } }
+      @keyframes pop { from { opacity: 0; transform: scale(0.82); } }
+      @keyframes spin { to { transform: rotate(360deg); } }
+      @keyframes breathe { 50% { transform: scale(1.12); opacity: 0.75; } }
+      @keyframes shine { from { background-position: 100% 0; } to { background-position: 0 0; } }
+      @keyframes sweep { from { transform: translateX(-60px); } to { transform: translateX(320px); } }
+      @keyframes check { from { transform: scale(0.4); } }
+      @keyframes lg-grow { from { transform: scaleX(0); opacity: 0; } }
+      @keyframes lg-rise { from { transform: translateY(190px); } }
+      @keyframes lg-bloom { from { opacity: 0; transform: scale(0.5); } }
+      @keyframes lg-glow { 50% { transform: scale(1.08); opacity: 0.8; } }
+      @keyframes lg-draw {
+        from { stroke-dasharray: 0 2; stroke-dashoffset: -0.5; opacity: 0; }
+        15% { opacity: 1; }
+        to { stroke-dasharray: 1 2; stroke-dashoffset: 0; }
+      }
+      @keyframes lg-lit { 0%, 40%, 80%, 100% { stroke-opacity: 0.5; } 58% { stroke-opacity: 0.95; } }
+      @keyframes lg-ref { from { transform: scaleX(0.2); opacity: 0; } }
+      @keyframes lg-shimmer { to { transform: translateX(14px) scaleX(0.92); opacity: 0.6; } }
+      @keyframes lg-wave { 0% { transform: scale(1); opacity: 0.75; } 75% { opacity: 0; } 100% { transform: scale(2.5); opacity: 0; } }
+      @media (prefers-reduced-motion: reduce) {
+        *, *::before, *::after { animation: none !important; }
+        .lg-wave { display: none; }
+        .name { color: var(--tx); }
+      }
+    </style>
+  </head>
+  <body>
+    <div class="art">
+      <div class="mark">
+        <div class="halo"></div>
+      <svg viewBox="0 0 1024 1024">
+        <defs>
+          <linearGradient id="lg-bg" x1="0" y1="0" x2="1" y2="1">
+            <stop offset="0" stop-color="#A68CFF" /><stop offset="0.5" stop-color="#6C4BF6" /><stop offset="1" stop-color="#3B1FB0" />
+          </linearGradient>
+          <radialGradient id="lg-sheen" cx="0.28" cy="0.12" r="0.85">
+            <stop offset="0" stop-color="#FFFFFF" stop-opacity="0.32" /><stop offset="0.6" stop-color="#FFFFFF" stop-opacity="0" />
+          </radialGradient>
+          <linearGradient id="lg-sun" x1="0" y1="0" x2="0" y2="1">
+            <stop offset="0" stop-color="#FFF6DA" /><stop offset="1" stop-color="#FFB547" />
+          </linearGradient>
+          <radialGradient id="lg-glow">
+            <stop offset="0" stop-color="#FFD27A" stop-opacity="0.7" /><stop offset="1" stop-color="#FFD27A" stop-opacity="0" />
+          </radialGradient>
+          <linearGradient id="lg-ink" gradientUnits="userSpaceOnUse" x1="0" y1="120" x2="0" y2="520">
+            <stop offset="0" stop-color="#FFFFFF" /><stop offset="1" stop-color="#EEE9FF" />
+          </linearGradient>
+          <linearGradient id="lg-gold" gradientUnits="userSpaceOnUse" x1="300" y1="0" x2="724" y2="0">
+            <stop offset="0" stop-color="#FFD27A" stop-opacity="0" /><stop offset="0.5" stop-color="#FFE3A3" /><stop offset="1" stop-color="#FFD27A" stop-opacity="0" />
+          </linearGradient>
+          <filter id="lg-soft" x="-30%" y="-30%" width="160%" height="160%"><feGaussianBlur stdDeviation="18" /></filter>
+          <clipPath id="lg-sky"><rect width="1024" height="610" /></clipPath>
+          <clipPath id="lg-tile"><rect x="48" y="48" width="928" height="928" rx="212" /></clipPath>
+        </defs>
+        <rect x="48" y="48" width="928" height="928" rx="212" fill="url(#lg-bg)" />
+        <rect x="48" y="48" width="928" height="928" rx="212" fill="url(#lg-sheen)" />
+        <rect x="50" y="50" width="924" height="924" rx="210" fill="none" stroke="#FFFFFF" stroke-opacity="0.18" stroke-width="4" />
+        <g clip-path="url(#lg-tile)">
+          <circle class="lg-glow lg-fb" cx="512" cy="610" r="340" fill="url(#lg-glow)" />
+          <g clip-path="url(#lg-sky)">
+            <circle class="lg-wave lg-fb" cx="512" cy="610" r="170" fill="none" stroke="#FFE3A3" stroke-width="12" />
+          </g>
+          <path class="lg-arc lg-arc2" pathLength="1" d="M217 403A360 360 0 0 1 807 403" fill="none" stroke="#FFFFFF" stroke-opacity="0.5" stroke-width="44" stroke-linecap="round" />
+          <path class="lg-arc" pathLength="1" d="M275 499A262 262 0 0 1 749 499" fill="none" stroke="url(#lg-ink)" stroke-width="44" stroke-linecap="round" />
+          <g clip-path="url(#lg-sky)"><path class="lg-sun" d="M342 610A170 170 0 0 1 682 610Z" fill="url(#lg-sun)" /></g>
+          <path class="lg-shadow lg-fb" d="M240 628H784" stroke="#1E0A6E" stroke-opacity="0.4" stroke-width="44" stroke-linecap="round" filter="url(#lg-soft)" />
+          <path class="lg-horizon lg-fb" d="M240 610H784" stroke="#FFFFFF" stroke-width="44" stroke-linecap="round" />
+          <path class="lg-ref lg-fb" d="M320 708H704" stroke="url(#lg-gold)" stroke-opacity="0.9" stroke-width="36" stroke-linecap="round" />
+          <path class="lg-ref lg-ref2 lg-fb" d="M410 794H614" stroke="url(#lg-gold)" stroke-opacity="0.6" stroke-width="32" stroke-linecap="round" />
+        </g>
+      </svg>
+      </div>
+    </div>
+    <div class="info">
+      <div class="ver" id="ver"></div>
+      <div class="name">Lumen</div>
+      <div class="tag">Apresentação para igrejas</div>
+      <ul class="steps">
+        <li data-step="app" class="done"><span class="ic"></span>Programa e banco de dados</li>
+        <li data-step="ui" data-doing="Carregando a tela…"><span class="ic"></span>Tela do operador</li>
+        <li data-step="settings" data-doing="Lendo as configurações…"><span class="ic"></span>Configurações</li>
+        <li data-step="state" data-doing="Buscando o que está no ar…"><span class="ic"></span>Culto e o que está no ar</li>
+        <li data-step="media" data-doing="Abrindo a biblioteca de mídia…"><span class="ic"></span>Biblioteca de mídia</li>
+      </ul>
+      <div class="foot">
+        <div class="track"><div class="fill"></div></div>
+        <div class="status"><span id="doing">Carregando a tela…</span><b id="pct">20%</b></div>
+      </div>
+      <div class="ask" role="dialog" aria-labelledby="ask-title">
+        <h1 id="ask-title">Instalar o Lumen neste computador?</h1>
+        <div class="vers" id="ask-vers" hidden><span id="v-from"></span>→<b id="v-to"></b></div>
+        <p id="ask-text"></p>
+        <div class="acts">
+          <button class="no" id="ask-no">Agora não</button>
+          <button class="yes" id="ask-yes">Instalar</button>
+        </div>
+        <div class="busy"><span class="ic"></span><span id="busy-text">Instalando…</span></div>
+      </div>
+    </div>
+    <script type="module" src="/src/splash.ts"></script>
+  </body>
+</html>

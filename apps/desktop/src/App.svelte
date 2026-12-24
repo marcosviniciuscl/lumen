@@ -1,5 +1,6 @@
 <script lang="ts">
-  import { onMount } from "svelte";
+  import { onMount, tick } from "svelte";
+  import { appReady } from "./lib/splash";
   import { live } from "./lib/live.svelte";
   import { applyTheme } from "./lib/theme";
   import Operator from "./lib/components/Operator.svelte";
@@ -37,7 +38,13 @@
 
   onMount(() => {
     if (identify || picker) return;
-    live.init().catch((e) => live.showError(String(e)));
+    // A janela do operador aparece quando a tela estiver desenhada (se travar,
+    // o Rust a mostra depois de um tempo).
+    live
+      .init()
+      .then(() => tick())
+      .catch((e) => live.showError(String(e)))
+      .finally(appReady);
   });
 </script>
 

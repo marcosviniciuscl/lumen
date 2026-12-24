@@ -1,0 +1,9 @@
+{
+  "name": "lumen-navegador",
+  "productName": "Lumen navegador",
+  "version": "1.0.0",
+  "description": "Navegador embutido do Lumen (fonte Navegador das cenas)",
+  "main": "main.js",
+  "private": true,
+  "license": "MIT"
+}

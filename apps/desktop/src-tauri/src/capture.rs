@@ -1,14 +1,21 @@
 //! Câmeras deste computador (webcam, placa de captura HDMI-USB). O ffmpeg lê
 //! o aparelho e entrega quadros JPEG; eles entram no mesmo canal das câmeras
 //! de celular, então qualquer tela (janela daqui ou pela rede) mostra igual.
+//! A captura de tela e de janela (`screencap.rs`) e o navegador embutido
+//! (`browser.rs`) usam o mesmo registro.
+//!
+//! Como no OBS, as fontes ficam: o que estava ligado volta sozinho ao abrir o
+//! Lumen (`restore`, lista `pc_sources` das configurações). Só sai da lista
+//! quem o operador desliga; janela que fechou ou programa que saiu, não.
 
 use std::collections::HashMap;
 use std::io::Read;
 use std::process::{Child, Command, Stdio};
-use std::sync::Mutex;
+use std::sync::atomic::{AtomicBool, Ordering};
+use std::sync::{Arc, Mutex};
 
 use lumen_server::{watch, Bytes};
-use serde::Serialize;
+use serde::{Deserialize, Serialize};
 use tauri::{AppHandle, Manager};
 
 use crate::{AppState, CmdResult};
@@ -23,23 +30,67 @@ pub struct LocalCamera {
     pub on: bool,
 }
 
+/// Quem produz os quadros: o ffmpeg (câmeras) ou um fio do próprio Lumen
+/// (tela e janela, em `screencap.rs`).
+pub enum Worker {
+    Ffmpeg(Child),
+    Thread(Arc<AtomicBool>),
+    /// Chamado uma vez ao desligar (navegador embutido: fecha a página).
+    OnStop(Option<Box<dyn FnOnce() + Send>>),
+}
+
 struct Running {
     name: String,
-    child: Child,
+    worker: Worker,
     frames: watch::Receiver<Bytes>,
 }
 
 impl Drop for Running {
     fn drop(&mut self) {
-        let _ = self.child.kill();
-        let _ = self.child.wait();
+        match &mut self.worker {
+            Worker::Ffmpeg(child) => {
+                let _ = child.kill();
+                let _ = child.wait();
+            }
+            Worker::Thread(stop) => stop.store(true, Ordering::Relaxed),
+            Worker::OnStop(f) => {
+                if let Some(f) = f.take() {
+                    f();
+                }
+            }
+        }
     }
 }
 
 #[derive(Default)]
 pub struct Captures(Mutex<HashMap<String, Running>>);
 
-fn camera_id(device: &str) -> String {
+/// Está ligada? (`device` é o aparelho da câmera ou a chave da tela/janela.)
+pub fn is_on(app: &AppHandle, device: &str) -> bool {
+    app.state::<Captures>().0.lock().map(|m| m.contains_key(device)).unwrap_or(false)
+}
+
+/// Põe a fonte no servidor (aparece como câmera em todas as telas).
+pub fn add(app: &AppHandle, device: String, label: String, worker: Worker, frames: watch::Receiver<Bytes>) {
+    if let Some(s) = app.state::<AppState>().server.lock().ok().as_ref().and_then(|s| s.as_ref()) {
+        s.add_camera(&camera_id(&device), &label, frames.clone());
+    }
+    if let Ok(mut m) = app.state::<Captures>().0.lock() {
+        m.insert(device, Running { name: label, worker, frames });
+    }
+}
+
+/// Desliga e tira do servidor.
+pub fn remove(app: &AppHandle, device: &str) {
+    let removed = app.state::<Captures>().0.lock().ok().and_then(|mut m| m.remove(device));
+    if removed.is_some() {
+        if let Some(s) = app.state::<AppState>().server.lock().ok().as_ref().and_then(|s| s.as_ref()) {
+            s.remove_camera(&camera_id(device));
+        }
+    }
+}
+
+pub fn camera_id(device: &str) -> String {
     let clean: String = device.chars().map(|c| if c.is_ascii_alphanumeric() { c } else { '-' }).collect();
     format!("pc-{}", clean.trim_matches('-'))
 }
@@ -244,6 +295,116 @@ fn start(device: &str) -> Result<(Child, watch::Receiver<Bytes>), String> {
     })
 }
 
+const SAVED_KEY: &str = "pc_sources";
+/// Ler e gravar a lista ao mesmo tempo perderia fontes.
+static SAVED_LOCK: Mutex<()> = Mutex::new(());
+
+/// Uma fonte deste computador que fica ligada (volta ao abrir o Lumen).
+#[derive(Debug, Clone, Serialize, Deserialize, PartialEq, Default)]
+pub struct Saved {
+    /// O mesmo `device` do registro: aparelho da câmera, `tela:<n>`,
+    /// `janela:<nome>` ou `web:<id>`.
+    pub device: String,
+    pub name: String,
+    /// Janela: o programa (classe no Linux, .exe no Windows) e o título, para
+    /// achar a janela de novo.
+    #[serde(default, skip_serializing_if = "String::is_empty")]
+    pub app: String,
+    #[serde(default, skip_serializing_if = "String::is_empty")]
+    pub title: String,
+}
+
+pub fn saved(app: &AppHandle) -> Vec<Saved> {
+    let st = app.state::<AppState>();
+    let raw = st.engine.db().setting(SAVED_KEY).ok().flatten();
+    raw.and_then(|j| serde_json::from_str(&j).ok()).unwrap_or_default()
+}
+
+fn edit_saved(app: &AppHandle, f: impl FnOnce(&mut Vec<Saved>)) {
+    let _g = SAVED_LOCK.lock().unwrap_or_else(|e| e.into_inner());
+    let mut list = saved(app);
+    let before = list.clone();
+    f(&mut list);
+    if list == before {
+        return;
+    }
+    let st = app.state::<AppState>();
+    let r = serde_json::to_string(&list).map_err(crate::err).and_then(|j| st.engine.db().set_setting(SAVED_KEY, &j).map_err(crate::err));
+    if let Err(e) = r {
+        tracing::warn!("não consegui guardar as fontes ligadas: {e}");
+    }
+}
+
+/// Guarda a fonte ligada (troca a que tiver o mesmo `device`).
+pub fn remember(app: &AppHandle, s: Saved) {
+    edit_saved(app, |list| match list.iter_mut().find(|x| x.device == s.device) {
+        Some(x) => *x = s,
+        None => list.push(s),
+    });
+}
+
+/// O operador desligou: não volta mais sozinha.
+pub fn forget(app: &AppHandle, device: &str) {
+    edit_saved(app, |list| list.retain(|x| x.device != device));
+}
+
+/// Religa as fontes que estavam ligadas quando o Lumen fechou. Câmeras e
+/// páginas aqui; tela e janela, em `screencap::watch_saved` (que também traz de
+/// volta a janela que fechou e abriu de novo).
+pub fn restore(app: &AppHandle) {
+    let list = saved(app);
+    if !list.is_empty() {
+        tracing::debug!(target: "lumen::camera", "religando {} fonte(s) deste computador", list.len());
+    }
+    let (pages, cams): (Vec<Saved>, Vec<Saved>) =
+        list.into_iter().filter(|s| !s.device.starts_with("tela:") && !s.device.starts_with("janela:")).partition(|s| s.device.starts_with("web:"));
+    let a = app.clone();
+    tauri::async_runtime::spawn(async move {
+        for s in cams {
+            if let Err(e) = set_local_camera(a.clone(), s.device.clone(), s.name.clone(), true).await {
+                tracing::debug!(target: "lumen::camera", "não religou a câmera “{}”: {e}", s.name);
+            }
+        }
+    });
+    let a = app.clone();
+    tauri::async_runtime::spawn(async move {
+        // Uma de cada vez (o navegador embutido abre uma vez só).
+        for s in pages {
+            let id = s.device.trim_start_matches("web:").to_string();
+            if let Err(e) = crate::browser::browser_set_on(a.clone(), id, true).await {
+                tracing::debug!(target: "lumen::navegador", "não religou a página “{}”: {e}", s.name);
+            }
+        }
+    });
+    crate::screencap::watch_saved(app);
+}
+
+/// Fonte guardada que não está no ar agora (janela de um programa fechado,
+/// câmera desconectada, página que não abriu).
+#[derive(Debug, Clone, Serialize)]
+pub struct Waiting {
+    pub device: String,
+    pub name: String,
+    /// Id da câmera quando voltar.
+    pub camera: String,
+}
+
+#[tauri::command]
+pub fn waiting_sources(app: AppHandle) -> Vec<Waiting> {
+    saved(&app)
+        .into_iter()
+        .filter(|s| !is_on(&app, &s.device))
+        .map(|s| Waiting { camera: camera_id(&s.device), device: s.device, name: s.name })
+        .collect()
+}
+
+/// Esquece a fonte (desliga, se estiver ligada, e não volta mais sozinha).
+#[tauri::command]
+pub fn forget_source(app: AppHandle, device: String) {
+    forget(&app, &device);
+    remove(&app, &device);
+}
+
 /// Recoloca as câmeras ligadas no servidor (depois que ele reinicia).
 pub fn register_all(app: &AppHandle) {
     let st = app.state::<AppState>();
@@ -268,36 +429,26 @@ pub async fn local_cameras(app: AppHandle) -> Vec<LocalCamera> {
 
 #[tauri::command]
 pub async fn set_local_camera(app: AppHandle, device: String, name: String, on: bool) -> CmdResult<()> {
-    let caps = app.state::<Captures>();
     if !on {
-        let removed = caps.0.lock().ok().and_then(|mut m| m.remove(&device));
-        if removed.is_some() {
-            if let Some(s) = app.state::<AppState>().server.lock().ok().as_ref().and_then(|s| s.as_ref()) {
-                s.remove_camera(&camera_id(&device));
-            }
-        }
+        forget(&app, &device);
+        remove(&app, &device);
         return Ok(());
     }
-    if caps.0.lock().map(|m| m.contains_key(&device)).unwrap_or(false) {
+    if is_on(&app, &device) {
         return Ok(());
     }
     let dev = device.clone();
     let (child, frames) = tauri::async_runtime::spawn_blocking(move || start(&dev)).await.map_err(crate::err)??;
-    let label = format!("{name} (computador)");
-    if let Some(s) = app.state::<AppState>().server.lock().ok().as_ref().and_then(|s| s.as_ref()) {
-        s.add_camera(&camera_id(&device), &label, frames.clone());
-    }
-    if let Ok(mut m) = caps.0.lock() {
-        m.insert(device, Running { name: label, child, frames });
-    }
+    remember(&app, Saved { device: device.clone(), name: name.clone(), ..Saved::default() });
+    add(&app, device, format!("{name} (computador)"), Worker::Ffmpeg(child), frames);
     Ok(())
 }
 
 /// Desliga todas (ao fechar o programa).
 pub fn stop_all(app: &AppHandle) {
-    if let Ok(mut m) = app.state::<Captures>().0.lock() {
-        m.clear();
-    }
+    // Solta a trava antes de desligar: quem desliga pode precisar dela.
+    let all = app.state::<Captures>().0.lock().map(|mut m| std::mem::take(&mut *m)).unwrap_or_default();
+    drop(all);
 }
 
 #[cfg(test)]
@@ -315,6 +466,15 @@ mod tests {
         split_jpegs(&mut buf, |b| got.push(b.to_vec()));
         assert_eq!(got[1], vec![0xFF, 0xD8, 3, 4, 0xFF, 0xD9]);
         assert!(buf.is_empty());
+    }
+
+    #[test]
+    fn saved_sources_round_trip() {
+        let s = Saved { device: "janela:google-chrome".into(), name: "Janela: Live".into(), app: "Google-chrome".into(), title: "Live - YouTube".into() };
+        let back: Vec<Saved> = serde_json::from_str(&serde_json::to_string(&vec![s.clone()]).unwrap()).unwrap();
+        assert_eq!(back, vec![s]);
+        let cam: Saved = serde_json::from_str(r#"{"device":"/dev/video0","name":"Webcam"}"#).unwrap();
+        assert!(cam.app.is_empty() && !serde_json::to_string(&cam).unwrap().contains("app"));
     }
 
     #[test]

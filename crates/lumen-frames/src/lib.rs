@@ -1,0 +1,109 @@
+//! Quadros das fontes do Lumen (captura de tela e de janela): BGRA → RGB
+//! reduzido → JPEG, o formato que as câmeras usam em todas as telas.
+//!
+//! Fica num pacote à parte para sair otimizado também no desenvolvimento
+//! (`[profile.dev.package.lumen-frames]`): sem isso cada quadro em 1080p leva
+//! meio segundo.
+
+/// Imagem capturada: BGRA (ou BGRX), linha a linha de cima para baixo.
+pub struct Image<'a> {
+    pub w: u32,
+    pub h: u32,
+    pub stride: usize,
+    pub data: &'a [u8],
+}
+
+/// JPEG de qualidade 80 (vazio se falhar).
+pub fn encode_jpeg(rgb: &[u8], w: u32, h: u32) -> Vec<u8> {
+    let mut out = Vec::with_capacity(rgb.len() / 8);
+    match image::codecs::jpeg::JpegEncoder::new_with_quality(&mut out, 80).encode(rgb, w, h, image::ExtendedColorType::Rgb8) {
+        Ok(()) => out,
+        Err(_) => vec![],
+    }
+}
+
+/// BGRA → RGB, reduzindo para caber em `max_w`×`max_h` (média dos pontos de
+/// cada área, para o texto não serrilhar).
+pub fn to_rgb(img: &Image, max_w: u32, max_h: u32) -> (Vec<u8>, u32, u32) {
+    let (w, h) = (img.w.max(1), img.h.max(1));
+    let s = (max_w as f64 / w as f64).min(max_h as f64 / h as f64).min(1.0);
+    let ow = ((w as f64 * s).round() as u32).max(1);
+    let oh = ((h as f64 * s).round() as u32).max(1);
+    let mut out = vec![0u8; (ow * oh * 3) as usize];
+    if ow == w && oh == h {
+        for (y, line) in out.chunks_exact_mut(w as usize * 3).enumerate() {
+            let src = &img.data[y * img.stride..y * img.stride + w as usize * 4];
+            for (d, p) in line.as_chunks_mut::<3>().0.iter_mut().zip(src.as_chunks::<4>().0) {
+                d[0] = p[2];
+                d[1] = p[1];
+                d[2] = p[0];
+            }
+        }
+        return (out, w, h);
+    }
+    let xs: Vec<(usize, usize)> = (0..ow)
+        .map(|x| {
+            let a = (x as u64 * w as u64 / ow as u64) as usize;
+            let b = (((x + 1) as u64 * w as u64 / ow as u64) as usize).max(a + 1);
+            (a, b)
+        })
+        .collect();
+    let mut acc = vec![0u32; ow as usize * 3];
+    for y in 0..oh as usize {
+        let a = y * h as usize / oh as usize;
+        let b = ((y + 1) * h as usize / oh as usize).max(a + 1);
+        acc.iter_mut().for_each(|v| *v = 0);
+        for sy in a..b {
+            let row = &img.data[sy * img.stride..];
+            for (i, &(x0, x1)) in xs.iter().enumerate() {
+                for p in row[x0 * 4..x1 * 4].as_chunks::<4>().0 {
+                    acc[i * 3] += p[2] as u32;
+                    acc[i * 3 + 1] += p[1] as u32;
+                    acc[i * 3 + 2] += p[0] as u32;
+                }
+            }
+        }
+        let line = &mut out[y * ow as usize * 3..(y + 1) * ow as usize * 3];
+        for (i, &(x0, x1)) in xs.iter().enumerate() {
+            let n = ((x1 - x0) * (b - a)) as u32;
+            for c in 0..3 {
+                line[i * 3 + c] = (acc[i * 3 + c] / n) as u8;
+            }
+        }
+    }
+    (out, ow, oh)
+}
+
+#[cfg(test)]
+mod tests {
+    use super::*;
+
+    #[test]
+    fn reduces_with_average() {
+        // 4×2 BGRA → cabe em 2×1: média de cada bloco 2×2.
+        let mut data = vec![];
+        for v in [0u8, 100, 200, 40, 0, 100, 200, 40] {
+            data.extend([v, v, v, 255]);
+        }
+        let img = Image { w: 4, h: 2, stride: 16, data: &data };
+        let (rgb, w, h) = to_rgb(&img, 2, 1);
+        assert_eq!((w, h), (2, 1));
+        assert_eq!(rgb, vec![50, 50, 50, 120, 120, 120]);
+    }
+
+    #[test]
+    fn swaps_blue_and_red() {
+        let data = [1u8, 2, 3, 255, 4, 5, 6, 255];
+        let img = Image { w: 2, h: 1, stride: 8, data: &data };
+        let (rgb, w, h) = to_rgb(&img, 1920, 1080);
+        assert_eq!((w, h), (2, 1));
+        assert_eq!(rgb, vec![3, 2, 1, 6, 5, 4]);
+    }
+
+    #[test]
+    fn encodes_jpeg() {
+        let rgb = vec![128u8; 16 * 8 * 3];
+        let jpg = encode_jpeg(&rgb, 16, 8);
+        assert_eq!(&jpg[..2], &[0xFF, 0xD8]);
+    }
+}

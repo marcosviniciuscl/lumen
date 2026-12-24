@@ -11,6 +11,8 @@
   import LiveTools from "./LiveTools.svelte";
   import { screens } from "../screens.svelte";
   import { sound } from "../sound.svelte";
+  import { keyLabel, keysFor, type ActionId } from "../controls.svelte";
+  import type { OutputMode } from "../api";
 
   let { onopen }: { onopen?: () => void } = $props();
 
@@ -36,6 +38,36 @@
     logo: "Logo",
     black: "Tela preta",
   };
+
+  // Papel de parede, logo e tela preta: guardados no "⋯" ao lado do Ocultar
+  // (as teclas continuam valendo; o modo ligado aparece ao lado de "Ao vivo").
+  const SCREEN_MODES: { mode: OutputMode & ActionId; label: string }[] = [
+    { mode: "background", label: "Só o papel de parede" },
+    { mode: "logo", label: "Logo da igreja" },
+    { mode: "black", label: "Tela preta" },
+  ];
+  let moreOpen = $state(false);
+  let moreEl: HTMLElement | undefined = $state();
+  const keyOf = (id: ActionId) => {
+    const k = keysFor(id, live.general?.controls)[0];
+    return k ? keyLabel(k) : "";
+  };
+
+  $effect(() => {
+    if (!moreOpen) return;
+    const outside = (e: PointerEvent) => {
+      if (moreEl && !moreEl.contains(e.target as Node)) moreOpen = false;
+    };
+    const esc = (e: KeyboardEvent) => {
+      if (e.key === "Escape") moreOpen = false;
+    };
+    window.addEventListener("pointerdown", outside, true);
+    window.addEventListener("keydown", esc);
+    return () => {
+      window.removeEventListener("pointerdown", outside, true);
+      window.removeEventListener("keydown", esc);
+    };
+  });
 </script>
 
 <aside class="outputs scroll">
@@ -68,6 +100,23 @@
       <button class={{ on: s.mode === "clear" }} onclick={() => live.send({ type: "toggle_mode", mode: "clear" })}>
         <Icon name="eyeOff" size={16} /> Ocultar
       </button>
+      <div class="more" bind:this={moreEl}>
+        <button class={["more-btn", { on: SCREEN_MODES.some((m) => m.mode === s.mode) }]} aria-label="Papel de parede, logo ou tela preta"
+          title="Papel de parede, logo ou tela preta" aria-expanded={moreOpen} onclick={() => (moreOpen = !moreOpen)}>
+          <Icon name="more" size={18} />
+        </button>
+        {#if moreOpen}
+          <div class="menu" role="menu">
+            {#each SCREEN_MODES as m}
+              <button role="menuitemcheckbox" aria-checked={s.mode === m.mode} class={{ on: s.mode === m.mode }}
+                onclick={() => { live.send({ type: "toggle_mode", mode: m.mode }); moreOpen = false; }}>
+                <span>{m.label}</span>
+                {#if keyOf(m.mode)}<kbd>{keyOf(m.mode)}</kbd>{/if}
+              </button>
+            {/each}
+          </div>
+        {/if}
+      </div>
     </div>
 
     <div class="row-head"><span class="label prev-l">Próximo / prévia</span></div>
@@ -103,7 +152,22 @@
   .live-m { box-shadow: 0 0 0 2px var(--live); cursor: pointer; }
   .prev-m { box-shadow: 0 0 0 2px var(--pr); width: 70%; }
   .off { height: 26px; padding: 0 8px; font-size: 12px; gap: 4px; }
-  .nav { display: grid; grid-template-columns: 1fr 1fr 1fr; gap: 8px; }
-  .nav button { height: 40px; }
+  .nav { display: grid; grid-template-columns: repeat(3, minmax(0, 1fr)) 40px; gap: 8px; }
+  .nav > button { height: 40px; min-width: 0; padding: 0 8px; overflow: hidden; white-space: nowrap; }
   .nav button.on { background: var(--live); color: #fff; }
+  .more { position: relative; }
+  .more-btn { width: 40px; height: 40px; padding: 0; display: grid; place-items: center; }
+  .menu {
+    position: absolute; top: calc(100% + 6px); right: 0; z-index: 40; min-width: 230px; padding: 6px;
+    display: grid; gap: 2px; background: var(--s1); border: 1px solid var(--bd); border-radius: 12px;
+    box-shadow: 0 14px 36px rgba(0, 0, 0, 0.4);
+  }
+  .menu button {
+    height: 38px; justify-content: space-between; gap: 12px; padding: 0 10px; background: transparent;
+    font-weight: 500; text-align: left;
+  }
+  .menu button:hover { background: var(--s2); }
+  .menu button.on { background: var(--live); color: #fff; }
+  .menu kbd { background: var(--s3); color: var(--mu); border-radius: 6px; padding: 2px 7px; font: 600 11px inherit; }
+  .menu button.on kbd { background: rgba(255, 255, 255, 0.2); color: #fff; }
 </style>

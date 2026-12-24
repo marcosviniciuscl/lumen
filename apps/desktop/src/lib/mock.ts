@@ -688,6 +688,35 @@ export const mock = {
         publish();
         return null;
       }
+      case "screen_sources": {
+        // Demonstração: uma tela e duas janelas de mentira.
+        const on = (id: string) => state.cameras.some((c) => c.id === id);
+        return {
+          note: null,
+          list: [
+            { key: "tela:0", kind: "screen", name: "Tela 1", detail: "1920×1080 · principal", id: "pc-tela-0", on: on("pc-tela-0") },
+            { key: "janela:1", kind: "window", name: "Live da sede - YouTube - Google Chrome", detail: "Google-chrome", id: "pc-janela-1", on: on("pc-janela-1") },
+            { key: "janela:2", kind: "window", name: "Avisos.pdf", detail: "Visualizador de documentos", id: "pc-janela-2", on: on("pc-janela-2") },
+          ],
+        };
+      }
+      case "set_screen_source": {
+        const id = `pc-${String(args?.key).replace(":", "-")}`;
+        state.cameras = state.cameras.filter((c) => c.id !== id);
+        if (args?.on) state.cameras.push({ id, name: String(args?.name) });
+        if (state.live_camera && !state.cameras.some((c) => c.id === state.live_camera)) state.live_camera = null;
+        fillSlots(state);
+        publish();
+        return null;
+      }
+      case "black_video_thumbs":
+        return [];
+      case "waiting_sources":
+        return [];
+      case "forget_source":
+        return null;
+      case "browser_list":
+        return { available: false, note: "Na demonstração o navegador embutido não funciona (ele vem com o programa instalado).", sources: [] };
       case "android_app":
         // Demonstração: um QR de enfeite.
         return { version_name: "0.2.0", version_code: 1, size: 19_600_000, url: "http://192.168.0.10:7070/app",

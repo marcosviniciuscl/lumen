@@ -139,6 +139,28 @@ pub fn set_media_info(app: AppHandle, id: i64, info: MediaInfo) -> CmdResult<()>
     Ok(())
 }
 
+/// Vídeos sem miniatura ou com ela toda preta. No Linux, o quadro do vídeo
+/// saía sempre preto (o WebKitGTK não desenha vídeo fora da página); a
+/// interface refaz estas uma vez.
+#[tauri::command]
+pub async fn black_video_thumbs(app: AppHandle) -> CmdResult<Vec<i64>> {
+    let dir = media_dir(&app)?;
+    let videos = app.state::<AppState>().engine.db().list_media(MediaFilter::Videos, "").map_err(err)?;
+    tauri::async_runtime::spawn_blocking(move || {
+        videos.into_iter().filter(|m| m.thumb.as_ref().is_none_or(|t| is_black(&dir.join(t)))).map(|m| m.id).collect()
+    })
+    .await
+    .map_err(err)
+}
+
+/// A imagem é toda preta (ou não abre)?
+fn is_black(path: &std::path::Path) -> bool {
+    match image::open(path) {
+        Ok(img) => img.to_luma8().pixels().all(|p| p.0[0] <= 8),
+        Err(_) => true,
+    }
+}
+
 /// Grava a miniatura (jpg gerado pela interface a partir de um quadro do vídeo
 /// ou da imagem reduzida).
 #[tauri::command]
@@ -184,4 +206,23 @@ pub fn delete_media(app: AppHandle, id: i64) -> CmdResult<()> {
     }
     changed(&app);
     Ok(())
+}
+
+#[cfg(test)]
+mod tests {
+    #[test]
+    fn black_thumbs_are_found() {
+        let dir = std::env::temp_dir().join(format!("lumen-thumb-{}", std::process::id()));
+        std::fs::create_dir_all(&dir).unwrap();
+        let black = dir.join("preta.jpg");
+        let real = dir.join("quadro.jpg");
+        image::GrayImage::from_pixel(32, 32, image::Luma([2])).save(&black).unwrap();
+        let mut img = image::GrayImage::from_pixel(32, 32, image::Luma([0]));
+        img.put_pixel(10, 10, image::Luma([200]));
+        img.save(&real).unwrap();
+        assert!(super::is_black(&black));
+        assert!(!super::is_black(&real), "um ponto claro já não é preta");
+        assert!(super::is_black(&dir.join("nao-existe.jpg")), "sem arquivo: refaz");
+        let _ = std::fs::remove_dir_all(&dir);
+    }
 }

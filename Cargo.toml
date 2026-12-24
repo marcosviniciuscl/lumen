@@ -4,6 +4,7 @@ members = [
     "crates/lumen-core",
     "crates/lumen-server",
     "crates/lumen-render",
+    "crates/lumen-frames",
     "apps/desktop/src-tauri",
 ]
 
@@ -16,6 +17,7 @@ license = "MIT"
 lumen-core = { path = "crates/lumen-core" }
 lumen-server = { path = "crates/lumen-server" }
 lumen-render = { path = "crates/lumen-render" }
+lumen-frames = { path = "crates/lumen-frames" }
 serde = { version = "1", features = ["derive"] }
 serde_json = "1"
 thiserror = "2"
@@ -25,6 +27,18 @@ tracing = "0.1"
 tracing-subscriber = { version = "0.3", features = ["env-filter"] }
 uuid = { version = "1", features = ["v4", "serde"] }
 rusqlite = { version = "0.32", features = ["bundled"] }
+
+# No desenvolvimento, o JPEG (captura de tela e câmeras no telão) já sai
+# otimizado; sem isso cada quadro leva meio segundo. O lumen-frames chama o
+# codificador (código genérico é compilado em quem chama).
+[profile.dev.package.lumen-frames]
+opt-level = 3
+
+[profile.dev.package.image]
+opt-level = 3
+
+[profile.dev.package.zune-jpeg]
+opt-level = 3
 
 [profile.release]
 lto = "thin"

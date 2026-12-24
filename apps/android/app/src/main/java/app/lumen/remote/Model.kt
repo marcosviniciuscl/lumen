@@ -148,6 +148,8 @@ data class SceneLayer(
     val id: String,
     val type: String,
     val slot: Int = 0,
+    /** Fonte fixa (id da câmera); sem ela, a câmera da vaga `slot`. */
+    val source: String? = null,
     val x: Float,
     val y: Float,
     val w: Float,
@@ -178,7 +180,10 @@ data class SceneDef(
 )
 
 @Serializable
-data class SceneSet(val scenes: List<SceneDef> = emptyList(), val slots: List<String?> = emptyList(), val speaker: String = "")
+data class SceneSet(val scenes: List<SceneDef> = emptyList(), val slots: List<String?> = emptyList(), val speaker: String = "") {
+    /** Câmera que a camada mostra: a fonte fixa ou a da vaga. */
+    fun cameraOf(l: SceneLayer): String? = l.source ?: slots.getOrNull(l.slot)
+}
 
 @Serializable
 data class Interactive(
