@@ -17,9 +17,14 @@ Leia antes o `AGENTS.md` (regras, estrutura, comandos).
   com o `openssl`, versão nova que abre, que cai e que trava).
 - **Chave criada (23/12/2026):** a pública está em `src-tauri/chave-atualizacao.pub`; a secreta, em
   `~/.config/lumen/chave-atualizacao.pem` no computador do desenvolvedor (guardar uma cópia fora
-  dele) e no segredo `LUMEN_UPDATE_KEY` do GitHub. **Falta:** commit da chave pública e publicar
-  uma tag `v*` com a versão aumentada no `tauri.conf.json`, no `Cargo.toml` e no `package.json`. Só
-  os pacotes feitos depois disso procuram atualizações (os de antes não têm a chave).
+  dele) e no segredo `LUMEN_UPDATE_KEY` do GitHub. Só os pacotes feitos a partir daí procuram
+  atualizações (os de antes não têm a chave).
+- **Versão 0.2.0 (24/12/2026):** a tag `v0.2.0` foi publicada, mas o GitHub não rodou o workflow
+  (conta bloqueada por problema de cobrança). Depois disso o workflow mudou (manda os pacotes direto
+  para a Release, sem artefatos): resolvida a cobrança, a tag tem que ir para o commit com o
+  workflow novo (apagar e criar de novo; nenhuma Release foi criada) e o workflow roda sozinho. É a
+  primeira execução dele: conferir Linux, Windows e a Release publicada com o
+  `lumen-atualizacao.json` e o `.sig`.
 - **Falta conferir no programa de verdade:** a pergunta na janelinha (AppImage solto), "Agora não"
   mostrando a janela, a troca para o instalado, o aviso de "já está instalada", e uma atualização
   inteira (duas tags publicadas, ou `LUMEN_UPDATE_URL` apontando para um servidor local com um

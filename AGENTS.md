@@ -443,8 +443,10 @@ Atualização automática: a chave é criada uma vez com `scripts/chave-atualiza
 fora do repositório e vai para o segredo `LUMEN_UPDATE_KEY` do GitHub; a pública, para
 `src-tauri/chave-atualizacao.pub`). Ao publicar uma tag `v*` anotada (igual à versão do `tauri.conf.json`,
 do `Cargo.toml` e do `package.json`; a mensagem da tag é o "o que mudou" que o Lumen mostra), o
-workflow assina o JSON (`scripts/assinar-atualizacao.sh`) e publica a versão em
-Releases.
+workflow cria a versão em Releases como rascunho, Linux e Windows mandam os pacotes direto para
+ela (com o JSON assinado por `scripts/assinar-atualizacao.sh`) e, com os dois prontos, ela é
+publicada. Os pacotes não passam pelos artefatos do Actions, que cobram espaço (Releases não
+cobra); só a execução à mão, sem tag, guarda os pacotes nos artefatos, por 3 dias.
 
 Variáveis úteis no app: `LUMEN_OPEN_SCREENS=main,retorno` abre telas ao iniciar (com um monitor só,
 nada abre sozinho); `LUMEN_RENDER=web` força a versão web; `LUMEN_LIBMPV=/caminho` escolhe a libmpv;
