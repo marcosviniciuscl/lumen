@@ -97,12 +97,8 @@ fn settings_for(app: &AppHandle, cfg: &OutputConfig) -> Settings {
     let perf = PerfSettings::load(&db).ok().flatten().unwrap_or_default();
     let general = GeneralSettings::load(&db).unwrap_or_default();
     drop(db);
-    let quiz_url = st
-        .server
-        .lock()
-        .ok()
-        .and_then(|s| s.as_ref().filter(|h| !h.addr.ip().is_loopback()).map(|h| h.addr.port()))
-        .and_then(|port| crate::local_ip().map(|ip| format!("http://{ip}:{port}/quiz")));
+    // O link público, se ligado (tunnel.rs); senão o endereço na rede.
+    let quiz_url = crate::tunnel::quiz_url(app);
     Settings {
         cfg: cfg.clone(),
         transitions: perf.transitions,

@@ -15,7 +15,7 @@ use std::sync::mpsc;
 use std::sync::Arc;
 use std::time::{Duration, Instant};
 
-use lumen_core::interactive::{Interactive, Showing};
+use lumen_core::interactive::{Interactive, Quiz, Showing, StepKind};
 use lumen_core::model::{Background, FooterKind, Layer, LiveState, MediaRef, OutputMode, Playback, Slide, Transition};
 use lumen_core::style::{TextAlign, TextPosition, TextStyle};
 use lumen_core::MediaKind;
@@ -1007,6 +1007,40 @@ struct QuizView {
     pct: Vec<u32>,
     total: usize,
     url: Option<String>,
+    /// Sala de espera (antes da primeira pergunta).
+    lobby: Option<LobbyView>,
+    /// (Já responderam, conectados): "Faltam 5 de 23".
+    room: (usize, usize),
+    /// Contagem do automático: "Resposta em 3", "Próxima pergunta em 8".
+    step: Option<String>,
+}
+
+#[derive(Debug, Clone)]
+struct LobbyView {
+    names: Vec<String>,
+    /// Quantos não couberam ("+5").
+    extra: usize,
+    /// Últimos que entraram (`true`) e saíram, o mais novo primeiro.
+    feed: Vec<(String, bool)>,
+}
+
+/// Nomes na sala de espera (igual a `lobbyNames` do interactive.ts).
+const LOBBY_MAX: usize = 12;
+
+/// Quem entrou por último primeiro, depois os outros em ordem alfabética; no máximo `LOBBY_MAX`.
+fn lobby_names(q: &Quiz) -> (Vec<String>, usize) {
+    let mut left: Vec<String> = q.online.values().cloned().collect();
+    let mut out = Vec::new();
+    for p in q.feed.iter().rev().filter(|p| p.joined) {
+        if let Some(i) = left.iter().position(|n| *n == p.name) {
+            out.push(left.remove(i));
+        }
+    }
+    left.sort_by_key(|n| n.to_lowercase());
+    out.extend(left);
+    let extra = out.len().saturating_sub(LOBBY_MAX);
+    out.truncate(LOBBY_MAX);
+    (out, extra)
 }
 
 pub fn fmt_clock(ms: i64) -> String {
@@ -1045,7 +1079,20 @@ impl ItView {
                     let counts = q.counts();
                     let total: usize = counts.iter().map(|c| *c as usize).sum();
                     let left = (q.started_ms + q.def.seconds as u64 * 1000).saturating_sub(now).div_ceil(1000);
-                    v.ticking = !q.reveal && !q.ranking;
+                    v.ticking = (!q.reveal && !q.ranking && !q.lobby) || q.step.is_some();
+                    let step = q.step.map(|s| {
+                        let n = s.at_ms.saturating_sub(now).div_ceil(1000);
+                        match s.what {
+                            StepKind::Reveal => format!("Resposta em {n}"),
+                            StepKind::Next if q.index + 1 >= q.def.questions.len() => format!("Ranking final em {n}"),
+                            StepKind::Next => format!("Próxima pergunta em {n}"),
+                        }
+                    });
+                    let lobby = q.lobby.then(|| {
+                        let (names, extra) = lobby_names(q);
+                        let feed = q.feed.iter().rev().take(3).map(|p| (p.name.clone(), p.joined)).collect();
+                        LobbyView { names, extra, feed }
+                    });
                     v.quiz = Some(QuizView {
                         title: q.def.title.clone(),
                         ranking: q.ranking.then(|| q.ranking().into_iter().take(8).collect()),
@@ -1058,6 +1105,9 @@ impl ItView {
                         pct: counts.iter().map(|c| if total > 0 { (100.0 * *c as f64 / total as f64).round() as u32 } else { 0 }).collect(),
                         total,
                         url: url.clone(),
+                        lobby,
+                        room: q.answered(),
+                        step,
                     });
                 }
             }
@@ -1082,7 +1132,8 @@ impl ItView {
             }
             None => {}
         }
-        v.key = format!("{:?}|{:?}|{:?}|{:?}", v.kind, v.cd, v.quiz.as_ref().map(|q| (q.index, q.left, q.reveal, &q.pct, q.total, &q.ranking, &q.text)), v.raffle);
+        let quiz_key = v.quiz.as_ref().map(|q| (q.index, q.left, q.reveal, &q.pct, q.total, &q.ranking, &q.text, q.room, &q.step, q.lobby.as_ref().map(|l| (&l.names, l.extra, &l.feed)), &q.url));
+        v.key = format!("{:?}|{:?}|{:?}|{:?}", v.kind, v.cd, quiz_key, v.raffle);
         v
     }
 }
@@ -1113,6 +1164,10 @@ fn draw_interactive(c: &mut Canvas, v: &ItView) {
         }
         Some(Showing::Quiz) => {
             let Some(q) = &v.quiz else { return };
+            if let Some(lb) = &q.lobby {
+                draw_lobby(c, q, lb);
+                return;
+            }
             if let Some(rank) = &q.ranking {
                 let (x, bw) = (360.0, 1200.0);
                 let mut y = 110.0;
@@ -1136,7 +1191,7 @@ fn draw_interactive(c: &mut Canvas, v: &ItView) {
             let (x, bw) = (140.0, 1640.0);
             let mut y = 90.0;
             y += c.text(&format!("Pergunta {}", q.index + 1).to_uppercase(), &kicker(gold), x, y, bw);
-            if !q.reveal {
+            if !q.reveal && q.step.is_none() {
                 c.circle(x + bw - 55.0, 90.0 - 20.0 + 55.0, 55.0, rgba(255, 255, 255, 0.12));
                 let st = Style::new(52.0, 900).center();
                 let l = c.layout(&q.left.to_string(), &st, Some(110.0));
@@ -1185,19 +1240,38 @@ fn draw_interactive(c: &mut Canvas, v: &ItView) {
                     c.text(&format!("{p}%"), &st.clone().right(), ox, ty, owi - 40.0);
                 }
             }
-            if let (Some(url), false) = (&q.url, q.reveal) {
+            if (q.url.is_some() || q.room.1 > 0) && !q.reveal {
                 let by = 90.0 + 900.0 + 40.0 - 170.0;
-                c.rrect(x, by, 170.0, 170.0, 16.0, [255, 255, 255, 255]);
-                c.qr(url, x + 6.0, by + 6.0, 158.0);
-                let tx = x + 170.0 + 22.0;
+                let mut tx = x;
+                if let Some(url) = &q.url {
+                    c.rrect(x, by, 170.0, 170.0, 16.0, [255, 255, 255, 255]);
+                    c.qr(url, x + 6.0, by + 6.0, 158.0);
+                    tx = x + 170.0 + 22.0;
+                }
                 let mut a = c.layout("Vote pelo celular", &Style::new(36.0, 700), None);
-                let resp = if q.total == 1 { "resposta" } else { "respostas" };
-                let mut b = c.layout(&format!("{} {resp}", q.total), &Style::new(28.0, 500).color(rgba(255, 255, 255, 0.7)), None);
+                let (done, online) = q.room;
+                let line = if online == 0 {
+                    format!("{} {}", q.total, if q.total == 1 { "resposta" } else { "respostas" })
+                } else if done >= online {
+                    "Todos responderam!".to_string()
+                } else {
+                    format!("Faltam {} de {online}", online - done)
+                };
+                let mut b = c.layout(&line, &Style::new(28.0, 500).color(rgba(255, 255, 255, 0.7)), None);
                 let th = a.height + b.height;
                 let ty = by + (170.0 - th) / 2.0;
                 let (aw, bw2, ah) = (a.width, b.width, a.height);
                 c.draw(&mut a, tx, ty, aw, 1.0);
                 c.draw(&mut b, tx, ty + ah, bw2, 1.0);
+            }
+            // Contagem do automático, no canto de baixo à direita.
+            if let Some(label) = &q.step {
+                let mut t = c.layout(label, &Style::new(44.0, 800).color(hex("#1a1405")), None);
+                let (tw, th) = (t.width, t.height);
+                let pw = tw + 88.0;
+                let (px, py) = (x + bw - pw, 90.0 + 900.0 + 40.0 - 96.0);
+                c.rrect(px, py, pw, 96.0, 48.0, gold);
+                c.draw(&mut t, px + 44.0, py + (96.0 - th) / 2.0, tw, 1.0);
             }
         }
         Some(Showing::Raffle) => {
@@ -1220,9 +1294,110 @@ fn draw_interactive(c: &mut Canvas, v: &ItView) {
     }
 }
 
+/// Sala de espera do quiz (as medidas são as do `InteractiveScreen.svelte`).
+fn draw_lobby(c: &mut Canvas, q: &QuizView, lb: &LobbyView) {
+    let gold = hex("#ffb547");
+    let dim = rgba(255, 255, 255, 0.75);
+    let kicker = Style::new(34.0, 800).spacing(0.24).color(gold);
+    // Esquerda: o QR e o endereço.
+    let (lx, lw) = (140.0, 560.0);
+    c.text("ENTRE PELO CELULAR", &kicker.clone().center(), lx, 130.0, lw);
+    let (qx, qy, qs) = (180.0, 210.0, 480.0);
+    match &q.url {
+        Some(url) => {
+            c.rrect(qx, qy, qs, qs, 24.0, [255, 255, 255, 255]);
+            c.qr(url, qx + 14.0, qy + 14.0, qs - 28.0);
+            c.text(url, &Style::new(30.0, 600).center().color(rgba(255, 255, 255, 0.8)), lx, qy + qs + 30.0, lw);
+        }
+        None => {
+            c.rrect(qx, qy, qs, qs, 24.0, rgba(255, 255, 255, 0.08));
+            let mut t = c.layout("Ligue o controle pelo celular em Configurações", &Style::new(34.0, 600).center().color(rgba(255, 255, 255, 0.6)), Some(qs - 100.0));
+            let th = t.height;
+            c.draw(&mut t, qx + 50.0, qy + (qs - th) / 2.0, qs - 100.0, 1.0);
+        }
+    }
+    // Direita: título, quantos estão conectados, os nomes e quem entrou e saiu.
+    let (rx, rw) = (800.0, 980.0);
+    c.text("O QUIZ VAI COMEÇAR", &kicker, rx, 130.0, rw);
+    c.text(&q.title, &Style::new(72.0, 800).line(1.1), rx, 185.0, rw);
+    let count = q.room.1;
+    let mut n = c.layout(&count.to_string(), &Style::new(180.0, 900).line(1.0), None);
+    let (nw, nh) = (n.width, n.height);
+    c.draw(&mut n, rx, 370.0, nw, 1.0);
+    let mut l = c.layout(if count == 1 { "conectado" } else { "conectados" }, &Style::new(48.0, 700).color(dim), None);
+    let (lw2, lh) = (l.width, l.height);
+    c.draw(&mut l, rx + nw + 28.0, 370.0 + nh - lh - 20.0, lw2, 1.0);
+    let top = 590.0;
+    let chip = Style::new(36.0, 700);
+    let ch = 36.0 * 1.2 + 24.0;
+    let mut items: Vec<(String, bool)> = lb.names.iter().map(|n| (n.clone(), false)).collect();
+    if lb.extra > 0 {
+        items.push((format!("+{}", lb.extra), true));
+    }
+    if items.is_empty() {
+        c.text("Ninguém entrou ainda.", &Style::new(40.0, 400).color(dim), rx, top, rw);
+    }
+    let (mut cx, mut cy) = (rx, top);
+    for (name, more) in &items {
+        let mut t = c.layout(name, &chip, None);
+        let tw = t.width.min(rw - 52.0);
+        let cw = tw + 52.0;
+        if cx > rx && cx + cw > rx + rw {
+            cx = rx;
+            cy += ch + 16.0;
+        }
+        if cy + ch > top + 316.0 {
+            break;
+        }
+        c.rrect(cx, cy, cw, ch, ch / 2.0, if *more { rgba(255, 181, 71, 0.22) } else { rgba(255, 255, 255, 0.1) });
+        c.draw(&mut t, cx + 26.0, cy + 12.0, tw, 1.0);
+        cx += cw + 16.0;
+    }
+    let mut fx = rx;
+    for (name, joined) in &lb.feed {
+        let txt = format!("{name} {}", if *joined { "entrou" } else { "saiu" });
+        let mut t = c.layout(&txt, &Style::new(32.0, 600).color(rgba(255, 255, 255, 0.85)), None);
+        let (tw, th) = (t.width, t.height);
+        if fx + 30.0 + tw > rx + rw {
+            break;
+        }
+        c.circle(fx + 8.0, 950.0 + th / 2.0, 8.0, if *joined { hex("#30a46c") } else { hex("#e5484d") });
+        c.draw(&mut t, fx + 30.0, 950.0, tw, 1.0);
+        fx += 30.0 + tw + 40.0;
+    }
+}
+
 #[cfg(test)]
 mod tests {
     use super::*;
+
+    #[test]
+    fn lobby_puts_the_newest_first() {
+        use lumen_core::interactive::{Presence, QuizDef};
+        let mut q = Quiz {
+            def: QuizDef { title: "T".into(), questions: vec![], seconds: 20, auto: false, reveal_after: 3, next_after: 8 },
+            index: 0,
+            started_ms: 0,
+            reveal: false,
+            ranking: false,
+            votes: Default::default(),
+            names: Default::default(),
+            scores: Default::default(),
+            lobby: true,
+            online: [("1", "caio"), ("2", "Ana"), ("3", "Bia")].iter().map(|(a, b)| (a.to_string(), b.to_string())).collect(),
+            feed: vec![],
+            step: None,
+        };
+        q.feed.push(Presence { name: "Bia".into(), joined: true, at_ms: 1 });
+        q.feed.push(Presence { name: "Dan".into(), joined: true, at_ms: 2 });
+        q.feed.push(Presence { name: "Dan".into(), joined: false, at_ms: 3 });
+        assert_eq!(lobby_names(&q), (vec!["Bia".to_string(), "Ana".into(), "caio".into()], 0));
+        for i in 0..20 {
+            q.online.insert(format!("x{i}"), format!("P{i:02}"));
+        }
+        let (names, extra) = lobby_names(&q);
+        assert_eq!((names.len(), extra), (LOBBY_MAX, 23 - LOBBY_MAX));
+    }
 
     #[test]
     fn fade_crossfades_old_and_new() {

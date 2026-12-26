@@ -1,21 +1,51 @@
-// QR da página de votação do quiz, para o telão. No computador vem do Tauri
-// (endereço na rede); numa tela pela rede, do próprio servidor.
-import { api, inNet, inTauri } from "./api";
+// QR e endereço da página de votação do quiz, para o telão, e o link público (túnel da
+// Cloudflare). No computador vem do Tauri (o link público, se ligado; senão o endereço na rede)
+// e muda junto com o túnel; numa tela pela rede, do próprio servidor (/quiz/link), conferido de
+// tempos em tempos.
+import { api, inNet, inTauri, onQuizTunnel, type TunnelStatus } from "./api";
 
 class QuizLink {
   qr = $state<string | null>(null);
   url = $state<string | null>(null);
+  tunnel = $state<TunnelStatus>({ state: "off", url: null, error: null });
   private loaded = false;
+  private watching = false;
+
+  private fetch() {
+    if (inTauri) {
+      api.quizLink().then((l) => { this.qr = l.qr; this.url = l.url; }).catch(() => (this.loaded = false));
+    } else if (inNet) {
+      fetch("/quiz/link", { cache: "no-store" })
+        .then((r) => r.json())
+        .then((l: { url: string; qr: string | null }) => { this.url = l.url; this.qr = l.qr; })
+        .catch(() => (this.loaded = false));
+    }
+  }
 
   load() {
     if (this.loaded) return;
     this.loaded = true;
+    this.fetch();
+    if (this.watching) return;
+    this.watching = true;
     if (inTauri) {
-      api.quizLink().then((l) => { this.qr = l.qr; this.url = l.url; }).catch(() => (this.loaded = false));
-    } else if (inNet) {
-      this.url = `${location.origin}/quiz`;
-      fetch("/quiz/qr.svg").then((r) => r.text()).then((t) => (this.qr = t)).catch(() => (this.loaded = false));
+      api.quizTunnelStatus().then((s) => (this.tunnel = s)).catch(() => {});
+      void onQuizTunnel((s) => {
+        this.tunnel = s;
+        this.fetch();
+      });
+    } else if (inNet) setInterval(() => this.fetch(), 15_000);
+  }
+
+  /** Liga ou desliga o link público. */
+  async setTunnel(on: boolean) {
+    this.tunnel = { state: on ? "starting" : "off", url: null, error: null };
+    try {
+      this.tunnel = await api.quizTunnel(on);
+    } catch (e) {
+      this.tunnel = { state: "error", url: null, error: String(e) };
     }
+    this.fetch();
   }
 }
 

@@ -128,6 +128,12 @@ pub enum Command {
     QuizReveal,
     QuizRanking { on: bool },
     QuizVote { voter: String, name: String, option: u8 },
+    /// Liga ou desliga o automático do quiz (mostra a resposta e passa sozinho).
+    QuizAuto { on: bool },
+    /// Quem está com a página do quiz aberta (o servidor manda quando muda).
+    QuizPresence { online: std::collections::BTreeMap<String, String> },
+    /// Passo do automático do quiz (`Engine::tick` manda quando é hora).
+    QuizTick,
     RafflePick {
         #[serde(default)]
         pool: Vec<String>,
@@ -217,6 +223,9 @@ const ON_AIR_KEY: &str = "on_air";
 const SERVICE_DAY_KEY: &str = "service_day";
 /// A contagem que zerou fica no telão por este tempo e sai sozinha (`Engine::tick`).
 pub const COUNTDOWN_OFF_MS: u64 = 10_000;
+
+/// De quanto em quanto tempo o programa chama `Engine::tick` (as contagens do quiz andam nesse passo).
+pub const TICK_MS: u64 = 250;
 
 pub struct Engine {
     db: Mutex<Db>,
@@ -383,11 +392,21 @@ impl Engine {
         self.tx.subscribe()
     }
 
-    /// Automações que dependem do relógio; o programa chama a cada segundo. Hoje: a contagem
-    /// que zerou sai do telão `COUNTDOWN_OFF_MS` depois (Configurações › Geral,
-    /// `countdown_auto_off`). Devolve `true` se tirou algo do telão.
+    /// Automações que dependem do relógio; o programa chama a cada `TICK_MS`. A contagem que
+    /// zerou sai do telão `COUNTDOWN_OFF_MS` depois (Configurações › Geral,
+    /// `countdown_auto_off`) e o quiz no automático mostra a resposta e passa para a próxima.
+    /// Devolve `true` se a contagem saiu do telão.
     pub fn tick(&self, now: u64) -> bool {
-        if !self.tx.borrow().interactive.countdown_expired(now, COUNTDOWN_OFF_MS) {
+        let (expired, quiz) = {
+            let s = self.tx.borrow();
+            (s.interactive.countdown_expired(now, COUNTDOWN_OFF_MS), s.interactive.quiz_due(now))
+        };
+        if quiz {
+            if let Err(e) = self.apply(Command::QuizTick) {
+                tracing::warn!("automático do quiz falhou: {e}");
+            }
+        }
+        if !expired {
             return false;
         }
         let on = crate::GeneralSettings::load(&self.db()).map(|g| g.countdown_auto_off).unwrap_or(true);
@@ -1312,6 +1331,9 @@ fn apply_to_state(s: &mut LiveState, cmd: Command, new_item: Option<ServiceItem>
         | Command::QuizReveal
         | Command::QuizRanking { .. }
         | Command::QuizVote { .. }
+        | Command::QuizAuto { .. }
+        | Command::QuizPresence { .. }
+        | Command::QuizTick
         | Command::RafflePick { .. }
         | Command::InteractiveShow { .. } => {
             use crate::interactive::InteractiveCommand as I;
@@ -1325,6 +1347,9 @@ fn apply_to_state(s: &mut LiveState, cmd: Command, new_item: Option<ServiceItem>
                 Command::QuizReveal => I::QuizReveal,
                 Command::QuizRanking { on } => I::QuizRanking { on },
                 Command::QuizVote { voter, name, option } => I::QuizVote { voter, name, option },
+                Command::QuizAuto { on } => I::QuizAuto { on },
+                Command::QuizPresence { online } => I::QuizPresence { online },
+                Command::QuizTick => I::QuizTick,
                 Command::RafflePick { pool, remove } => I::RafflePick { pool, remove },
                 Command::InteractiveShow { what } => I::InteractiveShow { what },
                 _ => unreachable!(),

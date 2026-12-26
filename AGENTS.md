@@ -83,6 +83,7 @@ docs/design/            PNGs das pranchas do Penpot (a referência visual)
 scripts/android-app.sh  Compila o APK e o copia para apps/desktop/src-tauri/android/
 scripts/vendor-libmpv.sh  Põe a libmpv em apps/desktop/src-tauri/vendor/ (vai dentro dos pacotes)
 scripts/vendor-electron.sh  Põe o Electron (navegador embutido) em src-tauri/vendor/<sistema>/electron/
+scripts/vendor-cloudflared.sh  Põe o cloudflared (link público do quiz) em src-tauri/vendor/<sistema>/
 scripts/fundos-biblia.py  Desenha os fundos prontos da Bíblia (src-tauri/fundos/ e src/lib/assets/fundos/)
 scripts/chave-atualizacao.sh  Cria a chave das atualizações automáticas (uma vez só)
 scripts/assinar-atualizacao.sh  Gera e assina o lumen-atualizacao.json de uma versão (o workflow usa)
@@ -116,6 +117,16 @@ scripts/versao.sh       Muda a versão em todos os arquivos (`correcao`, `novida
   quanto falta é `Countdown::left_ms`, espelhado por `countdownLeft` em `interactive.ts`), quiz
   (pontos de 500 a 1000 por rapidez, aplicados ao revelar) e sorteio (aleatoriedade vinda dos bytes
   de um uuid v4).
+  - Quiz: `QuizLoad` abre a **sala de espera** (`Quiz.lobby`: QR, quantos estão conectados, os
+    nomes e quem entrou e saiu, `feed`, últimos 12); `QuizNext` vai à primeira pergunta. Quem está
+    com a página aberta chega do servidor por `QuizPresence` (participante → nome). "Faltam X de
+    Y" = `Quiz::answered` (só conta quem está online).
+  - **Automático** (`QuizDef.auto`, `reveal_after` 3 s, `next_after` 8 s; `QuizAuto` troca no
+    meio): quando todos responderam ou o tempo acabou, conta e revela, conta e passa (na última, o
+    ranking final). O passo marcado fica em `Quiz.step` (o telão mostra "Resposta em 3");
+    `Quiz::due` diz o que fazer e `Engine::tick` manda `QuizTick` (a linha "relogio" chama a cada
+    `TICK_MS` = 250 ms). Qualquer botão do operador cancela o passo marcado. Espelho em
+    TypeScript: `applyInteractive`/`quizDue` em `interactive.ts` (o mock roda o relógio).
 - `db.rs` e `settings.rs`: SQLite (rusqlite com `bundled`) e configurações.
 - `bible.rs`, `reference.rs` e `mysql_bible.rs`:
   - leitura de referências como "jo 3 16" e "1co 13";
@@ -135,8 +146,8 @@ scripts/versao.sh       Muda a versão em todos os arquivos (`correcao`, `novida
   trecho digitado (para preparar o culto). A versão escolhida por último fica em
   `LiveState.bible_version` (gravada; `SetBibleVersion`) e vale em todo lugar: `ShowBible`/`AddBible`
   sem versão usam ela (ou a primeira instalada).
-- Contagem regressiva que zerou sai do telão sozinha 10 s depois (`Engine::tick`, chamado a cada 1 s
-  pela linha "relogio" do `main.rs`; `general.countdown_auto_off`, ligado por padrão).
+- Contagem regressiva que zerou sai do telão sozinha 10 s depois (`Engine::tick`, chamado a cada
+  250 ms pela linha "relogio" do `main.rs`; `general.countdown_auto_off`, ligado por padrão).
 - **Queda do programa:** `Engine::save_on_air` grava o que está no ar (`OnAir`: texto, prévia, vídeo e
   música com a posição, câmera, cenas, interativo, aviso, pilha) na chave `on_air` a cada mudança. O
   launcher reabre com `LUMEN_RECOVER=<hora da queda em ms>` e `Engine::recover` põe tudo de volta
@@ -172,10 +183,17 @@ scripts/versao.sh       Muda a versão em todos os arquivos (`correcao`, `novida
   - `/camera/watch`: as janelas assistem.
 - Mídia: envio de arquivos do celular e miniaturas. `POST /upload/presentation` recebe PowerPoint/PDF,
   converte (imagens), guarda e responde com a apresentação; consulta `list_presentations`.
-- Quiz:
-  - `/quiz`: página de votação (`quiz.html`);
-  - `/quiz/state`: estado sem a resposta certa até a revelação;
-  - `/quiz/qr.svg` e `/quiz/vote`.
+- Quiz (`quiz.rs`):
+  - `/quiz`: página de votação (`quiz.html`: sala de espera, pergunta com "Já responderam" e as
+    contagens do automático, ranking; redesenha só quando o estado muda);
+  - `/quiz/state?voter=&name=`: estado sem a resposta certa até a revelação. A pergunta a cada
+    1 s é a **presença** (`People`): 10 s sem perguntar = saiu (`/quiz/leave` ao fechar a página
+    avisa na hora); mudou, vai ao núcleo (`QuizPresence`). No máximo 500 participantes;
+  - `/quiz/vote`, `/quiz/qr.svg` e `/quiz/link` (endereço + QR para a interface; o link público,
+    se ligado: `ServerHandle::set_quiz_public_url`).
+  - **Porta só do quiz** (`ServerHandle::quiz_addr`, 127.0.0.1, porta sorteada,
+    `quiz::public_router`): só as rotas do celular (sem `/ws`, mídia, app, QR, envio). É para onde
+    o link público aponta.
 - O app Android para instalar e atualizar (QR em Configurações › Controle remoto).
 - Porteiro (`AppState::gate`): cada comando de celular passa pela função do aparelho e pelas opções
   de Controle remoto. O resultado é aplicar, pedir aprovação (`ServerMsg::Notice` avisa quem enviou)
@@ -214,7 +232,7 @@ scripts/versao.sh       Muda a versão em todos os arquivos (`correcao`, `novida
   | `QuickSearch` | busca geral do Ctrl+K: Bíblia, músicas, mídia, apresentações, cenas, ações, configurações, telas | — |
   | `PresentationsView`, `ImportView` | Mídia › Apresentações: lista e painel de importar | 09 |
   | `ScenesView`, `SceneEditor` | cenas; "Adicionar fonte" abre os tipos e a janela de configurar (`AddSource`); `AudioMixer` embaixo (vídeo, música e páginas) | 14, 15 |
-  | `InteractiveView` | interativos | 10 |
+  | `InteractiveView` | interativos (o quiz fica em `QuizPanel`: 10 modelos e o banco de 160 perguntas de `src/lib/quizbank.ts`, quiz rápido sorteado, Manual/Automático, sala de espera) | 10 (a sala de espera não tem prancha; segue o estilo da 10) |
   | `TransmissionView` | transmissão | 08 |
   | `PluginsView` | plugins | 04 |
   | `ScreensView` | telas e saídas | — |
@@ -388,6 +406,12 @@ scripts/versao.sh       Muda a versão em todos os arquivos (`correcao`, `novida
   - `hardware.rs`: detecção de placa de vídeo;
   - `present.rs`: comandos das apresentações (a conversão fica em `lumen_core::present`);
   - `stream.rs`: transmissão RTMP direta via ffmpeg, entradas de áudio e detecção do NDI;
+  - `tunnel.rs`: **link público do quiz** (botão em Interativos). Abre o `cloudflared tunnel --url`
+    (túnel rápido da Cloudflare, grátis, sem conta; endereço `https://…trycloudflare.com` novo a
+    cada vez) apontando para a porta só do quiz. Pronto ("Registered tunnel connection"): o QR dos
+    telões e da interface passa a ser o público (`tunnel::quiz_url`, evento `quiz_tunnel`), aviso no
+    sino. Caiu: avisa e o QR volta ao da rede. No Linux o `cloudflared` morre junto se o Lumen cair
+    (`PR_SET_PDEATHSIG`); servidor reiniciado refaz o túnel (`server_changed`);
   - `debug.rs`: modo de depuração. `ui_log` (erros da tela vão ao `lumen.log`) e o relatório de
     erro (`bug_report`: grava `logs/relatorios/lumen-relatorio-*.txt`; `redact` esconde PIN,
     senhas e chaves). Com `general.debug_mode`, `config::apply_log` troca o filtro por
@@ -537,8 +561,8 @@ Testes que precisam da área de trabalho ou do Electron baixado (ficam de fora d
 ```
 
 Pacotes: **só o AppImage no Linux e o .exe no Windows** (pedido do usuário: nada de .deb nem
-.msi; os `targets` do `tauri.conf.json` são `appimage` e `nsis`). A libmpv e o Electron vão
-dentro dos dois:
+.msi; os `targets` do `tauri.conf.json` são `appimage` e `nsis`). A libmpv, o Electron e o
+`cloudflared` vão dentro dos dois:
 
 ```bash
 scripts/vendor-libmpv.sh linux
@@ -546,6 +570,10 @@ scripts/vendor-libmpv.sh linux
 
 ```bash
 scripts/vendor-electron.sh linux
+```
+
+```bash
+scripts/vendor-cloudflared.sh linux
 ```
 
 ```bash
@@ -575,8 +603,8 @@ LibreOffice (importar PowerPoint) fica de fora: é grande demais. Precisa do `pa
 testar neste computador:** ele exige a glibc desta máquina (Debian 13) e não abre em sistemas mais
 antigos. O que vai para outras máquinas é o do lançamento, feito no GitHub (Ubuntu 22.04).
 
-No Windows, `scripts/vendor-libmpv.sh windows` e `scripts/vendor-electron.sh windows` (Git Bash,
-com 7-Zip) e `npx tauri build`. O
+No Windows, `scripts/vendor-libmpv.sh windows`, `scripts/vendor-electron.sh windows` e
+`scripts/vendor-cloudflared.sh windows` (Git Bash, com 7-Zip) e `npx tauri build`. O
 workflow `Pacotes` faz tudo isso no GitHub ao publicar uma tag `v*`. **Testes são compilados aqui;
 o GitHub só roda para lançar uma versão** (pedido do usuário).
 
@@ -599,6 +627,10 @@ dependências, HTTP na rede local, um recurso sem uso). Não crie avisos novos.
 - **NDI Runtime:** só é detectado. O envio NDI ainda não existe.
 - **Electron** (navegador embutido): vem dentro dos pacotes (`scripts/vendor-electron.sh`, que o
   workflow roda). Sem ele o programa funciona e a parte Navegador avisa que não veio junto.
+- **cloudflared** (link público do quiz, Apache 2.0, ~40 MB): vem dentro dos pacotes
+  (`scripts/vendor-cloudflared.sh`, que o workflow roda; recurso `cloudflared` do Tauri, achado em
+  `resource_dir`). Sem ele, o botão avisa que não veio junto; o quiz pela rede local funciona.
+  O túnel rápido da Cloudflare não tem garantia de ficar no ar.
 - Captura de tela e de janela: nada de fora (X11 no Linux, GDI no Windows).
 
 ## Como adicionar um comando novo
@@ -625,6 +657,8 @@ dependências, HTTP na rede local, um recurso sem uso). Não crie avisos novos.
 - **CSS:** classes genéricas (`name`, `quiz`, `right`…) colidem entre componentes aninhados. Use
   prefixos (`k-quiz`, `nametag`, `side`).
 - **Barras horizontais em flex:** filhos encolhem e cortam. Use `flex-shrink: 0`.
+- **Interface pela porta 7070 no `tauri dev`:** o servidor serve o `apps/desktop/dist/` (o
+  `vite build` da última vez), não o Vite. Para conferir telas pela rede, rode `npx vite build`.
 - **Demonstração no navegador:**
   - o assistente inicial cobre a tela enquanto `lumen-demo-general.setup_done` e `lumen-demo-perf`
     não existem no `localStorage`;

@@ -410,3 +410,55 @@ fn player_opens_at_the_given_position() {
     assert!(at < 600, "o seguinte abriu em {at} ms");
     let _ = std::fs::remove_dir_all(&dir);
 }
+
+/// Quiz: sala de espera (QR, quantos e os nomes) e a contagem do automático no canto.
+#[test]
+fn quiz_lobby_and_auto_countdown() {
+    use lumen_core::interactive::{InteractiveCommand as C, Question, QuizDef};
+    let Some(g) = gpu() else { return };
+    let set = Settings { quiz_url: Some("http://192.168.0.10:7070/quiz".into()), ..Default::default() };
+    let mut o = Output::new(g, set, Box::new(|_| None));
+    o.resize(960, 540);
+    let now = lumen_core::engine::now_ms();
+    let mut st = state();
+    st.live_slide = None;
+    let quiz = QuizDef {
+        title: "Heróis da fé".into(),
+        seconds: 20,
+        auto: true,
+        reveal_after: 3,
+        next_after: 8,
+        questions: vec![Question { text: "Quem foi lançado na cova dos leões?".into(), options: vec!["José".into(), "Daniel".into(), "Davi".into(), "Elias".into()], correct: 1 }],
+    };
+    st.interactive.apply(C::QuizLoad { quiz }, now).unwrap();
+    let people = [("a", "Ana Paula"), ("b", "Equipe Leões"), ("c", "Pedro H."), ("d", "Mariana S."), ("e", "Jovens Rocha Viva")];
+    let online = people.iter().map(|(a, b)| (a.to_string(), b.to_string())).collect();
+    st.interactive.apply(C::QuizPresence { online }, now).unwrap();
+    st.interactive.apply(C::QuizPresence { online: people[1..].iter().map(|(a, b)| (a.to_string(), b.to_string())).collect() }, now).unwrap();
+    let settle = |o: &mut Output| {
+        let mut img = o.render_rgba();
+        for _ in 0..30 {
+            std::thread::sleep(std::time::Duration::from_millis(20));
+            img = o.render_rgba();
+        }
+        img
+    };
+    o.set_state(st.clone());
+    let img = settle(&mut o);
+    save("quiz-sala-de-espera", &img, 960, 540);
+    // A moldura branca do QR, à esquerda.
+    let c = px(&img, 960, 95, 110);
+    assert!(c[0] > 240 && c[1] > 240 && c[2] > 240, "QR: {c:?}");
+
+    // Todos responderam: "Resposta em 3" no canto de baixo à direita (dourado).
+    st.interactive.apply(C::QuizNext, now).unwrap();
+    for (id, _) in &people[1..] {
+        st.interactive.apply(C::QuizVote { voter: id.to_string(), name: String::new(), option: 1 }, now).unwrap();
+    }
+    st.interactive.apply(C::QuizTick, now).unwrap();
+    o.set_state(st);
+    let img = settle(&mut o);
+    save("quiz-resposta-em", &img, 960, 540);
+    let c = px(&img, 960, 885, 490);
+    assert!(c[0] > 230 && (150..210).contains(&c[1]) && c[2] < 110, "contagem dourada: {c:?}");
+}

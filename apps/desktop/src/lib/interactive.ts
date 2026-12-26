@@ -14,8 +14,22 @@ export type Countdown = {
 /** Quanto falta na contagem (igual a `Countdown::left_ms` do núcleo). */
 export const countdownLeft = (c: Countdown, now: number) => c.paused_left_ms ?? Math.max(0, c.ends_ms - now);
 export type Question = { text: string; options: string[]; correct: number };
-export type QuizDef = { title: string; questions: Question[]; seconds: number };
+export type QuizDef = {
+  title: string;
+  questions: Question[];
+  seconds: number;
+  /** Automático: mostra a resposta e passa para a próxima sozinho. */
+  auto?: boolean;
+  /** Segundos da contagem "Resposta em…" (padrão 3). */
+  reveal_after?: number;
+  /** Segundos com a resposta à mostra antes da próxima (padrão 8). */
+  next_after?: number;
+};
 export type Vote = { option: number; at_ms: number };
+/** Próximo passo do automático: `reveal` (vai mostrar a resposta) ou `next` (vai para a próxima). */
+export type Step = { what: "reveal" | "next"; at_ms: number };
+/** Entrou ou saiu da página do quiz (faixa da sala de espera). */
+export type Presence = { name: string; joined: boolean; at_ms: number };
 export type Quiz = {
   def: QuizDef;
   index: number;
@@ -25,6 +39,13 @@ export type Quiz = {
   votes: Record<string, Vote>;
   names: Record<string, string>;
   scores: Record<string, number>;
+  /** Sala de espera: a primeira pergunta ainda não começou. */
+  lobby?: boolean;
+  /** Quem está com a página aberta: participante → nome. */
+  online?: Record<string, string>;
+  /** Últimos que entraram e saíram, o mais novo por último. */
+  feed?: Presence[];
+  step?: Step | null;
 };
 export type Raffle = { pool: string[]; picked: string[]; at_ms: number };
 export type Interactive = { showing: Showing | null; countdown: Countdown | null; quiz: Quiz | null; raffle: Raffle | null };
@@ -39,6 +60,9 @@ export type InteractiveCommand =
   | { type: "quiz_reveal" }
   | { type: "quiz_ranking"; on: boolean }
   | { type: "quiz_vote"; voter: string; name: string; option: number }
+  | { type: "quiz_auto"; on: boolean }
+  | { type: "quiz_presence"; online: Record<string, string> }
+  | { type: "quiz_tick" }
   | { type: "raffle_pick"; pool?: string[]; remove?: boolean }
   | { type: "interactive_show"; what: Showing | null };
 
@@ -49,6 +73,54 @@ export function counts(q: Quiz): number[] {
   for (const v of Object.values(q.votes)) if (v.option < c.length) c[v.option]++;
   return c;
 }
+
+/** [já responderam, conectados]: "Faltam 5 de 23" (igual a `Quiz::answered`). */
+export function answered(q: Quiz): [number, number] {
+  const ids = Object.keys(q.online ?? {});
+  return [ids.filter((id) => q.votes[id]).length, ids.length];
+}
+
+/** Segundos que faltam para o próximo passo do automático (contagem no telão). */
+export const stepLeft = (q: Quiz, now: number) => (q.step ? Math.max(0, Math.ceil((q.step.at_ms - now) / 1000)) : 0);
+
+/** Nomes da sala de espera: quem entrou por último primeiro, depois os outros em ordem
+ *  alfabética; no máximo `max` (igual a `lobby_names` do output.rs). Devolve [nomes, quantos sobraram]. */
+export function lobbyNames(q: Quiz, max = LOBBY_MAX): [string[], number] {
+  const left = Object.values(q.online ?? {});
+  const out: string[] = [];
+  const feed = q.feed ?? [];
+  for (let i = feed.length - 1; i >= 0; i--) {
+    if (!feed[i].joined) continue;
+    const at = left.indexOf(feed[i].name);
+    if (at >= 0) out.push(left.splice(at, 1)[0]);
+  }
+  left.sort((a, b) => (a.toLowerCase() < b.toLowerCase() ? -1 : a.toLowerCase() > b.toLowerCase() ? 1 : 0));
+  out.push(...left);
+  return [out.slice(0, max), Math.max(0, out.length - max)];
+}
+export const LOBBY_MAX = 12;
+
+/** Texto do passo do automático no telão: "Resposta em 3", "Próxima pergunta em 8". */
+export function stepLabel(q: Quiz, n: number): string {
+  if (!q.step) return "";
+  if (q.step.what === "reveal") return `Resposta em ${n}`;
+  return q.index + 1 >= q.def.questions.length ? `Ranking final em ${n}` : `Próxima pergunta em ${n}`;
+}
+
+export const DEFAULT_REVEAL_AFTER = 3;
+export const DEFAULT_NEXT_AFTER = 8;
+
+/** O que o automático tem que fazer agora (igual a `Quiz::due`). */
+function due(q: Quiz, now: number): Step | null {
+  if (!q.def.auto || q.lobby || q.ranking) return null;
+  if (q.step) return now >= q.step.at_ms ? q.step : null;
+  if (q.reveal) return { what: "next", at_ms: now };
+  const [done, total] = answered(q);
+  return now >= q.started_ms + q.def.seconds * 1000 || (total > 0 && done === total) ? { what: "reveal", at_ms: now } : null;
+}
+
+/** O automático do quiz tem algo para fazer (a demonstração manda `quiz_tick`). */
+export const quizDue = (it: Interactive, now: number) => it.showing === "quiz" && !!it.quiz && !!due(it.quiz, now);
 
 export function ranking(q: Quiz): [string, number][] {
   return Object.entries(q.scores)
@@ -113,35 +185,72 @@ export function applyInteractive(it: Interactive, cmd: { type: string } & Record
       for (const q of c.quiz.questions)
         if (q.options.length < 2 || q.options.length > 4 || q.correct >= q.options.length)
           throw new Error(`pergunta “${q.text}”: de 2 a 4 alternativas e uma certa`);
-      it.quiz = { def: c.quiz, index: 0, started_ms: now, reveal: false, ranking: false, votes: {}, names: {}, scores: {} };
+      it.quiz = {
+        def: {
+          ...c.quiz,
+          reveal_after: Math.min(60, c.quiz.reveal_after ?? DEFAULT_REVEAL_AFTER),
+          next_after: Math.min(300, c.quiz.next_after ?? DEFAULT_NEXT_AFTER),
+        },
+        index: 0, started_ms: now, reveal: false, ranking: false, votes: {}, names: {}, scores: {},
+        lobby: true, online: it.quiz?.online ?? {}, feed: [], step: null,
+      };
+      it.showing = "quiz";
       return true;
     case "quiz_goto": {
       const q = quiz();
       if (c.index >= q.def.questions.length) throw new Error("pergunta não existe");
       if (!q.reveal) score(q);
-      Object.assign(q, { index: c.index, started_ms: now, reveal: false, ranking: false, votes: {} });
+      Object.assign(q, { index: c.index, started_ms: now, reveal: false, ranking: false, lobby: false, step: null, votes: {} });
       it.showing = "quiz";
       return true;
     }
     case "quiz_next": {
       const q = quiz();
-      if (q.index + 1 >= q.def.questions.length) {
+      const i = q.lobby ? 0 : q.index + 1;
+      if (i >= q.def.questions.length) {
         if (!q.reveal) { score(q); q.reveal = true; }
         q.ranking = true;
+        q.step = null;
         return true;
       }
-      return applyInteractive(it, { type: "quiz_goto", index: q.index + 1 }, now);
+      return applyInteractive(it, { type: "quiz_goto", index: i }, now);
     }
     case "quiz_reveal": {
       const q = quiz();
+      if (q.lobby) throw new Error("o quiz ainda não começou");
       if (!q.reveal) { score(q); q.reveal = true; }
+      q.step = null;
       return true;
     }
-    case "quiz_ranking": quiz().ranking = c.on; return true;
+    case "quiz_ranking": { const q = quiz(); q.ranking = c.on; q.step = null; return true; }
+    case "quiz_auto": { const q = quiz(); q.def.auto = c.on; q.step = null; return true; }
+    case "quiz_presence": {
+      const q = it.quiz;
+      if (!q) return true;
+      const before = q.online ?? {};
+      const feed = q.feed ?? [];
+      for (const [id, name] of Object.entries(c.online)) if (!(id in before)) feed.push({ name, joined: true, at_ms: now });
+      for (const [id, name] of Object.entries(before)) if (!(id in c.online)) feed.push({ name, joined: false, at_ms: now });
+      q.feed = feed.slice(-12);
+      q.online = { ...c.online };
+      return true;
+    }
+    case "quiz_tick": {
+      const q = it.quiz;
+      const step = q && due(q, now);
+      if (!q || !step) return true;
+      if (!q.step && step.what === "reveal") q.step = { what: "reveal", at_ms: now + (q.def.reveal_after ?? DEFAULT_REVEAL_AFTER) * 1000 };
+      else if (q.step && step.what === "next") return applyInteractive(it, { type: "quiz_next" }, now);
+      else {
+        if (!q.reveal) { score(q); q.reveal = true; }
+        q.step = { what: "next", at_ms: now + (q.def.next_after ?? DEFAULT_NEXT_AFTER) * 1000 };
+      }
+      return true;
+    }
     case "quiz_vote": {
       const q = quiz();
       const n = q.def.questions[q.index]?.options.length ?? 0;
-      if (q.reveal || now > q.started_ms + q.def.seconds * 1000 || c.option >= n) throw new Error("votação encerrada");
+      if (q.lobby || q.reveal || now > q.started_ms + q.def.seconds * 1000 || c.option >= n) throw new Error("votação encerrada");
       q.names[c.voter] = c.name.trim() || "Sem nome";
       q.votes[c.voter] ??= { option: c.option, at_ms: now };
       return true;

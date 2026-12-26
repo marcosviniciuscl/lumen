@@ -89,6 +89,9 @@ jobs:
       - name: Electron (navegador embutido) para dentro do pacote
         run: scripts/vendor-electron.sh linux
 
+      - name: cloudflared (link público do quiz) para dentro do pacote
+        run: scripts/vendor-cloudflared.sh linux
+
       - name: Compilar
         working-directory: apps/desktop
         run: |
@@ -156,6 +159,10 @@ jobs:
       - name: Electron (navegador embutido) para dentro do instalador
         shell: bash
         run: scripts/vendor-electron.sh windows
+
+      - name: cloudflared (link público do quiz) para dentro do instalador
+        shell: bash
+        run: scripts/vendor-cloudflared.sh windows
 
       - name: Compilar
         working-directory: apps/desktop

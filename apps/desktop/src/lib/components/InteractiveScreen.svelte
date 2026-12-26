@@ -3,9 +3,9 @@
   // pergunta do quiz com as alternativas coloridas, ranking ou o sorteado.
   // Desenhado no quadro de 1920×1080 do SlideView.
   import { now as clockNow } from "../clock";
-  import { countdownLeft, counts, fmtClock, ranking, type Interactive } from "../interactive";
+  import { answered, countdownLeft, counts, fmtClock, lobbyNames, ranking, stepLabel, stepLeft, type Interactive } from "../interactive";
 
-  let { it, qr = null }: { it: Interactive; qr?: string | null } = $props();
+  let { it, qr = null, url = null }: { it: Interactive; qr?: string | null; url?: string | null } = $props();
 
   let now = $state(clockNow());
   $effect(() => {
@@ -18,6 +18,11 @@
   const c = $derived(q ? counts(q) : []);
   const total = $derived(c.reduce((a, b) => a + b, 0));
   const left = $derived(q ? Math.max(0, Math.ceil((q.started_ms + q.def.seconds * 1000 - now) / 1000)) : 0);
+  // Sala de espera e "Faltam 5 de 23" (só quem está com a página aberta).
+  const room = $derived<[number, number]>(q ? answered(q) : [0, 0]);
+  const lobby = $derived<[string[], number]>(q ? lobbyNames(q) : [[], 0]);
+  const feed = $derived(q ? (q.feed ?? []).slice(-3).reverse() : []);
+  const step = $derived(q?.step ? stepLabel(q, stepLeft(q, now)) : "");
   const r = $derived(it.raffle);
   // Roleta: por 2,5 s passa nomes rápido antes de parar no sorteado.
   const spinning = $derived(!!r && now - r.at_ms < 2500);
@@ -36,7 +41,27 @@
       {#if it.countdown.subtitle}<div class="sub">{it.countdown.subtitle}</div>{/if}
     </div>
   {:else if it.showing === "quiz" && q}
-    {#if q.ranking}
+    {#if q.lobby}
+      <div class="lobby">
+        <div class="l-join">
+          <div class="kicker">Entre pelo celular</div>
+          {#if qr}<span class="l-qr">{@html qr}</span>{:else}<span class="l-qr off">Ligue o controle pelo celular em Configurações</span>{/if}
+          {#if url}<div class="l-url">{url}</div>{/if}
+        </div>
+        <div class="l-room">
+          <div class="kicker">O quiz vai começar</div>
+          <div class="l-title">{q.def.title}</div>
+          <div class="l-count"><b>{room[1]}</b><span>{room[1] === 1 ? "conectado" : "conectados"}</span></div>
+          <div class="l-names">
+            {#each lobby[0] as n}<span>{n}</span>{:else}<em>Ninguém entrou ainda.</em>{/each}
+            {#if lobby[1]}<span class="more">+{lobby[1]}</span>{/if}
+          </div>
+          <div class="l-feed">
+            {#each feed as f}<span class={[f.joined ? "in" : "out"]}><i></i>{f.name} {f.joined ? "entrou" : "saiu"}</span>{/each}
+          </div>
+        </div>
+      </div>
+    {:else if q.ranking}
       <div class="rank">
         <div class="kicker">Ranking · {q.def.title}</div>
         {#each ranking(q).slice(0, 8) as [name, pts], i}
@@ -48,7 +73,7 @@
     {:else if question}
       <div class="quiz">
         <div class="kicker">Pergunta {q.index + 1}</div>
-        {#if !q.reveal}<div class="timer">{left}</div>{/if}
+        {#if !q.reveal && !q.step}<div class="timer">{left}</div>{/if}
         <div class="qtext">{question.text}</div>
         <div class="opts">
           {#each question.options as o, i}
@@ -58,9 +83,13 @@
             </div>
           {/each}
         </div>
-        {#if qr && !q.reveal}
-          <div class="join"><span class="qr">{@html qr}</span><span>Vote pelo celular<br /><small>{total} {total === 1 ? "resposta" : "respostas"}</small></span></div>
+        {#if (qr || room[1]) && !q.reveal}
+          <div class="join">
+            {#if qr}<span class="qr">{@html qr}</span>{/if}
+            <span>Vote pelo celular<br /><small>{#if !room[1]}{total} {total === 1 ? "resposta" : "respostas"}{:else if room[0] >= room[1]}Todos responderam!{:else}Faltam {room[1] - room[0]} de {room[1]}{/if}</small></span>
+          </div>
         {/if}
+        {#if step}<div class="step">{step}</div>{/if}
       </div>
     {/if}
   {:else if it.showing === "raffle" && r}
@@ -97,6 +126,34 @@
   .join small { font-size: 28px; font-weight: 500; color: rgba(255, 255, 255, 0.7); }
   .qr { width: 170px; height: 170px; background: #fff; border-radius: 16px; padding: 6px; box-sizing: border-box; display: block; }
   .qr :global(svg) { width: 100%; height: 100%; display: block; }
+  /* Passo do automático: canto de baixo à direita (output.rs repete as medidas). */
+  .step { position: absolute; right: 0; bottom: -40px; height: 96px; padding: 0 44px; border-radius: 48px; background: #ffb547; color: #1a1405;
+    display: flex; align-items: center; font-size: 44px; font-weight: 800; }
+  /* Sala de espera (posições fixas no quadro 1920×1080, iguais às do output.rs). */
+  .lobby { position: absolute; inset: 0; }
+  .l-join { position: absolute; left: 140px; top: 130px; width: 560px; display: flex; flex-direction: column; align-items: center; }
+  .l-join .kicker { line-height: 41px; white-space: nowrap; }
+  .l-qr { margin-top: 39px; width: 480px; height: 480px; padding: 14px; box-sizing: border-box; border-radius: 24px; background: #fff; display: block; }
+  .l-qr :global(svg) { width: 100%; height: 100%; display: block; }
+  .l-qr.off { background: rgba(255, 255, 255, 0.08); color: rgba(255, 255, 255, 0.6); font-size: 34px; font-weight: 600; display: grid;
+    place-items: center; text-align: center; padding: 50px; }
+  .l-url { margin-top: 30px; font-size: 30px; font-weight: 600; line-height: 1.2; color: rgba(255, 255, 255, 0.8); text-align: center; word-break: break-all; }
+  .l-room { position: absolute; left: 800px; top: 130px; width: 980px; }
+  .l-room .kicker { line-height: 41px; white-space: nowrap; }
+  .l-title { margin-top: 14px; font-size: 72px; font-weight: 800; line-height: 1.1; }
+  .l-count { position: absolute; top: 240px; left: 0; display: flex; align-items: flex-end; gap: 28px; }
+  .l-count b { font-size: 180px; font-weight: 900; line-height: 1; font-variant-numeric: tabular-nums; }
+  .l-count span { font-size: 48px; font-weight: 700; line-height: 1.2; color: rgba(255, 255, 255, 0.75); padding-bottom: 20px; }
+  .l-names { position: absolute; top: 460px; left: 0; width: 980px; height: 316px; overflow: hidden; display: flex; flex-wrap: wrap;
+    align-content: flex-start; gap: 16px; }
+  .l-names span { font-size: 36px; font-weight: 700; line-height: 1.2; padding: 12px 26px; border-radius: 999px; background: rgba(255, 255, 255, 0.1); }
+  .l-names span.more { background: rgba(255, 181, 71, 0.22); }
+  .l-names em { font-style: normal; font-size: 40px; color: rgba(255, 255, 255, 0.75); }
+  .l-feed { position: absolute; top: 820px; left: 0; width: 980px; display: flex; gap: 40px; font-size: 32px; font-weight: 600; line-height: 1.2;
+    color: rgba(255, 255, 255, 0.85); white-space: nowrap; overflow: hidden; }
+  .l-feed i { display: inline-block; width: 16px; height: 16px; border-radius: 50%; margin-right: 14px; vertical-align: middle; }
+  .l-feed .in i { background: #30a46c; }
+  .l-feed .out i { background: #e5484d; }
   .rank { position: absolute; inset: 110px 360px; display: flex; flex-direction: column; gap: 18px; }
   .rank .kicker { margin-bottom: 20px; text-align: center; }
   .row { display: flex; align-items: center; gap: 30px; padding: 18px 34px; border-radius: 18px; background: rgba(255, 255, 255, 0.08);

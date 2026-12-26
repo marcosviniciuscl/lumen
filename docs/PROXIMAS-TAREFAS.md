@@ -71,6 +71,35 @@ interativos, celular) e depois a correção do que apareceu. Feito:
     abaixo); **falta conferir no aparelho** se parou.
   - `ShowCamera` continua tirando o texto do ar (regra antiga, mantida).
 
+## Quiz: sala de espera, automático, banco de perguntas e link público (26/12/2026)
+
+Pedido do usuário: tela de antes de começar com quantos estão conectados, quem entrou e saiu e o
+QR; "Faltam X de Y" em cada pergunta; opção Automático (conta, mostra a resposta, conta e passa,
+com os tempos configuráveis); uns 10 modelos prontos, perguntas prontas para adicionar e um quiz
+rápido que sorteia N perguntas; um link público grátis e fácil.
+
+- Feito: sala de espera (`Quiz.lobby`, presença pela página do celular), "Faltam", Manual/Automático
+  (`QuizDef.auto`, começa em Manual e lembra a última escolha), 10 modelos de 16 perguntas = 160
+  no banco (`src/lib/quizbank.ts`; o quiz rápido evita as 120 últimas usadas e embaralha as
+  opções), "Do banco" dentro do editor, link público pelo túnel rápido da Cloudflare (`tunnel.rs`,
+  `cloudflared` dentro do pacote, porta só do quiz). Detalhes no AGENTS.md.
+- **A sala de espera não tem prancha no Penpot:** segue o estilo da prancha 10 (QR à esquerda,
+  contagem e nomes à direita). O painel do operador ganhou as partes novas no mesmo estilo.
+- **Conferido no `tauri dev`** (dados de teste): 6 e 9 celulares simulados entrando e saindo
+  (nomes, contagem e a faixa de quem entrou e saiu no painel, no telão nativo e no web); quiz
+  sorteado de 10 perguntas no Automático do começo ao fim ("Todos responderam!" → "Resposta em
+  3" → resposta → "Próxima pergunta em 8" → … → ranking final); quem para de perguntar sai da
+  conta em 10 s; link público criado em ~6 s, aberto de fora (celular de tamanho de tela pelo
+  endereço trycloudflare): entrou no meio, votou, viu o acerto, os pontos e o lugar; pela
+  internet `/ws`, `/media`, o APK, `/info`, o QR e o envio respondem 404; desligar o link fecha o
+  `cloudflared` e o QR volta ao da rede; Lumen derrubado com `kill -9` → o `cloudflared` fechou
+  junto.
+- **Falta conferir:** com celulares de verdade (4G e Wi-Fi) e muita gente ao mesmo tempo; no
+  Windows (o `cloudflared.exe` não morre sozinho se o Lumen cair: fica aberto até o computador
+  reiniciar; o túnel aponta para uma porta que não existe mais, então não expõe nada); internet da
+  igreja que bloqueia a Cloudflare (o botão avisa depois de 40 s). O túnel rápido não tem
+  garantia (a Cloudflare pode derrubar ou limitar); se cair, o sino avisa e é só criar de novo.
+
 ## Quiz pelo celular: teclado fechava no nome (26/12/2026)
 
 Depois de ler o QR do quiz, não dava para digitar o nome: o teclado fechava. A página

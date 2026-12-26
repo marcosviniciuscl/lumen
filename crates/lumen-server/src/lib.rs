@@ -51,6 +51,8 @@ use std::{
 };
 pub use tokio::sync::watch;
 
+mod quiz;
+
 pub const DEFAULT_PORT: u16 = 7070;
 pub const SERVICE_TYPE: &str = "_lumen._tcp.local.";
 
@@ -266,14 +268,25 @@ impl Config {
 /// Mantém o servidor e o anúncio mDNS vivos enquanto existir.
 pub struct ServerHandle {
     pub addr: SocketAddr,
+    /// Porta só do quiz, em 127.0.0.1: o túnel do link público aponta para cá.
+    pub quiz_addr: SocketAddr,
     _mdns: Option<mdns_sd::ServiceDaemon>,
     task: tokio::task::JoinHandle<()>,
+    /// Porta do quiz e a conferência de quem saiu da página.
+    quiz_tasks: [tokio::task::JoinHandle<()>; 2],
     settings: Arc<watch::Sender<u64>>,
     screens: Screens,
     hub: AppState,
 }
 
 impl ServerHandle {
+    /// Endereço público do quiz (túnel ligado) ou `None` (o da rede). O QR das telas segue.
+    pub fn set_quiz_public_url(&self, url: Option<String>) {
+        if let Ok(mut u) = self.hub.quiz.public_url.lock() {
+            *u = url;
+        }
+    }
+
     /// Avisa as telas que desempenho, configurações gerais ou saídas mudaram.
     pub fn settings_changed(&self) {
         self.settings.send_modify(|v| *v += 1);
@@ -310,6 +323,9 @@ impl ServerHandle {
 impl Drop for ServerHandle {
     fn drop(&mut self) {
         self.task.abort();
+        for t in &self.quiz_tasks {
+            t.abort();
+        }
         // As câmeras deste servidor somem do estado ao vivo.
         if let Ok(mut m) = self.hub.cameras.lock() {
             m.clear();
@@ -359,6 +375,8 @@ struct AppState {
     owners: Owners,
     /// Avisos para um aparelho: (token, texto).
     notices: broadcast::Sender<(String, String)>,
+    /// Quiz: quem está com a página aberta e o endereço público.
+    quiz: Arc<quiz::People>,
 }
 
 /// O que fazer com um comando vindo de um aparelho.
@@ -673,10 +691,7 @@ fn router(st: AppState) -> Router {
         .route("/upload/presentation", post(upload_presentation).layer(DefaultBodyLimit::disable()))
         .route("/camera/publish", get(camera_publish))
         .route("/camera/watch", get(camera_watch))
-        .route("/quiz", get(|| async { ([(header::CONTENT_TYPE, "text/html; charset=utf-8")], include_str!("quiz.html")) }))
-        .route("/quiz/state", get(quiz_state))
-        .route("/quiz/qr.svg", get(quiz_qr))
-        .route("/quiz/vote", post(quiz_vote))
+        .merge(quiz::routes())
         .route("/app", get(app_page))
         .route("/app/android.json", get(app_info))
         .route("/app/lumen.apk", get(app_apk));
@@ -710,8 +725,30 @@ pub async fn start(engine: Arc<Engine>, cfg: Config) -> anyhow::Result<ServerHan
         android: cfg.android,
         owners: Arc::default(),
         notices: broadcast::channel(16).0,
+        quiz: Arc::default(),
     };
     let hub = st.clone();
+    // Porta só do quiz (link público): só neste computador, quem chega é o túnel.
+    let quiz_listener = tokio::net::TcpListener::bind((std::net::Ipv4Addr::LOCALHOST, 0)).await?;
+    let quiz_addr = quiz_listener.local_addr()?;
+    let quiz_app = quiz::public_router(st.clone());
+    let quiz_tasks = [
+        tokio::spawn(async move {
+            if let Err(e) = axum::serve(quiz_listener, quiz_app).await {
+                tracing::error!("porta do quiz parou: {e}");
+            }
+        }),
+        {
+            let st = st.clone();
+            tokio::spawn(async move {
+                loop {
+                    tokio::time::sleep(std::time::Duration::from_secs(1)).await;
+                    let st = st.clone();
+                    let _ = tokio::task::spawn_blocking(move || st.quiz.prune(&st.engine)).await;
+                }
+            })
+        },
+    ];
     let app = router(st);
     let task = tokio::spawn(async move {
         if let Err(e) = axum::serve(listener, app).await {
@@ -730,7 +767,7 @@ pub async fn start(engine: Arc<Engine>, cfg: Config) -> anyhow::Result<ServerHan
         None
     };
     tracing::info!("servidor Lumen em {addr}");
-    Ok(ServerHandle { addr, _mdns: mdns, task, settings, screens, hub })
+    Ok(ServerHandle { addr, quiz_addr, _mdns: mdns, task, quiz_tasks, settings, screens, hub })
 }
 
 fn announce_mdns(name: &str, port: u16) -> anyhow::Result<mdns_sd::ServiceDaemon> {
@@ -802,59 +839,6 @@ async fn app_apk(State(st): State<AppState>) -> Response {
         body,
     )
         .into_response()
-}
-
-/// Pergunta atual do quiz para a página de votação (sem a resposta certa
-/// até o operador mostrar).
-async fn quiz_state(State(st): State<AppState>) -> Response {
-    let s = st.engine.snapshot();
-    let now = lumen_core::engine::now_ms();
-    let body = match s.interactive.quiz.as_ref().filter(|q| !q.ranking) {
-        Some(q) => match q.question() {
-            Some(x) if s.interactive.showing == Some(lumen_core::interactive::Showing::Quiz) => serde_json::json!({
-                "title": q.def.title, "index": q.index, "total": q.def.questions.len(),
-                "question": x.text, "options": x.options,
-                "ends_ms": q.started_ms + u64::from(q.def.seconds) * 1000,
-                "reveal": q.reveal, "correct": if q.reveal { Some(x.correct) } else { None },
-                "now_ms": now,
-            }),
-            _ => serde_json::json!({ "now_ms": now }),
-        },
-        None => serde_json::json!({ "now_ms": now }),
-    };
-    (
-        [(header::CACHE_CONTROL, "no-store")],
-        axum::Json(body),
-    )
-        .into_response()
-}
-
-/// QR da página de votação, com o endereço que a tela usou para chegar aqui.
-async fn quiz_qr(headers: axum::http::HeaderMap) -> Response {
-    let host = headers.get(header::HOST).and_then(|h| h.to_str().ok()).unwrap_or("lumen.local");
-    match qrcode::QrCode::new(format!("http://{host}/quiz")) {
-        Ok(code) => (
-            [(header::CONTENT_TYPE, "image/svg+xml")],
-            code.render::<qrcode::render::svg::Color>().min_dimensions(200, 200).quiet_zone(true).build(),
-        )
-            .into_response(),
-        Err(_) => StatusCode::INTERNAL_SERVER_ERROR.into_response(),
-    }
-}
-
-#[derive(Deserialize)]
-struct QuizVoteBody {
-    voter: String,
-    name: String,
-    option: u8,
-}
-
-async fn quiz_vote(State(st): State<AppState>, axum::Json(b): axum::Json<QuizVoteBody>) -> Response {
-    let voter: String = b.voter.chars().take(64).collect();
-    match st.engine.apply(Command::QuizVote { voter, name: b.name, option: b.option }) {
-        Ok(()) => StatusCode::NO_CONTENT.into_response(),
-        Err(e) => (StatusCode::CONFLICT, e.to_string()).into_response(),
-    }
 }
 
 /// Página simples para instalar o app pela primeira vez (aberta pelo QR).
@@ -1631,12 +1615,19 @@ mod tests {
         let quiz = QuizDef {
             title: "Heróis".into(),
             seconds: 30,
+            auto: false,
+            reveal_after: 3,
+            next_after: 8,
             questions: vec![Question { text: "Cova dos leões?".into(), options: vec!["José".into(), "Daniel".into()], correct: 1 }],
         };
         engine.apply(Command::QuizLoad { quiz }).unwrap();
+        // Sala de espera: quem abre a página com o nome conta como conectado.
+        let lobby = http(server.addr, "GET /quiz/state?voter=v1&name=Ana HTTP/1.1", b"").await;
+        assert!(lobby.contains("\"lobby\":true") && lobby.contains("\"online\":1"), "{lobby}");
         engine.apply(Command::QuizGoto { index: 0 }).unwrap();
         let st = http(server.addr, "GET /quiz/state HTTP/1.1", b"").await;
         assert!(st.contains("Cova dos le") && st.contains("\"correct\":null"), "{st}");
+        assert!(st.contains("\"answered\":0"), "{st}");
         let body = br#"{"voter":"v1","name":"Ana","option":1}"#;
         let ok = http(server.addr, "POST /quiz/vote HTTP/1.1\r\nContent-Type: application/json", body).await;
         assert!(ok.starts_with("HTTP/1.1 204"), "{ok}");
@@ -1645,6 +1636,24 @@ mod tests {
         assert!(late.starts_with("HTTP/1.1 409"), "{late}");
         let q = engine.snapshot().interactive.quiz.unwrap();
         assert_eq!(q.ranking()[0].0, "Ana");
+        assert_eq!(q.answered(), (1, 1));
+
+        // A porta pública só tem o quiz: nada de WebSocket, mídia ou app.
+        let page = http(server.quiz_addr, "GET /quiz HTTP/1.1", b"").await;
+        assert!(page.starts_with("HTTP/1.1 200"), "{page}");
+        for path in ["/ws", "/app/lumen.apk", "/media/x.jpg", "/quiz/qr.svg", "/upload", "/info"] {
+            let no = http(server.quiz_addr, &format!("GET {path} HTTP/1.1"), b"").await;
+            assert!(no.starts_with("HTTP/1.1 404") || no.starts_with("HTTP/1.1 405"), "{path}: {no}");
+        }
+        let root = http(server.quiz_addr, "GET / HTTP/1.1", b"").await;
+        assert!(root.starts_with("HTTP/1.1 303") && root.contains("/quiz"), "{root}");
+        // Fechou a página: sai na hora; o QR segue o endereço público.
+        let bye = http(server.quiz_addr, "POST /quiz/leave HTTP/1.1\r\nContent-Type: text/plain", br#"{"voter":"v1"}"#).await;
+        assert!(bye.starts_with("HTTP/1.1 204"), "{bye}");
+        assert!(engine.snapshot().interactive.quiz.unwrap().online.is_empty());
+        server.set_quiz_public_url(Some("https://abc.trycloudflare.com/quiz".into()));
+        let link = http(server.addr, "GET /quiz/link HTTP/1.1", b"").await;
+        assert!(link.contains("https://abc.trycloudflare.com/quiz"), "{link}");
     }
 
     #[tokio::test]

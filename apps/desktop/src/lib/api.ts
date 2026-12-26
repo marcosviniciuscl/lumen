@@ -117,6 +117,12 @@ export async function onAutostart(cb: (on: boolean) => void) {
   if (inTauri) await listen<boolean>("autostart", (e) => cb(e.payload));
 }
 
+/** Link público do quiz: estado do túnel (o QR dos telões muda junto). */
+export type TunnelStatus = { state: "off" | "starting" | "on" | "error"; url: string | null; error: string | null };
+export async function onQuizTunnel(cb: (s: TunnelStatus) => void) {
+  if (inTauri) await listen<TunnelStatus>("quiz_tunnel", (e) => cb(e.payload));
+}
+
 export async function onBibles(cb: () => void) {
   if (inTauri) await listen("bibles", () => cb());
 }
@@ -447,6 +453,9 @@ export const api = {
   streamStatus: () => invoke<{ running: boolean; since_ms: number | null; error: string | null }>("stream_status"),
   ndiRuntime: () => invoke<boolean>("ndi_runtime"),
   quizLink: () => invoke<{ url: string | null; qr: string | null }>("quiz_link"),
+  /** Liga ou desliga o link público do quiz (túnel da Cloudflare). */
+  quizTunnel: (on: boolean) => invoke<TunnelStatus>("quiz_tunnel", { on }),
+  quizTunnelStatus: () => invoke<TunnelStatus>("quiz_tunnel_status"),
   apply: (cmd: Command) => invoke<void>("apply", { cmd }),
   searchSongs: (query: string) => invoke<SongSummary[]>("search_songs", { query }),
   getSong: (id: number) => invoke<Song>("get_song", { id }),

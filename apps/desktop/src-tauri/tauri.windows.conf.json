@@ -5,6 +5,8 @@
       "vendor/windows/libmpv-2.dll": "libmpv-2.dll",
       "vendor/windows/COPYRIGHT-libmpv.txt": "COPYRIGHT-libmpv.txt",
       "vendor/windows/electron": "electron",
+      "vendor/windows/cloudflared.exe": "cloudflared.exe",
+      "vendor/windows/LICENSE-cloudflared.txt": "LICENSE-cloudflared.txt",
       "browser": "electron/resources/app"
     }
   }

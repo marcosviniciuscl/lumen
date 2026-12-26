@@ -37,7 +37,7 @@ async fn main() -> anyhow::Result<()> {
     let ticker = engine.clone();
     tokio::spawn(async move {
         loop {
-            tokio::time::sleep(std::time::Duration::from_secs(1)).await;
+            tokio::time::sleep(std::time::Duration::from_millis(lumen_core::engine::TICK_MS)).await;
             ticker.tick(lumen_core::engine::now_ms());
         }
     });

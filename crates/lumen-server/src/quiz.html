@@ -20,6 +20,10 @@
   .go { background: #7c5cff; justify-content: center; margin-top: 14px; }
   .msg { text-align: center; font-size: 18px; margin-top: 18px; }
   .timer { float: right; font-weight: 800; color: #a08bff; }
+  .live { text-align: center; margin-top: 10px; min-height: 20px; }
+  .step { display: inline-block; background: #ffb547; color: #1a1405; font-weight: 800; border-radius: 999px; padding: 8px 18px; font-size: 16px; }
+  .big { font-size: 56px; font-weight: 900; text-align: center; margin: 26px 0 0; line-height: 1; }
+  .link { background: none; color: #a08bff; font-size: 15px; font-weight: 600; padding: 10px; justify-content: center; margin-top: 26px; }
 </style>
 <body>
 <div id="app"><p class="m">Conectando…</p></div>
@@ -31,9 +35,30 @@
   let st = null, mine = {}, offset = 0;
   // O que está desenhado agora. A página pergunta o estado a cada segundo; só redesenha quando
   // algo muda. Redesenhar sempre recriava o campo do nome (o teclado do celular fechava e o texto
-  // sumia) e os botões das respostas (um toque bem na hora se perdia).
+  // sumia) e os botões das respostas (um toque bem na hora se perdia). O que muda o tempo todo
+  // (cronômetro, quantos responderam, contagem do automático) só troca o texto.
   let view = "";
   const esc = (s) => String(s).replace(/[&<>"]/g, (c) => ({ "&": "&amp;", "<": "&lt;", ">": "&gt;", '"': "&quot;" })[c]);
+  const pts = (n) => Number(n || 0).toLocaleString("pt-BR");
+  const now = () => Date.now() + offset;
+  const people = (n) => n + (n === 1 ? " conectado" : " conectados");
+
+  // "Trocar nome": o mesmo participante, com outro nome.
+  function rename() {
+    name = "";
+    localStorage.removeItem("lumen-name");
+    view = "";
+    render();
+  }
+  const renameBtn = `<button class="link" id="rn">Trocar nome</button>`;
+  function draw(sig, html) {
+    if (view === sig) return false;
+    view = sig;
+    app.innerHTML = html;
+    const rn = document.getElementById("rn");
+    if (rn) rn.onclick = rename;
+    return true;
+  }
 
   function render() {
     if (!name) {
@@ -46,35 +71,56 @@
       document.getElementById("f").onsubmit = (e) => {
         e.preventDefault();
         const v = document.getElementById("n").value.trim();
-        if (v) { name = v; localStorage.setItem("lumen-name", v); render(); }
+        if (v) { name = v; localStorage.setItem("lumen-name", v); render(); poll(); }
       };
       return;
     }
+    if (st && st.lobby) {
+      draw("lobby:" + name + ":" + st.title, `<span class="k">Sala de espera</span><h1>${esc(st.title)}</h1>
+        <p class="msg">Olá, <b>${esc(name)}</b>! Você já está na sala.</p>
+        <div class="big" id="ppl"></div><p class="m" style="text-align:center">O quiz começa quando o operador apertar.</p>${renameBtn}`);
+      document.getElementById("ppl").textContent = people(st.online || 0);
+      return;
+    }
+    if (st && st.ranking) {
+      draw("rank:" + name + ":" + st.place + ":" + st.points, `<span class="k">Fim do quiz</span><h1>${esc(st.title)}</h1>
+        ${st.place ? `<div class="big">${st.place}º</div><p class="msg">Você fez <b>${pts(st.points)}</b> pontos.</p>`
+          : `<p class="msg">Não foi dessa vez. Fica para o próximo!</p>`}
+        <p class="m" style="text-align:center">Veja o ranking no telão.</p>`);
+      return;
+    }
     if (!st || !st.question) {
-      const sig = "wait:" + name;
-      if (view === sig) return;
-      view = sig;
-      app.innerHTML = `<h1>Olá, ${esc(name)}!</h1><p class="msg">Aguardando a próxima pergunta…</p>`;
+      draw("wait:" + name, `<h1>Olá, ${esc(name)}!</h1><p class="msg">Aguardando a próxima pergunta…</p>${renameBtn}`);
       return;
     }
     const key = st.index + ":" + st.question;
-    const my = mine[key];
-    const left = Math.max(0, Math.ceil((st.ends_ms - (Date.now() + offset)) / 1000));
+    const my = mine[key] ?? st.mine ?? undefined;
+    const left = Math.max(0, Math.ceil((st.ends_ms - now()) / 1000));
     const open = !st.reveal && left > 0 && my === undefined;
-    const sig = JSON.stringify([key, st.title, st.total, st.options, st.reveal, st.correct, my, open, left === 0]);
-    if (view !== sig) {
-      view = sig;
-      app.innerHTML = `<h1>${esc(st.title)}</h1><span class="k">Pergunta ${st.index + 1} de ${st.total}</span>
+    const sig = JSON.stringify([key, st.title, st.total, st.options, st.reveal, st.correct, my, open, left === 0, st.points]);
+    const fresh = draw(sig, `<h1>${esc(st.title)}</h1><span class="k">Pergunta ${st.index + 1} de ${st.total}</span>
         <span class="timer"></span>
         <div class="q">${esc(st.question)}</div>
         ${st.options.map((o, i) => `<button class="o${i} ${my === i ? "mine" : ""} ${st.reveal && st.correct === i ? "right" : ""}"
           ${open ? "" : "disabled"} data-i="${i}"><b>${"ABCD"[i]}</b>${esc(o)}</button>`).join("")}
         <p class="msg">${st.reveal ? (my === st.correct ? "🎉 Você acertou!" : my === undefined ? "Resposta certa: " + "ABCD"[st.correct] : "Não foi dessa vez.")
-          : my !== undefined ? "Resposta enviada. Aguarde…" : left === 0 ? "Tempo esgotado." : ""}</p>`;
-      app.querySelectorAll("button[data-i]").forEach((b) => (b.onclick = () => vote(Number(b.dataset.i), key)));
+          : my !== undefined ? "Resposta enviada. Aguarde…" : left === 0 ? "Tempo esgotado." : ""}</p>
+        ${st.reveal && st.points ? `<p class="m" style="text-align:center">Você tem ${pts(st.points)} pontos.</p>` : ""}
+        <div class="live"></div>`);
+    if (fresh) app.querySelectorAll("button[data-i]").forEach((b) => (b.onclick = () => vote(Number(b.dataset.i), key)));
+    // O que muda o tempo todo só troca o texto.
+    app.querySelector(".timer").textContent = st.reveal || st.step ? "" : left + " s";
+    const live = app.querySelector(".live");
+    if (st.step) {
+      const n = Math.max(0, Math.ceil((st.step.at_ms - now()) / 1000));
+      const last = st.index + 1 >= st.total;
+      const text = st.step.what === "reveal" ? `Resposta em ${n}…` : last ? `Ranking final em ${n}…` : `Próxima pergunta em ${n}…`;
+      live.innerHTML = `<span class="step">${text}</span>`;
+    } else if (!st.reveal && st.online) {
+      live.innerHTML = `<span class="m">Já responderam: ${st.answered} de ${st.online}</span>`;
+    } else {
+      live.innerHTML = "";
     }
-    // O cronômetro só troca o número.
-    app.querySelector(".timer").textContent = st.reveal ? "" : left + " s";
   }
 
   async function vote(option, key) {
@@ -86,7 +132,9 @@
 
   async function poll() {
     try {
-      const r = await fetch("/quiz/state", { cache: "no-store" });
+      // Com o nome, a pergunta também diz "estou aqui" (sala de espera do telão).
+      const q = name ? `?voter=${encodeURIComponent(voter)}&name=${encodeURIComponent(name)}` : "";
+      const r = await fetch("/quiz/state" + q, { cache: "no-store" });
       const s = await r.json();
       offset = s.now_ms - Date.now();
       st = s;
@@ -95,6 +143,9 @@
   }
   poll();
   setInterval(poll, 1000);
+  // Voltou para a página: pergunta na hora. Fechou: sai da sala na hora.
+  document.addEventListener("visibilitychange", () => { if (!document.hidden) poll(); });
+  addEventListener("pagehide", () => navigator.sendBeacon && navigator.sendBeacon("/quiz/leave", JSON.stringify({ voter })));
 </script>
 </body>
 </html>

@@ -69,9 +69,8 @@ pub struct QuizLink {
 
 #[tauri::command]
 pub fn quiz_link(app: AppHandle) -> QuizLink {
-    let st = app.state::<AppState>();
-    let port = st.server.lock().ok().as_deref().and_then(|s| s.as_ref()).filter(|h| !h.addr.ip().is_loopback()).map(|h| h.addr.port());
-    let url = port.and_then(|p| crate::local_ip().map(|ip| format!("http://{ip}:{p}/quiz")));
+    // O link público, se ligado (tunnel.rs); senão o endereço na rede.
+    let url = crate::tunnel::quiz_url(&app);
     let qr = url.as_deref().and_then(crate::screens::qr_svg);
     QuizLink { url, qr }
 }

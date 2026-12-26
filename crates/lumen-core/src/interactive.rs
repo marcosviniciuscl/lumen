@@ -55,11 +55,57 @@ pub struct QuizDef {
     /// Segundos para responder cada pergunta.
     #[serde(default = "secs")]
     pub seconds: u32,
+    /// Automático: quando todos responderem ou o tempo acabar, mostra a resposta e passa para a
+    /// próxima sozinho (`QuizAuto` troca no meio do quiz). Desligado: o operador aperta.
+    #[serde(default)]
+    pub auto: bool,
+    /// Automático: segundos da contagem "Resposta em…" antes de mostrar a resposta.
+    #[serde(default = "reveal_secs")]
+    pub reveal_after: u32,
+    /// Automático: segundos com a resposta à mostra antes da próxima pergunta.
+    #[serde(default = "next_secs")]
+    pub next_after: u32,
 }
 
 fn secs() -> u32 {
     20
 }
+
+fn reveal_secs() -> u32 {
+    3
+}
+
+fn next_secs() -> u32 {
+    8
+}
+
+/// Próximo passo do automático do quiz.
+#[derive(Debug, Clone, Copy, PartialEq, Eq, Serialize, Deserialize)]
+#[serde(rename_all = "snake_case")]
+pub enum StepKind {
+    /// Vai mostrar a resposta.
+    Reveal,
+    /// Vai para a próxima pergunta (ou o ranking final).
+    Next,
+}
+
+/// O automático vai fazer `what` em `at_ms` (o telão e o celular mostram a contagem).
+#[derive(Debug, Clone, Copy, PartialEq, Eq, Serialize, Deserialize)]
+pub struct Step {
+    pub what: StepKind,
+    pub at_ms: u64,
+}
+
+/// Alguém entrou ou saiu da página do quiz (a faixa da sala de espera).
+#[derive(Debug, Clone, PartialEq, Eq, Serialize, Deserialize)]
+pub struct Presence {
+    pub name: String,
+    pub joined: bool,
+    pub at_ms: u64,
+}
+
+/// Quantos entraram e saíram ficam na faixa.
+const FEED_MAX: usize = 12;
 
 #[derive(Debug, Clone, PartialEq, Eq, Serialize, Deserialize)]
 pub struct Vote {
@@ -83,9 +129,46 @@ pub struct Quiz {
     pub names: BTreeMap<String, String>,
     /// Pontos de cada participante.
     pub scores: BTreeMap<String, u32>,
+    /// Sala de espera: o quiz abriu e a primeira pergunta ainda não começou.
+    #[serde(default)]
+    pub lobby: bool,
+    /// Quem está com a página do quiz aberta agora: participante → nome (o servidor avisa).
+    #[serde(default)]
+    pub online: BTreeMap<String, String>,
+    /// Últimos que entraram e saíram, o mais novo por último.
+    #[serde(default)]
+    pub feed: Vec<Presence>,
+    /// Próximo passo do automático.
+    #[serde(default, skip_serializing_if = "Option::is_none")]
+    pub step: Option<Step>,
 }
 
 impl Quiz {
+    /// (Já responderam, conectados): "Faltam 5 de 23". Só conta quem está conectado.
+    pub fn answered(&self) -> (usize, usize) {
+        let done = self.online.keys().filter(|id| self.votes.contains_key(*id)).count();
+        (done, self.online.len())
+    }
+
+    fn ends_ms(&self) -> u64 {
+        self.started_ms + u64::from(self.def.seconds) * 1000
+    }
+
+    /// O que o automático tem que fazer agora, se tiver.
+    fn due(&self, now: u64) -> Option<Step> {
+        if !self.def.auto || self.lobby || self.ranking {
+            return None;
+        }
+        match self.step {
+            Some(s) => (now >= s.at_ms).then_some(s),
+            None if self.reveal => Some(Step { what: StepKind::Next, at_ms: now }),
+            None => {
+                let (done, total) = self.answered();
+                (now >= self.ends_ms() || (total > 0 && done == total)).then_some(Step { what: StepKind::Reveal, at_ms: now })
+            }
+        }
+    }
+
     pub fn question(&self) -> Option<&Question> {
         self.def.questions.get(self.index)
     }
@@ -169,6 +252,12 @@ pub enum InteractiveCommand {
     QuizRanking { on: bool },
     /// Voto de um celular (chega pela página do quiz).
     QuizVote { voter: String, name: String, option: u8 },
+    /// Liga ou desliga o automático no meio do quiz.
+    QuizAuto { on: bool },
+    /// Quem está com a página aberta (o servidor manda quando muda): participante → nome.
+    QuizPresence { online: BTreeMap<String, String> },
+    /// Relógio do automático (o motor chama quando `quiz_due`).
+    QuizTick,
     /// Sorteia um nome. `pool` vazio usa a lista atual.
     RafflePick {
         #[serde(default)]
@@ -197,6 +286,11 @@ impl Interactive {
     pub fn countdown_expired(&self, now: u64, after_ms: u64) -> bool {
         self.showing == Some(Showing::Countdown)
             && self.countdown.as_ref().is_some_and(|c| c.paused_left_ms.is_none() && now >= c.ends_ms.saturating_add(after_ms))
+    }
+
+    /// O automático do quiz tem algo para fazer agora (o motor manda `QuizTick`).
+    pub fn quiz_due(&self, now: u64) -> bool {
+        self.showing == Some(Showing::Quiz) && self.quiz.as_ref().is_some_and(|q| q.due(now).is_some())
     }
 
     pub fn apply(&mut self, cmd: InteractiveCommand, now: u64) -> Result<(), String> {
@@ -233,7 +327,9 @@ impl Interactive {
                     c.ends_ms = now + left;
                 }
             }
-            QuizLoad { quiz } => {
+            QuizLoad { mut quiz } => {
+                quiz.reveal_after = quiz.reveal_after.min(60);
+                quiz.next_after = quiz.next_after.min(300);
                 if quiz.questions.is_empty() {
                     return Err("o quiz precisa de pelo menos uma pergunta".into());
                 }
@@ -242,6 +338,8 @@ impl Interactive {
                         return Err(format!("pergunta “{}”: de 2 a 4 alternativas e uma certa", q.text));
                     }
                 }
+                // Quem já está com a página aberta continua na sala do quiz novo.
+                let online = self.quiz.take().map(|q| q.online).unwrap_or_default();
                 self.quiz = Some(Quiz {
                     def: quiz,
                     index: 0,
@@ -251,7 +349,13 @@ impl Interactive {
                     votes: Default::default(),
                     names: Default::default(),
                     scores: Default::default(),
+                    lobby: true,
+                    online,
+                    feed: Vec::new(),
+                    step: None,
                 });
+                // Abre a sala de espera no telão (QR, quem entrou); "Começar perguntas" segue.
+                self.showing = Some(Showing::Quiz);
             }
             QuizGoto { index } => {
                 let q = self.quiz.as_mut().ok_or("nenhum quiz aberto")?;
@@ -265,11 +369,15 @@ impl Interactive {
                 q.started_ms = now;
                 q.reveal = false;
                 q.ranking = false;
+                q.lobby = false;
+                q.step = None;
                 q.votes.clear();
                 self.showing = Some(Showing::Quiz);
             }
             QuizNext => {
-                let i = self.quiz.as_ref().ok_or("nenhum quiz aberto")?.index + 1;
+                let q = self.quiz.as_ref().ok_or("nenhum quiz aberto")?;
+                // Da sala de espera vai para a primeira.
+                let i = if q.lobby { 0 } else { q.index + 1 };
                 let total = self.quiz.as_ref().map(|q| q.def.questions.len()).unwrap_or(0);
                 if i >= total {
                     // Acabaram as perguntas: mostra o ranking final.
@@ -279,23 +387,74 @@ impl Interactive {
                         q.reveal = true;
                     }
                     q.ranking = true;
+                    q.step = None;
                 } else {
                     return self.apply(QuizGoto { index: i }, now);
                 }
             }
             QuizReveal => {
                 let q = self.quiz.as_mut().ok_or("nenhum quiz aberto")?;
+                if q.lobby {
+                    return Err("o quiz ainda não começou".into());
+                }
                 if !q.reveal {
                     q.score();
                     q.reveal = true;
                 }
+                // O automático segue a partir daqui ("Próxima pergunta em…").
+                q.step = None;
             }
-            QuizRanking { on } => self.quiz.as_mut().ok_or("nenhum quiz aberto")?.ranking = on,
+            QuizRanking { on } => {
+                let q = self.quiz.as_mut().ok_or("nenhum quiz aberto")?;
+                q.ranking = on;
+                q.step = None;
+            }
+            QuizAuto { on } => {
+                let q = self.quiz.as_mut().ok_or("nenhum quiz aberto")?;
+                q.def.auto = on;
+                q.step = None;
+            }
+            QuizPresence { online } => {
+                // Sem quiz aberto não há sala: nada a fazer (o servidor manda de novo quando abrir).
+                let Some(q) = self.quiz.as_mut() else { return Ok(()) };
+                for (id, name) in &online {
+                    if !q.online.contains_key(id) {
+                        q.feed.push(Presence { name: name.clone(), joined: true, at_ms: now });
+                    }
+                }
+                for (id, name) in &q.online {
+                    if !online.contains_key(id) {
+                        q.feed.push(Presence { name: name.clone(), joined: false, at_ms: now });
+                    }
+                }
+                let extra = q.feed.len().saturating_sub(FEED_MAX);
+                q.feed.drain(..extra);
+                q.online = online;
+            }
+            QuizTick => {
+                let Some(step) = self.quiz.as_ref().and_then(|q| q.due(now)) else { return Ok(()) };
+                let q = self.quiz.as_mut().unwrap();
+                match (q.step, step.what) {
+                    // Todos responderam ou acabou o tempo: começa a contagem para a resposta.
+                    (None, StepKind::Reveal) => {
+                        q.step = Some(Step { what: StepKind::Reveal, at_ms: now + u64::from(q.def.reveal_after) * 1000 });
+                    }
+                    // A resposta já está à mostra (contagem acabou ou o operador mostrou).
+                    (Some(_), StepKind::Reveal) | (None, StepKind::Next) => {
+                        if !q.reveal {
+                            q.score();
+                            q.reveal = true;
+                        }
+                        q.step = Some(Step { what: StepKind::Next, at_ms: now + u64::from(q.def.next_after) * 1000 });
+                    }
+                    (Some(_), StepKind::Next) => return self.apply(QuizNext, now),
+                }
+            }
             QuizVote { voter, name, option } => {
                 let q = self.quiz.as_mut().ok_or("nenhum quiz aberto")?;
                 let n = q.question().map(|x| x.options.len()).unwrap_or(0);
-                let late = now > q.started_ms + u64::from(q.def.seconds) * 1000;
-                if q.reveal || late || option as usize >= n || voter.is_empty() {
+                let late = now > q.ends_ms();
+                if q.lobby || q.reveal || late || option as usize >= n || voter.is_empty() {
                     return Err("votação encerrada para esta pergunta".into());
                 }
                 let name: String = name.trim().chars().take(30).collect();
@@ -344,6 +503,9 @@ mod tests {
         QuizDef {
             title: "Heróis da fé".into(),
             seconds: 20,
+            auto: false,
+            reveal_after: 3,
+            next_after: 8,
             questions: vec![
                 Question { text: "Cova dos leões?".into(), options: vec!["José".into(), "Daniel".into()], correct: 1 },
                 Question { text: "Arca?".into(), options: vec!["Noé".into(), "Moisés".into()], correct: 0 },
@@ -376,6 +538,76 @@ mod tests {
         assert!(it.quiz.as_ref().unwrap().ranking, "acabou: ranking final");
         let bad = QuizDef { questions: vec![Question { text: "x".into(), options: vec!["a".into()], correct: 0 }], ..quiz() };
         assert!(it.apply(InteractiveCommand::QuizLoad { quiz: bad }, 0).is_err());
+    }
+
+    #[test]
+    fn quiz_lobby_presence_and_auto() {
+        use InteractiveCommand as C;
+        let mut it = Interactive::default();
+        let online = |pairs: &[(&str, &str)]| C::QuizPresence {
+            online: pairs.iter().map(|(a, b)| (a.to_string(), b.to_string())).collect(),
+        };
+        // Sem quiz aberto, a presença não faz nada (e não dá erro).
+        it.apply(online(&[("ana", "Ana")]), 0).unwrap();
+        it.apply(C::QuizLoad { quiz: QuizDef { auto: true, ..quiz() } }, 0).unwrap();
+        let q = |it: &Interactive| it.quiz.clone().unwrap();
+        assert!(q(&it).lobby, "abre na sala de espera");
+        assert_eq!(it.showing, Some(Showing::Quiz));
+        assert!(it.apply(C::QuizVote { voter: "ana".into(), name: "Ana".into(), option: 1 }, 10).is_err(), "na sala não vota");
+        assert!(it.apply(C::QuizReveal, 10).is_err());
+
+        // Entrou, entrou, saiu: a faixa guarda na ordem.
+        it.apply(online(&[("ana", "Ana"), ("bia", "Bia")]), 100).unwrap();
+        it.apply(online(&[("bia", "Bia"), ("caio", "Caio")]), 200).unwrap();
+        let feed: Vec<_> = q(&it).feed.iter().map(|p| (p.name.clone(), p.joined)).collect();
+        assert_eq!(feed, vec![("Ana".into(), true), ("Bia".into(), true), ("Caio".into(), true), ("Ana".into(), false)]);
+        assert!(!it.quiz_due(1_000_000), "na sala o automático espera o operador");
+
+        // "Começar perguntas": da sala vai para a primeira.
+        it.apply(C::QuizNext, 1000).unwrap();
+        assert_eq!((q(&it).lobby, q(&it).index), (false, 0));
+        assert_eq!(q(&it).answered(), (0, 2));
+        it.apply(C::QuizVote { voter: "bia".into(), name: "Bia".into(), option: 1 }, 2000).unwrap();
+        it.apply(C::QuizVote { voter: "dan".into(), name: "Dan".into(), option: 1 }, 2000).unwrap();
+        assert_eq!(q(&it).answered(), (1, 2), "quem não está conectado não conta");
+        assert!(!it.quiz_due(3000));
+        it.apply(C::QuizVote { voter: "caio".into(), name: "Caio".into(), option: 0 }, 3000).unwrap();
+
+        // Todos responderam: contagem de 3 s, resposta, 8 s, próxima.
+        assert!(it.quiz_due(3100));
+        it.apply(C::QuizTick, 3100).unwrap();
+        assert_eq!(q(&it).step, Some(Step { what: StepKind::Reveal, at_ms: 6100 }));
+        assert!(!q(&it).reveal && !it.quiz_due(6000));
+        it.apply(C::QuizTick, 6100).unwrap();
+        assert!(q(&it).reveal);
+        assert_eq!(q(&it).step, Some(Step { what: StepKind::Next, at_ms: 14100 }));
+        it.apply(C::QuizTick, 14100).unwrap();
+        assert_eq!((q(&it).index, q(&it).reveal, q(&it).step), (1, false, None));
+
+        // Ninguém responde: espera o tempo (20 s) acabar.
+        assert!(!it.quiz_due(14100 + 19_000));
+        assert!(it.quiz_due(14100 + 20_000));
+        it.apply(C::QuizTick, 34100).unwrap();
+        // O operador mostra antes da contagem acabar: vale o dele e o automático segue dali.
+        it.apply(C::QuizReveal, 35000).unwrap();
+        it.apply(C::QuizTick, 35000).unwrap();
+        assert_eq!(q(&it).step, Some(Step { what: StepKind::Next, at_ms: 43000 }));
+        // Última pergunta: o automático termina no ranking final e para.
+        it.apply(C::QuizTick, 43000).unwrap();
+        assert!(q(&it).ranking);
+        assert!(!it.quiz_due(1_000_000));
+
+        // Manual: nada anda sozinho.
+        it.apply(C::QuizGoto { index: 0 }, 50_000).unwrap();
+        it.apply(C::QuizAuto { on: false }, 50_000).unwrap();
+        assert!(!it.quiz_due(1_000_000));
+        // Quiz novo mantém quem está com a página aberta.
+        it.apply(C::QuizLoad { quiz: quiz() }, 60_000).unwrap();
+        assert_eq!(q(&it).online.len(), 2);
+        assert!(q(&it).feed.is_empty() && q(&it).scores.is_empty());
+        // Quiz salvo antes dos campos novos continua abrindo.
+        let old: QuizDef = serde_json::from_str(r#"{"title":"x","questions":[]}"#).unwrap();
+        assert_eq!((old.auto, old.reveal_after, old.next_after), (false, 3, 8));
     }
 
     #[test]

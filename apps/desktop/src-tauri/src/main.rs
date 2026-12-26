@@ -22,6 +22,7 @@ mod stream;
 mod screens;
 mod screencap;
 mod tray;
+mod tunnel;
 mod webview_guard;
 
 use lumen_core::perf::{self, PerfSettings, Recommendation};
@@ -407,6 +408,8 @@ async fn restart_server(app: AppHandle) {
                 *slot = Some(server);
             }
             capture::register_all(&app);
+            // Link público ligado: aponta para a porta do quiz nova.
+            tunnel::server_changed(&app);
         }
         Err(e) => tracing::error!("servidor de rede não iniciou: {e}"),
     }
@@ -513,6 +516,7 @@ pub(crate) fn quit(app: &AppHandle) {
     capture::stop_all(app);
     browser::stop_all(app);
     stream::stop_all(app);
+    tunnel::stop(app);
     app.exit(0);
 }
 
@@ -754,6 +758,7 @@ fn main() {
             app.manage(browser::Browsers::default());
             browser::start(app.handle());
             app.manage(stream::Streaming::default());
+            app.manage(tunnel::Tunnel::default());
             app.manage(native::Native::default());
             native::forward_states(app.handle());
             app.manage(sound::Sound::default());
@@ -772,12 +777,12 @@ fn main() {
                 }
             });
 
-            // Automações do relógio (contagem que zerou sai sozinha): Engine::tick.
+            // Automações do relógio (contagem que zerou sai sozinha, automático do quiz): Engine::tick.
             let ticker = engine.clone();
             std::thread::Builder::new()
                 .name("relogio".into())
                 .spawn(move || loop {
-                    std::thread::sleep(std::time::Duration::from_secs(1));
+                    std::thread::sleep(std::time::Duration::from_millis(lumen_core::engine::TICK_MS));
                     if ticker.tick(lumen_core::engine::now_ms()) {
                         tracing::debug!(target: "lumen::comando", "a contagem zerou e saiu do telão sozinha");
                     }
@@ -944,6 +949,8 @@ fn main() {
             present::rename_presentation,
             present::delete_presentation,
             present::quiz_link,
+            tunnel::quiz_tunnel,
+            tunnel::quiz_tunnel_status,
             stream::audio_inputs,
             stream::stream_start,
             stream::stream_stop,

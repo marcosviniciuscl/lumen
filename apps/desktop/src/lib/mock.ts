@@ -6,7 +6,7 @@ import { DEFAULT_STACK, raiseOf, restack, visualAir } from "./stack";
 import { BUILTIN_BACKGROUNDS } from "./backgrounds";
 import { DEFAULT_GENERAL, normalizeGeneral } from "./settings";
 import { applySceneCommand, defaultSceneSet, fillSlots, runAutos } from "./scenes";
-import { applyInteractive, emptyInteractive } from "./interactive";
+import { applyInteractive, emptyInteractive, quizDue } from "./interactive";
 import { timerElapsed } from "./api";
 import { classifyGpu, recommend, type PerfSettings } from "./perf";
 import { guessKey, keyRoot, semitones, songSlides, transposeRows, usesFlats } from "./chords";
@@ -338,7 +338,9 @@ if (!isOutputWindow) {
     const c = state.interactive.countdown;
     const expired = state.interactive.showing === "countdown" && !!c && c.paused_left_ms == null && Date.now() >= c.ends_ms + 10_000;
     if (expired && demoGeneral().countdown_auto_off) apply({ type: "interactive_show", what: null });
-  }, 1000);
+    // Automático do quiz: mostra a resposta e passa para a próxima.
+    if (quizDue(state.interactive, Date.now())) apply({ type: "quiz_tick" });
+  }, 250);
 }
 
 function apply(cmd: Command) {
@@ -807,8 +809,9 @@ export const mock = {
       case "midi_devices": return [];
       case "backup_info": return { dir: null, default_dir: "(pasta do Lumen)/backups", last_ms: 0, files: [] };
       case "open_logs_folder": case "open_media_folder": case "save_text":
-      case "backup_now": case "restore_backup":
+      case "backup_now": case "restore_backup": case "quiz_tunnel":
         throw new Error("Disponível só no programa instalado.");
+      case "quiz_tunnel_status": return { state: "off", url: null, error: null };
       default: throw new Error(`“${cmd}” não existe no modo demonstração`);
     }
   },
