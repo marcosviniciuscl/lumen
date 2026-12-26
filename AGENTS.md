@@ -252,6 +252,13 @@ scripts/versao.sh       Muda a versão em todos os arquivos (`correcao`, `novida
   F1–F4 continuam, e o modo ligado aparece ao lado de "Ao vivo". "Tirar tudo" tira também o
   interativo e o aviso; F2 (fundo) e F3 (logo) cobrem também as câmeras das cenas. Logo sem imagem:
   o nome da igreja, grande.
+- **Barra de status** embaixo do operador (`StatusBar.svelte`; `general.status_bar`, ligada por
+  padrão; não tem prancha, segue o design system): telões abertos (laranja = esperando o
+  projetor, `monitors::waiting`), som (aparelho ou "Mudo"; clique liga e desliga o mudo da mídia
+  no ar), celulares conectados, transmissão (Lumen ou OBS) e link do quiz só quando ligados,
+  processador, bateria (só notebook) e hora. Detalhes no balão (`title`). Tudo vem de um comando
+  só, `status_info` (`src-tauri/src/status.rs`), a cada 3 s com a janela à vista; os toasts e
+  pedidos de aprovação sobem para não cobrir a barra.
 - Telas que usam as próprias teclas (as setas no editor de cena) chamam `ownKeys` de
   `controls.svelte.ts`: enquanto a função disser que a tecla é dela, o atalho global não roda.
 - Listas de escolha: use `components/Select.svelte` (tema escuro, teclado, abre por cima de
@@ -416,6 +423,12 @@ scripts/versao.sh       Muda a versão em todos os arquivos (`correcao`, `novida
     Liga e volume em `general.quiz_sound`/`quiz_volume` (`sound::set_quiz`). Sem libmpv, toca o
     `QuizSound.svelte` da interface;
   - `hardware.rs`: detecção de placa de vídeo;
+  - `status.rs`: o retrato da barra de status (`status_info`): estatísticas do sistema
+    (`screens::stats`, as mesmas do retorno técnico), telões, celulares conectados (contados
+    pelos `NetEvent::DeviceIn`/`DeviceOut` em `net_notice`), endereço e transmissão
+    (`stream::since`, sem pegar o erro que é da tela Transmissão);
+  - `battery.rs`: bateria do notebook (`/sys/class/power_supply` no Linux, sem contar mouse e
+    teclado sem fio; `GetSystemPowerStatus` no Windows);
   - `present.rs`: comandos das apresentações (a conversão fica em `lumen_core::present`);
   - `stream.rs`: transmissão RTMP direta via ffmpeg, entradas de áudio e detecção do NDI;
   - `tunnel.rs`: **link público do quiz** (botão em Interativos). Abre o `cloudflared tunnel --url`

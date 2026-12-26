@@ -71,6 +71,22 @@ interativos, celular) e depois a correção do que apareceu. Feito:
     abaixo); **falta conferir no aparelho** se parou.
   - `ShowCamera` continua tirando o texto do ar (regra antiga, mantida).
 
+## Barra de status (26/12/2026)
+
+Pedido do usuário: uma barra embaixo do programa com informações relevantes, de preferência
+ícones (mudo ou não, uso do processador…). Ele aprovou a proposta: telões, som (aparelho ou
+"Mudo", clique liga e desliga o mudo da mídia no ar), celulares conectados, transmissão e link do
+quiz só quando ligados, processador (memória, temperatura e disco no balão), bateria só em
+notebook, hora, e avisos de disco quase cheio e de falta da libmpv. Opção em Configurações ›
+Geral ("Barra de status", ligada por padrão). **Não tem prancha no Penpot:** segue as cores do
+design system.
+
+- **Os testes no app ficaram com o usuário** (pedido dele): passaram testes (bateria lida de um
+  `/sys` de mentira, celulares entrando e saindo), clippy e svelte-check.
+- **Falta conferir:** a barra no app (todas as telas, janela pequena, tema claro e escuro), os
+  cliques, a cor dos telões com o projetor desligado, a bateria no notebook dele e no Windows
+  (`GetSystemPowerStatus` não foi compilado aqui), e o número de celulares com o app conectado.
+
 ## Som das mídias que às vezes não saía (26/12/2026)
 
 O usuário notou que o som das mídias às vezes sai e às vezes não. Duas causas, achadas no `tauri

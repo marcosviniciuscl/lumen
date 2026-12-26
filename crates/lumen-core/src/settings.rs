@@ -70,6 +70,9 @@ pub struct GeneralSettings {
     pub quiz_sound: bool,
     /// Volume dos sons do quiz, de 0 a 100.
     pub quiz_volume: u8,
+    /// Barra de status embaixo da janela do operador (telões, som, celulares, processador,
+    /// bateria, hora). Ligada por padrão.
+    pub status_bar: bool,
     /// O que os celulares podem fazer (Controle remoto).
     pub remote: RemoteSettings,
     pub network: NetworkSettings,
@@ -229,6 +232,7 @@ impl Default for GeneralSettings {
             quiz_public: true,
             quiz_sound: true,
             quiz_volume: 80,
+            status_bar: true,
             remote: RemoteSettings::default(),
             network: NetworkSettings::default(),
             backup: BackupSettings::default(),

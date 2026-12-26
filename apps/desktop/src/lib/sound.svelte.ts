@@ -6,6 +6,8 @@ import { api, inTauri, type AudioDevice } from "./api";
 class Sound {
   /** O programa toca o som (há libmpv). */
   available = $state(false);
+  /** Já perguntou ao programa (antes disso, `available` ainda não vale). */
+  checked = $state(false);
   devices = $state<AudioDevice[]>([]);
   private started = false;
 
@@ -25,6 +27,7 @@ class Sound {
     } catch {
       this.available = false;
     }
+    this.checked = true;
   }
 }
 

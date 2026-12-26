@@ -765,7 +765,18 @@ export const mock = {
       case "identify_monitors": return null;
       case "system_stats": {
         const t = Date.now() / 4000;
-        return { cpu: 12 + 6 * Math.sin(t), app_ram_mb: 310, ram_used_pct: 41, disk_free_gb: 182, disk_free_pct: 38, cpu_temp_c: 56 + 3 * Math.sin(t / 2) };
+        return { cpu: 12 + 6 * Math.sin(t), app_ram_mb: 310, ram_used_pct: 41, disk_free_gb: 182, disk_free_pct: 38, cpu_temp_c: 56 + 3 * Math.sin(t / 2), battery: { pct: 84, plugged: true } };
+      }
+      case "status_info": {
+        const t = Date.now() / 4000;
+        const open = [...openWins].filter(([, w]) => !w.closed).map(([id]) => id);
+        return {
+          system: { cpu: 12 + 6 * Math.sin(t), app_ram_mb: 310, ram_used_pct: 41, disk_free_gb: 182, disk_free_pct: 38, cpu_temp_c: 56, battery: { pct: 84, plugged: true } },
+          screens: loadOutputs().map((o) => ({ id: o.id, name: o.name, network: o.network, open: open.includes(o.id), waiting: false, connected: 0 })),
+          phones: [{ name: "Galaxy do Pedro", role: "Operador" }],
+          base_url: null,
+          stream_since_ms: null,
+        };
       }
       case "server_info": return { port: null, ip: null };
       case "get_general": {

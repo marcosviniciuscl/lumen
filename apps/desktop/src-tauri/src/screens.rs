@@ -372,10 +372,16 @@ pub struct SystemStats {
     disk_free_pct: f32,
     /// Temperatura do processador, se o sistema informar.
     cpu_temp_c: Option<f32>,
+    /// Bateria do notebook (`None` = sem bateria).
+    battery: Option<crate::battery::Battery>,
 }
 
 #[tauri::command]
 pub fn system_stats(app: AppHandle, sys: State<SysState>) -> SystemStats {
+    stats(&app, &sys)
+}
+
+pub fn stats(app: &AppHandle, sys: &SysState) -> SystemStats {
     use sysinfo::{Components, Disks, ProcessRefreshKind, ProcessesToUpdate};
     let mut s = sys.0.lock().unwrap_or_else(|e| e.into_inner());
     s.refresh_cpu_usage();
@@ -418,5 +424,6 @@ pub fn system_stats(app: AppHandle, sys: State<SysState>) -> SystemStats {
         disk_free_gb: free as f64 / 1e9,
         disk_free_pct: if total > 0 { free as f32 * 100.0 / total as f32 } else { 0.0 },
         cpu_temp_c: temp,
+        battery: crate::battery::read(),
     }
 }

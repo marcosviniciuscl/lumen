@@ -71,6 +71,8 @@ export type GeneralSettings = {
   quiz_sound: boolean;
   /** Volume dos sons do quiz, 0 a 100. */
   quiz_volume: number;
+  /** Barra de status embaixo da janela do operador. */
+  status_bar: boolean;
 };
 
 // Espelho de crates/lumen-core/src/style.rs e settings.rs (padrões em settings.ts).
@@ -306,6 +308,17 @@ export type NetworkInfo = {
   connected: Record<string, number>;
   qr: Record<string, string>;
 };
+export type Battery = { pct: number; plugged: boolean };
+/** Barra de status (`status_info`, a cada 3 s). */
+export type StatusInfo = {
+  system: SystemStats;
+  screens: { id: string; name: string; network: boolean; open: boolean; waiting: boolean; connected: number }[];
+  phones: { name: string; role: string }[];
+  /** Endereço para os celulares (`null` = controle pelo celular desligado). */
+  base_url: string | null;
+  /** Transmitindo desde (ms). */
+  stream_since_ms: number | null;
+};
 export type SystemStats = {
   cpu: number;
   app_ram_mb: number;
@@ -313,6 +326,8 @@ export type SystemStats = {
   disk_free_gb: number;
   disk_free_pct: number;
   cpu_temp_c: number | null;
+  /** Bateria do notebook (`null` = sem bateria). */
+  battery: Battery | null;
 };
 
 /** Lista de saídas mudou. */
@@ -522,6 +537,7 @@ export const api = {
   closeScreen: (id: string) => invoke<void>("close_screen", { id }),
   identifyMonitors: () => invoke<void>("identify_monitors"),
   systemStats: () => invoke<SystemStats>("system_stats"),
+  statusInfo: () => invoke<StatusInfo>("status_info"),
   getPairing: () => invoke<Pairing>("get_pairing"),
   newPin: () => invoke<Pairing>("new_pin"),
   setPairingRequired: (required: boolean) => invoke<Pairing>("set_pairing_required", { required }),

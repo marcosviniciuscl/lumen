@@ -13,6 +13,7 @@
   import QuizSound from "./QuizSound.svelte";
   import { sound } from "../sound.svelte";
   import OutputsPanel from "./OutputsPanel.svelte";
+  import StatusBar from "./StatusBar.svelte";
   import LiveView from "./LiveView.svelte";
   import { recent } from "../recent.svelte";
   import ScreensView from "./ScreensView.svelte";
@@ -79,6 +80,8 @@
   }
   // Ordem do culto: escondida por padrão (Configurações › Geral ou botão "Culto").
   const showService = $derived(live.general?.show_service ?? false);
+  // Barra de status embaixo (Configurações › Geral, ligada por padrão).
+  const showBar = $derived(live.general?.status_bar ?? true);
   const serviceCount = $derived(live.state?.service.items.length ?? 0);
 
   // As telas marcadas para abrir ao iniciar abrem pelo vigia de monitores do Rust
@@ -290,6 +293,10 @@
 
   <OutputsPanel onopen={() => (view = "live")} />
   {/if}
+  {#if showBar}
+    <StatusBar onscreens={() => (view = "screens")} onsettings={openSettings} onstream={() => (view = "stream")}
+      oninteractive={() => (view = "interactive")} />
+  {/if}
   <!-- Sem libmpv a música toca aqui; com ela, o programa toca (sound.rs). -->
   {#if !sound.available}<AudioPlayer /><QuizSound />{/if}
 </div>
@@ -299,7 +306,7 @@
 {/if}
 
 {#if pending.length}
-  <div class="pending">
+  <div class={["pending", { sbar: showBar }]}>
     {#each pending as p (p.id)}
       <div class="req">
         <Icon name="phone" size={18} />
@@ -312,9 +319,9 @@
 {/if}
 
 {#if live.error}
-  <div class="toast">{live.error}</div>
+  <div class={["toast", { sbar: showBar }]}>{live.error}</div>
 {:else if live.info}
-  <div class="toast info">{live.info}</div>
+  <div class={["toast", "info", { sbar: showBar }]}>{live.info}</div>
 {/if}
 
 <style>
@@ -322,12 +329,12 @@
     height: 100vh;
     display: grid;
     grid-template-columns: 76px 300px minmax(0, 1fr) minmax(420px, 32vw);
-    grid-template-rows: 56px minmax(0, 1fr);
-    grid-template-areas: "top top top top" "rail service center outputs";
+    grid-template-rows: 56px minmax(0, 1fr) auto;
+    grid-template-areas: "top top top top" "rail service center outputs" "status status status status";
   }
   .shell.no-service {
     grid-template-columns: 76px minmax(0, 1fr) minmax(420px, 32vw);
-    grid-template-areas: "top top top" "rail center outputs";
+    grid-template-areas: "top top top" "rail center outputs" "status status status";
   }
   /* Janela pequena (notebook, janela não maximizada): colunas mais estreitas. */
   @media (max-width: 1360px) {
@@ -396,6 +403,9 @@
   .what { display: flex; flex-direction: column; min-width: 180px; }
   .what span { color: var(--mu); font-size: 12px; }
   .toast.info { border-color: var(--ok, #2bd68a); }
+  /* Por cima da barra de status. */
+  .pending.sbar { bottom: 48px; }
+  .toast.sbar { bottom: 52px; }
   .toast {
     position: fixed; left: 50%; bottom: 24px; transform: translateX(-50%);
     background: var(--s3); border: 1px solid var(--live); color: var(--tx);

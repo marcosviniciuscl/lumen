@@ -12,6 +12,7 @@
 //! aparece e o assistente inicial terminou).
 
 use std::collections::{HashMap, HashSet};
+use std::sync::Mutex;
 use std::time::Duration;
 
 use lumen_core::stage::OutputConfig;
@@ -152,6 +153,13 @@ pub fn start(app: &AppHandle) {
         .ok();
 }
 
+/// Telões esperando o monitor deles voltar (para a barra de status).
+static WAITING: Mutex<Vec<String>> = Mutex::new(Vec::new());
+
+pub fn waiting() -> Vec<String> {
+    WAITING.lock().map(|w| w.clone()).unwrap_or_default()
+}
+
 fn watch(app: AppHandle) {
     let mut last: Option<Vec<Mon>> = None;
     let mut waiting: HashSet<String> = HashSet::new();
@@ -207,6 +215,9 @@ fn watch(app: AppHandle) {
             }
         }
         waiting.retain(|id| outputs.iter().any(|o| &o.id == id));
+        if let Ok(mut w) = WAITING.lock() {
+            *w = waiting.iter().cloned().collect();
+        }
         last = Some(now);
     }
 }

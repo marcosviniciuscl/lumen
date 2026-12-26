@@ -128,10 +128,14 @@
     </Row>
   </Card>
 
-  <Card title="Ao usar" onrestore={() => { g.show_service = DEFAULT_GENERAL.show_service; g.auto_open_output = DEFAULT_GENERAL.auto_open_output; g.close_to_tray = DEFAULT_GENERAL.close_to_tray; g.keep_screen_on = DEFAULT_GENERAL.keep_screen_on; g.keep_awake = DEFAULT_GENERAL.keep_awake; g.countdown_auto_off = DEFAULT_GENERAL.countdown_auto_off; g.quiz_public = DEFAULT_GENERAL.quiz_public; }}>
+  <Card title="Ao usar" onrestore={() => { g.show_service = DEFAULT_GENERAL.show_service; g.status_bar = DEFAULT_GENERAL.status_bar; g.auto_open_output = DEFAULT_GENERAL.auto_open_output; g.close_to_tray = DEFAULT_GENERAL.close_to_tray; g.keep_screen_on = DEFAULT_GENERAL.keep_screen_on; g.keep_awake = DEFAULT_GENERAL.keep_awake; g.countdown_auto_off = DEFAULT_GENERAL.countdown_auto_off; g.quiz_public = DEFAULT_GENERAL.quiz_public; }}>
     <Row label="Mostrar a ordem do culto" changed={g.show_service !== DEFAULT_GENERAL.show_service}
       hint="Coluna com a lista do culto montada antes. Desligada, você projeta direto das músicas, da Bíblia e da mídia.">
       <input type="checkbox" class="switch" bind:checked={g.show_service} />
+    </Row>
+    <Row label="Barra de status" changed={g.status_bar !== DEFAULT_GENERAL.status_bar}
+      hint="Faixa embaixo da janela: telões, som, celulares, processador, bateria e hora.">
+      <input type="checkbox" class="switch" bind:checked={g.status_bar} />
     </Row>
     <Row label="Abrir o telão sozinho ao iniciar" changed={g.auto_open_output !== DEFAULT_GENERAL.auto_open_output}
       hint="Quando o Lumen abrir e o monitor do telão estiver ligado.">

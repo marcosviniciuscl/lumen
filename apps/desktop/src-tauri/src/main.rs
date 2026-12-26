@@ -3,6 +3,7 @@
 
 mod autostart;
 mod awake;
+mod battery;
 mod browser;
 mod debug;
 mod sound;
@@ -21,6 +22,7 @@ mod present;
 mod stream;
 mod screens;
 mod screencap;
+mod status;
 mod tray;
 mod tunnel;
 mod webview_guard;
@@ -502,8 +504,14 @@ fn net_notice(app: &AppHandle, engine: &Engine, ev: lumen_server::NetEvent) {
     };
     let who = |name: &str| if name.trim().is_empty() { "Um celular".to_string() } else { format!("“{}”", name.trim()) };
     match ev {
-        DeviceIn { name, role } => notices::arrived(app, &format!("dev:{name}"), Level::Ok, "phone", &format!("{} conectou ({})", who(&name), role.to_lowercase())),
-        DeviceOut { name, .. } => notices::left(app, &format!("dev:{name}"), Level::Info, "phone", &format!("{} desconectou", who(&name))),
+        DeviceIn { name, role } => {
+            crate::status::phone_in(&name, &role);
+            notices::arrived(app, &format!("dev:{name}"), Level::Ok, "phone", &format!("{} conectou ({})", who(&name), role.to_lowercase()))
+        }
+        DeviceOut { name, role } => {
+            crate::status::phone_out(&name, &role);
+            notices::left(app, &format!("dev:{name}"), Level::Info, "phone", &format!("{} desconectou", who(&name)))
+        }
         ScreenIn { id } => notices::arrived(app, &format!("tela:{id}"), Level::Ok, "screen", &format!("Tela “{}” conectou pela rede", screen(&id))),
         ScreenOut { id } => notices::left(app, &format!("tela:{id}"), Level::Info, "screen", &format!("Tela “{}” desconectou", screen(&id))),
         Paired { name } => notices::add(app, Level::Ok, "phone", &format!("Celular novo pareado: {}", who(&name)), "Está em Configurações › Controle remoto, onde dá para mudar a função dele.", true),
@@ -916,6 +924,7 @@ fn main() {
             screens::close_screen,
             screens::identify_monitors,
             screens::system_stats,
+            status::status_info,
             server_info,
             get_pairing,
             new_pin,

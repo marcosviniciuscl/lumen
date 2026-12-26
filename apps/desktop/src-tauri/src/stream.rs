@@ -180,6 +180,14 @@ pub fn stream_status(app: AppHandle, st: State<Streaming>) -> StreamStatus {
     StreamStatus { running: true, since_ms: since, error: None }
 }
 
+/// Transmitindo desde (ms), sem conferir o ffmpeg nem pegar o erro (que fica para a tela
+/// Transmissão; a conferência roda sozinha a cada 2 s).
+pub fn since(app: &AppHandle) -> Option<u64> {
+    let st = app.state::<Streaming>();
+    let slot = st.0.lock().ok()?;
+    slot.as_ref().map(|(_, t)| *t)
+}
+
 /// `true` se está transmitindo. Se o ffmpeg parou sozinho, guarda o porquê e avisa.
 fn check(app: &AppHandle, st: &Streaming) -> bool {
     let Ok(mut slot) = st.0.lock() else { return false };
