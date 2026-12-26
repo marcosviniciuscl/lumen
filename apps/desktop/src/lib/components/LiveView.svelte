@@ -12,7 +12,7 @@
   import { CAMERA_COLOR, INTERACTIVE_COLOR, KIND_COLOR, KIND_LABEL } from "../kinds";
   import { countdownLeft } from "../interactive";
   import { fmtTime } from "../media";
-  import { onAir, onAirKey, sceneCover, verseRef, type OnAir } from "../onair";
+  import { onAir, onAirKey, onAirName, sceneCover, type OnAir } from "../onair";
   import { screens } from "../screens.svelte";
   import { recent } from "../recent.svelte";
   import { sound } from "../sound.svelte";
@@ -72,17 +72,7 @@
   const camName = (id: string) => s?.cameras.find((c) => c.id === id)?.name ?? "Câmera";
 
   // Nome curto do que está no ar ("João 3:16"), para "Voltar para…".
-  function nameOf(x: OnAir): string {
-    if (!s) return "";
-    switch (x.kind) {
-      case "text": return x.item.kind === "bible" && s.live ? verseRef(x.item, s.live.slide) : x.item.title;
-      case "video": case "image": return x.item?.title ?? s.live_media?.name ?? "";
-      case "camera": return camName(x.id);
-      case "interactive": return x.what === "countdown" ? "a contagem" : x.what === "quiz" ? "o quiz" : "o sorteio";
-      case "scene": return `a cena ${x.scene.name}`;
-      default: return "";
-    }
-  }
+  const nameOf = (x: OnAir) => (s ? onAirName(s, x) : "");
 
   type Head = { title: string; tag?: string; color?: string; info: string[]; open?: { label: string; run: () => void }; off?: () => void };
   const head = $derived.by<Head>(() => {

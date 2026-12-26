@@ -14,6 +14,7 @@
   import { sound } from "../sound.svelte";
   import OutputsPanel from "./OutputsPanel.svelte";
   import StatusBar from "./StatusBar.svelte";
+  import LiveDock from "./LiveDock.svelte";
   import LiveView from "./LiveView.svelte";
   import { recent } from "../recent.svelte";
   import ScreensView from "./ScreensView.svelte";
@@ -74,6 +75,7 @@
     seen = st;
   });
   let forceWizard = $state(false);
+  const wizardOpen = $derived((live.needsSetup && !!live.general) || forceWizard);
   function openSettings(page?: PageId) {
     if (page) sui.page = page;
     view = "settings";
@@ -301,22 +303,26 @@
   {#if !sound.available}<AudioPlayer /><QuizSound />{/if}
 </div>
 
-{#if (live.needsSetup && live.general) || forceWizard}
+{#if wizardOpen}
   <SetupWizard onclose={() => (forceWizard = false)} />
 {/if}
 
-{#if pending.length}
-  <div class={["pending", { sbar: showBar }]}>
-    {#each pending as p (p.id)}
-      <div class="req">
-        <Icon name="phone" size={18} />
-        <div class="what"><strong>{p.device}</strong><span>quer projetar {p.label}</span></div>
-        <button class="ghost" onclick={() => live.send({ type: "reject_pending", id: p.id })}>Recusar</button>
-        <button class="primary" onclick={() => live.send({ type: "approve_pending", id: p.id })}>Projetar</button>
-      </div>
-    {/each}
-  </div>
-{/if}
+<!-- Canto inferior direito: pedidos de aprovação por cima do controle rápido do que está no ar. -->
+<div class={["corner", { sbar: showBar }]}>
+  {#if pending.length}
+    <div class="pending">
+      {#each pending as p (p.id)}
+        <div class="req">
+          <Icon name="phone" size={18} />
+          <div class="what"><strong>{p.device}</strong><span>quer projetar {p.label}</span></div>
+          <button class="ghost" onclick={() => live.send({ type: "reject_pending", id: p.id })}>Recusar</button>
+          <button class="primary" onclick={() => live.send({ type: "approve_pending", id: p.id })}>Projetar</button>
+        </div>
+      {/each}
+    </div>
+  {/if}
+  {#if !wizardOpen}<LiveDock active={view !== "live"} onopen={() => (view = "live")} />{/if}
+</div>
 
 {#if live.error}
   <div class={["toast", { sbar: showBar }]}>{live.error}</div>
@@ -396,7 +402,9 @@
   .dbg i { width: 7px; height: 7px; border-radius: 50%; background: var(--warn); animation: dbg-blink 1.6s ease-in-out infinite; }
   @keyframes dbg-blink { 50% { opacity: 0.25; } }
 
-  .pending { position: fixed; right: 20px; bottom: 20px; z-index: 20; display: flex; flex-direction: column; gap: 8px; }
+  .corner { position: fixed; right: 20px; bottom: 20px; z-index: 20; display: flex; flex-direction: column; align-items: flex-end; gap: 8px; }
+  .corner.sbar { bottom: 44px; }
+  .pending { display: flex; flex-direction: column; gap: 8px; }
   .req { display: flex; align-items: center; gap: 12px; padding: 12px 12px 12px 16px; border-radius: 14px;
     background: var(--s2); border: 1px solid var(--pr); box-shadow: 0 10px 30px rgba(0,0,0,.4); }
   .req :global(svg) { color: var(--pr-l); }
@@ -404,7 +412,6 @@
   .what span { color: var(--mu); font-size: 12px; }
   .toast.info { border-color: var(--ok, #2bd68a); }
   /* Por cima da barra de status. */
-  .pending.sbar { bottom: 48px; }
   .toast.sbar { bottom: 52px; }
   .toast {
     position: fixed; left: 50%; bottom: 24px; transform: translateX(-50%);

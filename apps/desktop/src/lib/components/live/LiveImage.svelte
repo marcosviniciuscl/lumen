@@ -1,9 +1,8 @@
 <script lang="ts">
-  // Imagem no ar (prancha 16d): a imagem grande, "Usar como fundo da Bíblia"
-  // (Configurações › Bíblia), "Usar como fundo das letras" (Configurações › Texto e slides) e
-  // "Usar como fundo" (papel de parede).
+  // Imagem no ar (prancha 16d): "Usar como fundo da Bíblia" (Configurações › Bíblia), "Usar como
+  // fundo das letras" (Configurações › Texto e slides) e "Usar como fundo" (papel de parede). A
+  // imagem grande saiu (pedido do usuário): ela já aparece no monitor Ao vivo da direita.
   import { live } from "../../live.svelte";
-  import { mediaUrl } from "../../media";
   import Icon from "../Icon.svelte";
 
   const s = $derived(live.state!);
@@ -23,7 +22,6 @@
 </script>
 
 <div class="li">
-  <div class="li-pic"><img src={mediaUrl(media.file)} alt="" /></div>
   <div class="li-act">
     <button onclick={bibleBackground} disabled={isBible}>
       <Icon name="book" size={15} /> {isBible ? "Já é o fundo da Bíblia" : "Usar como fundo da Bíblia"}
@@ -38,9 +36,7 @@
 </div>
 
 <style>
-  .li { flex: 1; min-height: 0; display: flex; flex-direction: column; gap: 14px; background: var(--s1); border-radius: 12px; padding: 18px; }
-  .li-pic { position: relative; flex: 1; min-height: 0; border-radius: 10px; overflow: hidden; background: #000; }
-  .li-pic img { position: absolute; inset: 0; width: 100%; height: 100%; object-fit: contain; display: block; }
+  .li { display: flex; flex-direction: column; gap: 14px; background: var(--s1); border-radius: 12px; padding: 18px; }
   .li-act { display: flex; flex-wrap: wrap; gap: 10px; flex-shrink: 0; }
   .li-act button { height: 40px; padding: 0 18px; gap: 8px; }
 </style>

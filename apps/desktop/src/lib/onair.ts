@@ -77,6 +77,16 @@ export function sceneCover(s: LiveState, outputs: OutputConfig[], open: string[]
   return null;
 }
 
+/** A cena no ar do telão aberto que segue as cenas (o que ele mostra de verdade), se houver. */
+export function sceneOutput(s: LiveState, outputs: OutputConfig[], open: string[]): SceneCover | null {
+  for (const o of outputs) {
+    if (o.role !== "presentation" || !o.scenes || o.network || !open.includes(o.id)) continue;
+    const sc = s.scene_set.scenes.find((x) => x.id === busOf(s, o.id).program);
+    if (sc) return { output: o.id, cfg: o, scene: sc };
+  }
+  return null;
+}
+
 /** A cena que mostra a projeção inteira ("Só projeção"), para voltar a ela. */
 export function projectionScene(s: LiveState): SceneDef | null {
   const sc = s.scene_set.scenes;
@@ -94,6 +104,18 @@ export function onAirKey(o: OnAir): string | null {
     case "camera": return `camera:${o.id}`;
     case "hidden": case "scene": return onAirKey(o.under);
     default: return null;
+  }
+}
+
+/** Nome curto do que está no ar ("João 3:16", "o quiz"), para "Voltar para…" e o controle rápido. */
+export function onAirName(s: LiveState, x: OnAir): string {
+  switch (x.kind) {
+    case "text": return x.item.kind === "bible" && s.live ? verseRef(x.item, s.live.slide) : x.item.title;
+    case "video": case "image": return x.item?.title ?? s.live_media?.name ?? "";
+    case "camera": return s.cameras.find((c) => c.id === x.id)?.name ?? "Câmera";
+    case "interactive": return x.what === "countdown" ? "a contagem" : x.what === "quiz" ? "o quiz" : "o sorteio";
+    case "scene": return `a cena ${x.scene.name}`;
+    default: return "";
   }
 }
 

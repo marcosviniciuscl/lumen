@@ -13,7 +13,8 @@
   import { sound } from "../sound.svelte";
   import { keyLabel, keysFor, type ActionId } from "../controls.svelte";
   import type { OutputMode } from "../api";
-  import { projectionScene, sceneCover } from "../onair";
+  import { projectionScene, sceneCover, sceneOutput } from "../onair";
+  import SceneRender from "./SceneRender.svelte";
 
   let { onopen }: { onopen?: () => void } = $props();
 
@@ -40,6 +41,8 @@
     s && (s.live_slide || s.live_media || s.interactive.showing) ? sceneCover(s, screens.list, screens.open) : null,
   );
   const onlyProjection = $derived(s ? projectionScene(s) : null);
+  // Telão seguindo as cenas: o monitor mostra a cena no ar, como o telão (câmera + projeção).
+  const onScene = $derived(s ? sceneOutput(s, screens.list, screens.open) : null);
 
   const modeLabel: Record<string, string> = {
     clear: "Texto oculto",
@@ -94,11 +97,15 @@
     </div>
     <div class="monitor live-m" role="button" tabindex="0" title="Abrir a tela Ao vivo"
       onclick={() => onopen?.()} onkeydown={(e) => e.key === "Enter" && onopen?.()}>
-      <SlideView interactive={s.interactive} stack={s.stack} audible={monitorSound} slide={s.live_slide} wallpaper={s.wallpaper} mode={s.mode} alert={s.alert}
-        animate={s.transition === "fade" && live.perf.transitions} durationMs={s.transition_ms}
-        effects={live.perf.text_effects} logoText={live.general?.church_name}
-        media={s.live_media} camera={s.live_camera} playback={s.playback}
-        motion={live.perf.live_thumbnails || monitorSound} videoBackground={live.perf.video_backgrounds} />
+      {#if onScene}
+        <SceneRender scene={onScene.scene} cfg={onScene.cfg} motion={live.perf.live_thumbnails} />
+      {:else}
+        <SlideView interactive={s.interactive} stack={s.stack} audible={monitorSound} slide={s.live_slide} wallpaper={s.wallpaper} mode={s.mode} alert={s.alert}
+          animate={s.transition === "fade" && live.perf.transitions} durationMs={s.transition_ms}
+          effects={live.perf.text_effects} logoText={live.general?.church_name}
+          media={s.live_media} camera={s.live_camera} playback={s.playback}
+          motion={live.perf.live_thumbnails || monitorSound} videoBackground={live.perf.video_backgrounds} />
+      {/if}
     </div>
 
     {#if sceneOff}

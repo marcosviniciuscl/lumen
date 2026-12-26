@@ -231,7 +231,7 @@ scripts/versao.sh       Muda a versão em todos os arquivos (`correcao`, `novida
 
   | Componente | O que é | Prancha |
   |---|---|---|
-  | `LiveView` | Ao vivo (a primeira tela): cabeçalho, centro conforme o que está por cima no telão (`src/lib/onair.ts`; um componente por tipo em `components/live/`) e a faixa "Continuar projeção" (`src/lib/recent.svelte.ts` guarda onde cada item parou). O painel da direita (`OutputsPanel`) fica ao lado, como nas outras telas | 16a a 16d |
+  | `LiveView` | Ao vivo (a primeira tela): cabeçalho, centro conforme o que está por cima no telão (`src/lib/onair.ts`; um componente por tipo em `components/live/`; imagem, câmera e cena sem a imagem repetida, que já está no monitor da direita) e a faixa "Continuar projeção" (`src/lib/recent.svelte.ts` guarda onde cada item parou). O painel da direita (`OutputsPanel`) fica ao lado, como nas outras telas | 16a a 16d |
   | `SongsView` | música: abas Slides, Letra, Acordes (tom do culto) e Configurar; biblioteca embaixo (um clique abre a música, duplo clique projeta). Também mostra o item do culto escolhido; foto, vídeo e áudio abrem na Mídia (`openPicked` em `Operator.svelte`, `isMediaItem`) | 01 |
   | `SongEditor` | editar letra e cifra (prévia do que vai ao telão) | — |
   | `BibleView` | Bíblia: livros, capítulos e versículos lado a lado (lista em `src/lib/bibleBooks.ts`); clicar no livro ou no capítulo abre como se tivesse digitado; Enter ou clique projeta o versículo (`show_bible`); marca o versículo e o capítulo no ar | 02 |
@@ -259,6 +259,14 @@ scripts/versao.sh       Muda a versão em todos os arquivos (`correcao`, `novida
   processador, bateria (só notebook) e hora. Detalhes no balão (`title`). Tudo vem de um comando
   só, `status_info` (`src-tauri/src/status.rs`), a cada 3 s com a janela à vista; os toasts e
   pedidos de aprovação sobem para não cobrir a barra.
+- **Controle rápido** (`LiveDock.svelte`, pedido do usuário; não tem prancha): cartão flutuante no
+  canto inferior direito em todas as telas menos o Ao vivo, com os botões principais do que está
+  por cima no telão (a mesma regra do centro do Ao vivo: Anterior/Próximo/Ocultar, vídeo,
+  contagem, quiz, sorteio, "Voltar para…" da cena e da tela preta) e uma linha para a música
+  tocando por baixo. Entra pelo canto com os botões aparecendo um depois do outro; recolhido, vira
+  a bolinha "Ao vivo" (`lumen-dock-collapsed` no `localStorage`). Fica no mesmo canto dos pedidos
+  de aprovação (`.corner` em `Operator.svelte`; os pedidos ficam por cima). O nome do que está no
+  ar vem de `onAirName` (`onair.ts`), o mesmo do "Voltar para…" do Ao vivo.
 - Telas que usam as próprias teclas (as setas no editor de cena) chamam `ownKeys` de
   `controls.svelte.ts`: enquanto a função disser que a tecla é dela, o atalho global não roda.
 - Listas de escolha: use `components/Select.svelte` (tema escuro, teclado, abre por cima de
@@ -280,9 +288,10 @@ scripts/versao.sh       Muda a versão em todos os arquivos (`correcao`, `novida
     texto desliga o fundo próprio.
   - Saída com cenas cuja cena no ar não tem a projeção: o painel Ao vivo avisa ("A cena no ar (X)
     não mostra a projeção") com o botão para trocar para a cena "Só projeção", e o centro da tela
-    Ao vivo mostra a cena (`live/LiveScene.svelte`: imagem, botões das cenas e "Voltar para o
-    quiz"), não o projetado que ficou por baixo. Os dois usam a mesma regra (`sceneCover` e
-    `projectionScene` em `src/lib/onair.ts`).
+    Ao vivo mostra a cena (`live/LiveScene.svelte`: botões das cenas e "Voltar para o quiz"), não
+    o projetado que ficou por baixo. Os dois usam a mesma regra (`sceneCover` e `projectionScene`
+    em `src/lib/onair.ts`). Com o telão aberto seguindo as cenas, o monitor Ao vivo da direita
+    mostra a cena no ar como o telão (`sceneOutput`), não só a projeção.
   - **As duas versões têm que ficar iguais:** `crates/lumen-render/src/output.rs` repete as medidas
     de `SlideView` e `InteractiveScreen` no quadro 1920×1080. Mudou o visual de um, mude o outro.
 - `src-tauri/src`:

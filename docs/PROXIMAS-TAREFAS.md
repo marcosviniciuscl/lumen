@@ -71,6 +71,28 @@ interativos, celular) e depois a correção do que apareceu. Feito:
     abaixo); **falta conferir no aparelho** se parou.
   - `ShowCamera` continua tirando o texto do ar (regra antiga, mantida).
 
+## Controle rápido flutuante e Ao vivo sem imagem repetida (26/12/2026)
+
+Pedido do usuário: o Ao vivo é o lugar de controlar tudo o que está no ar; fora dele, os botões
+principais devem aparecer em algum lugar, com animação. Ele viu o desenho (prévia) e pediu o
+canto inferior direito. Também pediu tirar a imagem do centro do Ao vivo, que repetia a da
+direita.
+
+- `LiveDock.svelte`: cartão no canto inferior direito, em todas as telas menos o Ao vivo, só com
+  algo no ar ou música tocando. Botões do que está por cima no telão e linha da música por baixo;
+  "Abrir o Ao vivo" e "Tirar do ar"; recolher vira a bolinha "Ao vivo" (lembrado). Os pedidos de
+  aprovação ficam por cima dele, no mesmo canto. Sem animação para quem pediu menos movimento no
+  sistema.
+- Centro do Ao vivo: imagem, câmera e cena sem a imagem (ficam os botões). O monitor da direita
+  mostra a cena no ar quando o telão aberto segue as cenas.
+- **Não tem prancha:** o cartão segue o design system; a 16d mostra a imagem nos cartões Imagem e
+  Câmera, que saiu a pedido.
+- **Os testes no app ficaram com o usuário:** passou o svelte-check (o Rust não mudou). Falta
+  conferir: o cartão em cada tipo (Bíblia, música, vídeo, contagem, quiz na sala de espera, na
+  pergunta e no ranking, sorteio, câmera, cena, tela preta), a música por baixo, recolher e abrir,
+  a animação ao sair e voltar ao Ao vivo, o cartão por cima do fim do painel da direita (Músicas,
+  Bíblia, Mídia), um pedido de aprovação junto, e o monitor com a cena Pastor.
+
 ## Ao vivo seguia no quiz com a cena da câmera no ar (26/12/2026)
 
 Relato do usuário: pôs o quiz e depois mudou para a câmera; o Ao vivo continuou no quiz. O log
