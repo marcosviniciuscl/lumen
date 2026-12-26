@@ -283,7 +283,7 @@
     {/if}
 
     {#if itOnAir && interactive}
-      <div class="layer" style:z-index={z("interactive")} transition:fade={{ duration: dur }}><InteractiveScreen it={interactive} qr={quizLink.qr} url={quizLink.url} /></div>
+      <div class="layer" style:z-index={z("interactive")} transition:fade={{ duration: dur }}><InteractiveScreen it={interactive} qr={quizLink.qr} url={quizLink.url} preparing={quizLink.preparing} /></div>
     {/if}
 
     {#if alert && L.alerts && mode !== "black"}

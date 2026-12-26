@@ -13,6 +13,7 @@
   import Select from "../Select.svelte";
   import { sound } from "../../sound.svelte";
   import { tweakPerf } from "./perf";
+  import { DEFAULT_GENERAL } from "../../settings";
 
   const g = $derived(live.general!);
   const base = $derived(forProfile(live.perf.profile === "custom" ? "balanced" : live.perf.profile));
@@ -84,7 +85,7 @@
     {/if}
   </Card>
 
-  <Card title="Som" onrestore={() => (g.audio_device = null)}>
+  <Card title="Som" onrestore={() => { g.audio_device = null; g.quiz_sound = DEFAULT_GENERAL.quiz_sound; g.quiz_volume = DEFAULT_GENERAL.quiz_volume; }}>
     <Row label="Saída de som" changed={!!g.audio_device} stack
       hint={sound.available
         ? "Por onde saem a música e o som dos vídeos: o alto-falante do computador, o HDMI do telão ou a placa da mesa de som. O som sai mesmo com o telão fechado."
@@ -97,6 +98,13 @@
         <button disabled={!sound.available || testing} onclick={testSound}><Icon name="volume" size={15} /> {testing ? "Tocando…" : "Testar o som"}</button>
       </div>
     </Row>
+    <Row label="Sons do quiz" changed={g.quiz_sound !== DEFAULT_GENERAL.quiz_sound || g.quiz_volume !== DEFAULT_GENERAL.quiz_volume}
+      hint="Tique-taque nas contagens, passagem para a próxima pergunta, plim na resposta e fanfarra no ranking. Saem pelo mesmo aparelho da música.">
+      <div class="qsnd">
+        <input type="range" min="0" max="100" step="5" bind:value={g.quiz_volume} disabled={!g.quiz_sound} aria-label="Volume dos sons do quiz" />
+        <input type="checkbox" class="switch" bind:checked={g.quiz_sound} />
+      </div>
+    </Row>
   </Card>
 </div>
 
@@ -107,4 +115,6 @@
   .snd { display: flex; gap: 8px; align-items: center; width: 100%; }
   .snd :global(.ui-select) { flex: 1; min-width: 0; }
   .snd button { flex-shrink: 0; }
+  .qsnd { display: flex; gap: 12px; align-items: center; }
+  .qsnd input[type="range"] { width: 140px; }
 </style>

@@ -42,6 +42,8 @@ pub(crate) struct People {
     sync: Mutex<()>,
     /// Endereço público (túnel), quando ligado: o QR e o link usam ele.
     pub(crate) public_url: Mutex<Option<String>>,
+    /// O link público está sendo criado: as telas mostram "Preparando o link…" no lugar do QR.
+    pub(crate) preparing: std::sync::atomic::AtomicBool,
 }
 
 impl People {
@@ -227,11 +229,17 @@ async fn qr(State(st): State<AppState>, headers: axum::http::HeaderMap) -> Respo
     }
 }
 
-/// Endereço e QR juntos (telas pela rede).
+/// Endereço e QR juntos (telas pela rede). Com o link público sendo criado, nenhum dos dois.
 async fn link(State(st): State<AppState>, headers: axum::http::HeaderMap) -> Response {
-    let url = url(&st, &headers);
-    let qr = qr_svg(&url);
-    ([(header::CACHE_CONTROL, "no-store")], axum::Json(serde_json::json!({ "url": url, "qr": qr }))).into_response()
+    let public = st.quiz.public_url.lock().ok().is_some_and(|u| u.is_some());
+    let body = if !public && st.quiz.preparing.load(std::sync::atomic::Ordering::Relaxed) {
+        serde_json::json!({ "url": null, "qr": null, "preparing": true })
+    } else {
+        let url = url(&st, &headers);
+        let qr = qr_svg(&url);
+        serde_json::json!({ "url": url, "qr": qr, "preparing": false })
+    };
+    ([(header::CACHE_CONTROL, "no-store")], axum::Json(body)).into_response()
 }
 
 #[cfg(test)]

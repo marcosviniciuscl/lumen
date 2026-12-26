@@ -85,6 +85,7 @@ scripts/vendor-libmpv.sh  Põe a libmpv em apps/desktop/src-tauri/vendor/ (vai d
 scripts/vendor-electron.sh  Põe o Electron (navegador embutido) em src-tauri/vendor/<sistema>/electron/
 scripts/vendor-cloudflared.sh  Põe o cloudflared (link público do quiz) em src-tauri/vendor/<sistema>/
 scripts/fundos-biblia.py  Desenha os fundos prontos da Bíblia (src-tauri/fundos/ e src/lib/assets/fundos/)
+scripts/sons-quiz.py    Gera os sons do quiz, arte própria (src/lib/assets/sons/*.wav)
 scripts/chave-atualizacao.sh  Cria a chave das atualizações automáticas (uma vez só)
 scripts/assinar-atualizacao.sh  Gera e assina o lumen-atualizacao.json de uma versão (o workflow usa)
 scripts/finalizar-appimage.sh  Arruma o AppImage (plugins que derrubam a tela, AppRun extraído) e o
@@ -121,12 +122,18 @@ scripts/versao.sh       Muda a versão em todos os arquivos (`correcao`, `novida
     nomes e quem entrou e saiu, `feed`, últimos 12); `QuizNext` vai à primeira pergunta. Quem está
     com a página aberta chega do servidor por `QuizPresence` (participante → nome). "Faltam X de
     Y" = `Quiz::answered` (só conta quem está online).
-  - **Automático** (`QuizDef.auto`, `reveal_after` 3 s, `next_after` 8 s; `QuizAuto` troca no
+  - Tempo de resposta padrão 40 s (`QuizDef.seconds`; o `Model.kt` do Android repete o padrão).
+  - **Automático** (`QuizDef.auto`, `reveal_after` 3 s, `next_after` 10 s; `QuizAuto` troca no
     meio): quando todos responderam ou o tempo acabou, conta e revela, conta e passa (na última, o
     ranking final). O passo marcado fica em `Quiz.step` (o telão mostra "Resposta em 3");
     `Quiz::due` diz o que fazer e `Engine::tick` manda `QuizTick` (a linha "relogio" chama a cada
     `TICK_MS` = 250 ms). Qualquer botão do operador cancela o passo marcado. Espelho em
     TypeScript: `applyInteractive`/`quizDue` em `interactive.ts` (o mock roda o relógio).
+  - **Sons do quiz:** `QuizCues::update` (função pura, espelho `QuizCues` em `interactive.ts`)
+    olha o estado a cada volta e diz o que tocar (`Cue`): passagem na pergunta nova, plim na
+    resposta, fanfarra no ranking final, pop quando alguém entra na sala de espera e o relógio
+    (tique e taque, sempre alternando) a cada segundo das contagens do automático e nos últimos
+    `TICK_LAST_SECS` = 10 s da pergunta. A primeira olhada só anota; quiz escondido não toca.
 - `db.rs` e `settings.rs`: SQLite (rusqlite com `bundled`) e configurações.
 - `bible.rs`, `reference.rs` e `mysql_bible.rs`:
   - leitura de referências como "jo 3 16" e "1co 13";
@@ -402,15 +409,24 @@ scripts/versao.sh       Muda a versão em todos os arquivos (`correcao`, `novida
     a música e o som do vídeo quando o telão principal não toca (fechado, ou na versão web com um
     aparelho escolhido: a WebView só usa o padrão). O telão nativo toca o som do próprio vídeo, no
     mesmo aparelho (`Settings.audio_device`). Sem libmpv, a interface toca (`AudioPlayer.svelte` e
-    o monitor Ao vivo do operador);
+    o monitor Ao vivo do operador). Também toca os **sons do quiz** (`QuizCues`, a cada 100 ms com
+    o quiz à mostra): os WAV vão dentro do programa (`include_bytes!`) e são gravados em
+    `<cache>/sons-quiz/`; `lumen_render::sound::Effects` tem um player por som, aberto quando o
+    quiz aparece pela primeira vez e que fica aberto.
+    Liga e volume em `general.quiz_sound`/`quiz_volume` (`sound::set_quiz`). Sem libmpv, toca o
+    `QuizSound.svelte` da interface;
   - `hardware.rs`: detecção de placa de vídeo;
   - `present.rs`: comandos das apresentações (a conversão fica em `lumen_core::present`);
   - `stream.rs`: transmissão RTMP direta via ffmpeg, entradas de áudio e detecção do NDI;
   - `tunnel.rs`: **link público do quiz** (botão em Interativos). Abre o `cloudflared tunnel --url`
     (túnel rápido da Cloudflare, grátis, sem conta; endereço `https://…trycloudflare.com` novo a
-    cada vez) apontando para a porta só do quiz. Pronto ("Registered tunnel connection"): o QR dos
-    telões e da interface passa a ser o público (`tunnel::quiz_url`, evento `quiz_tunnel`), aviso no
-    sino. Caiu: avisa e o QR volta ao da rede. No Linux o `cloudflared` morre junto se o Lumen cair
+    cada vez) apontando para a porta só do quiz. Com `general.quiz_public` (padrão), "Começar quiz"
+    liga sozinho (`QuizPanel.svelte`). Enquanto cria (`tunnel::preparing`), o telão mostra
+    "Preparando o link…" no lugar do QR (`Settings.quiz_preparing` no nativo; `/quiz/link` com
+    `preparing` para as telas pela rede, `ServerHandle::set_quiz_preparing`). Pronto ("Registered
+    tunnel connection"): o QR dos telões e da interface passa a ser o público (`tunnel::quiz_url`,
+    evento `quiz_tunnel`), aviso no sino. Não deu em 40 s: avisa e o QR fica o da rede (`fail`).
+    Caiu: avisa e o QR volta ao da rede. No Linux o `cloudflared` morre junto se o Lumen cair
     (`PR_SET_PDEATHSIG`); servidor reiniciado refaz o túnel (`server_changed`);
   - `debug.rs`: modo de depuração. `ui_log` (erros da tela vão ao `lumen.log`) e o relatório de
     erro (`bug_report`: grava `logs/relatorios/lumen-relatorio-*.txt`; `redact` esconde PIN,
@@ -691,6 +707,12 @@ dependências, HTTP na rede local, um recurso sem uso). Não crie avisos novos.
   (`black_video_thumbs` no Rust diz quais).
 - **libmpv:** `mpv_create` falha se `LC_NUMERIC` não for "C" (o GTK põe o do português). `mpv::api()`
   ajusta isso ao carregar; não chame `setlocale(LC_ALL, ...)` depois.
+- **libmpv, sons curtos:** com `keep-open` o player pausa no fim do arquivo, e o `seek` é
+  assíncrono: tirar a pausa antes de ele voltar ao começo pausa de novo na hora (som mudo).
+  Reabrir o arquivo a cada vez fecha e abre a saída de som (atrasa até 1 s e come o começo). Por
+  isso `Effects` deixa cada som carregado e espera a volta ao começo antes de tocar. Teste com som
+  de verdade gravado: `LUMEN_TEST_AUDIO=<aparelho> cargo test -p lumen-render effects_play_again
+  -- --ignored`.
 - **Testes do renderizador:** o primeiro quadro de um fade tem opacidade 0. Use `Transition::Cut`.
 - **wgpu 31:** `get_current_texture()` devolve o enum `CurrentSurfaceTexture`; `queue.present(frame)`;
   descritores ganharam campos novos (`apply_limit_buckets`, `texture_binding_view_dimension`).
@@ -711,7 +733,7 @@ dependências, HTTP na rede local, um recurso sem uso). Não crie avisos novos.
   conectou, cada comando e o que o porteiro decidiu), `lumen::telao`, `lumen::video` (libmpv),
   `lumen::camera` (também a captura de tela), `lumen::navegador` (o Electron: abrir, páginas,
   o que ele escreve), `lumen::transmissao`, `lumen::config` (o que mudou nas configurações),
-  `lumen::som` (aparelhos encontrados e quem toca o som do vídeo),
+  `lumen::som` (aparelhos encontrados, quem toca o som do vídeo e cada som do quiz),
   `lumen::bandeja`, `lumen::tela` (vindo da interface), `lumen::relatorio` e `lumen::falha`
   (o programa travou: o panic vai ao log com o backtrace).
 - Texto caro de montar: confira antes com `tracing::enabled!(target: "...", tracing::Level::DEBUG)`.

@@ -4,11 +4,13 @@
   // conectado, quem entrou e saiu) e o quiz rodando (votos, faltam, contagem do automático).
   import { live } from "../live.svelte";
   import {
-    answered, counts, DEFAULT_NEXT_AFTER, DEFAULT_REVEAL_AFTER, lobbyNames, ranking, stepLabel, stepLeft,
+    answered, counts, DEFAULT_NEXT_AFTER, DEFAULT_REVEAL_AFTER, DEFAULT_SECONDS, lobbyNames, ranking, stepLabel, stepLeft,
     type Interactive, type QuizDef,
   } from "../interactive";
   import { BANK_SIZE, bankQuestion, markUsed, quickQuiz, QUIZ_THEMES, themeQuiz } from "../quizbank";
   import { now as clockNow } from "../clock";
+  import { inTauri } from "../api";
+  import { quizLink } from "../quizlink.svelte";
   import Icon from "./Icon.svelte";
   import Select from "./Select.svelte";
   import Seg from "./settings/Seg.svelte";
@@ -24,11 +26,21 @@
 
   // ---- Montar ----
   const DRAFT_KEY = "lumen-quiz-draft";
-  const first = () => themeQuiz(QUIZ_THEMES[0], { seconds: 20, auto: false, reveal_after: DEFAULT_REVEAL_AFTER, next_after: DEFAULT_NEXT_AFTER });
+  // Versão do rascunho: a 2 trocou os tempos padrão (20 s → 40 s para responder, 8 s → 10 s
+  // para a próxima). Rascunho antigo com os padrões de antes ganha os novos uma vez.
+  const DRAFT_V = 2;
+  const first = () => themeQuiz(QUIZ_THEMES[0], { seconds: DEFAULT_SECONDS, auto: false, reveal_after: DEFAULT_REVEAL_AFTER, next_after: DEFAULT_NEXT_AFTER });
   function loadDraft(): QuizDef {
     try {
       const d = JSON.parse(localStorage.getItem(DRAFT_KEY) ?? "null");
-      if (d?.questions) return { auto: false, reveal_after: DEFAULT_REVEAL_AFTER, next_after: DEFAULT_NEXT_AFTER, ...d };
+      if (d?.questions) {
+        if ((d.v ?? 1) < DRAFT_V) {
+          if (d.seconds === 20) d.seconds = DEFAULT_SECONDS;
+          if (d.next_after === 8) d.next_after = DEFAULT_NEXT_AFTER;
+        }
+        delete d.v;
+        return { auto: false, reveal_after: DEFAULT_REVEAL_AFTER, next_after: DEFAULT_NEXT_AFTER, ...d };
+      }
     } catch {
       // Rascunho estragado: começa do primeiro modelo.
     }
@@ -37,7 +49,7 @@
   // O rascunho guarda também o automático e os tempos: o Lumen lembra a última escolha.
   let draft = $state<QuizDef>(loadDraft());
   let editing = $state(false);
-  $effect(() => localStorage.setItem(DRAFT_KEY, JSON.stringify(draft)));
+  $effect(() => localStorage.setItem(DRAFT_KEY, JSON.stringify({ ...draft, v: DRAFT_V })));
 
   const timing = () => ({ seconds: draft.seconds, auto: draft.auto, reveal_after: draft.reveal_after, next_after: draft.next_after });
   function useTheme(id: string) {
@@ -68,9 +80,25 @@
     };
     // Abre a sala de espera no telão; "Começar perguntas" vai para a primeira.
     live.send({ type: "quiz_load", quiz });
+    // Pela internet (o padrão): cria o link público junto; o telão mostra "Preparando o link…"
+    // até ele chegar. Só na rede local: desliga o link que tiver ficado ligado.
+    if (inTauri) {
+      const t = quizLink.tunnel.state;
+      if (pub && t !== "on" && t !== "starting") void quizLink.setTunnel(true);
+      else if (!pub && (t === "on" || t === "starting")) void quizLink.setTunnel(false);
+    }
     markUsed(quiz.questions.map((x) => x.text));
     editing = false;
   }
+
+  // Entrada pelo celular e sons (Configurações gerais: valem para todos os quizzes).
+  const pub = $derived(live.general?.quiz_public ?? true);
+  const soundOn = $derived(live.general?.quiz_sound ?? true);
+  const accessModes = [{ value: "internet", label: "Pela internet" }, { value: "local", label: "Só na rede local" }];
+  const soundModes = [{ value: "on", label: "Ligado" }, { value: "off", label: "Desligado" }];
+  let volume = $state(80);
+  $effect(() => { volume = live.general?.quiz_volume ?? 80; });
+  const saveVolume = () => void live.patchGeneral({ quiz_volume: volume });
 
   // ---- Sala de espera e quiz rodando ----
   const modes = [{ value: "manual", label: "Manual" }, { value: "auto", label: "Automático" }];
@@ -128,6 +156,25 @@
       ? "Quando todos responderem ou o tempo acabar, o telão conta, mostra a resposta e passa para a próxima sozinho."
       : "Você mostra a resposta e passa para a próxima pelos botões."}
   </span>
+
+  <span class="label">Entrada pelo celular</span>
+  <div class="qrow">
+    <Seg options={accessModes} value={pub ? "internet" : "local"} onchange={(v) => live.patchGeneral({ quiz_public: v === "internet" })} />
+  </div>
+  <span class="muted small">
+    {pub
+      ? "O Lumen cria um link público ao começar: entra quem está no 4G ou em qualquer Wi-Fi."
+      : "Só entra quem está no mesmo Wi-Fi deste computador."}
+  </span>
+
+  <span class="label">Som</span>
+  <div class="qrow">
+    <Seg options={soundModes} value={soundOn ? "on" : "off"} onchange={(v) => live.patchGeneral({ quiz_sound: v === "on" })} />
+    <label class="vol"><Icon name="volume" size={15} />
+      <input type="range" min="0" max="100" step="5" bind:value={volume} onchange={saveVolume} disabled={!soundOn} aria-label="Volume dos sons do quiz" />
+    </label>
+  </div>
+  <span class="muted small">Tique-taque nas contagens, passagem para a próxima pergunta, plim na resposta e fanfarra no ranking.</span>
 
   <span class="label">Perguntas ({draft.questions.length})</span>
   <div class="qlist">
@@ -230,6 +277,8 @@
   <div class="qbtns">
     <button class="sm ghost" onclick={() => (editing = true)}>Editar quiz</button>
     <Seg options={modes} value={q.def.auto ? "auto" : "manual"} onchange={(v) => setAuto(v === "auto")} />
+    <button class="sm ghost icon" title={soundOn ? "Desligar o som do quiz" : "Ligar o som do quiz"} aria-label={soundOn ? "Desligar o som do quiz" : "Ligar o som do quiz"}
+      onclick={() => live.patchGeneral({ quiz_sound: !soundOn })}><Icon name={soundOn ? "volume" : "volumeOff"} size={16} /></button>
     <span class="grow"></span>
     {#if q.lobby}
       <button class="primary" onclick={() => live.send({ type: "quiz_next" })}><Icon name="play" size={16} /> Começar perguntas</button>
@@ -264,6 +313,8 @@
   .qrow > button { display: inline-flex; align-items: center; gap: 6px; height: 36px; font-size: 13px; }
   .num { display: flex; align-items: center; gap: 6px; font-size: 13px; color: var(--mu); }
   .num input { width: 64px; height: 34px; }
+  .vol { display: flex; align-items: center; gap: 8px; color: var(--mu); }
+  .vol input { width: 140px; }
   .qtext { font-size: 26px; font-weight: 800; margin: -4px 0 4px; }
   .bars { display: flex; flex-direction: column; gap: 12px; }
   .bar { position: relative; height: 62px; display: flex; align-items: center; gap: 14px; padding: 0 16px; border-radius: 12px; background: var(--s2);

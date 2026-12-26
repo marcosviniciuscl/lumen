@@ -126,6 +126,64 @@ impl Track {
     }
 }
 
+/// Efeitos curtos (sons do quiz): um player por som, já carregado e parado no começo. Assim a
+/// saída de som fica aberta: reabrir a cada batida às vezes demorava até 1 s (o relógio
+/// atrasava) e engolia o começo do som.
+pub struct Effects {
+    players: Vec<Player>,
+}
+
+impl Effects {
+    /// Um player para cada arquivo de `files`; `play(i)` toca o `files[i]`.
+    pub fn new(api: Arc<Api>, device: Option<&str>, files: &[String]) -> Result<Self> {
+        let opts = PlayerOptions { audio: true, hwdec: false, video: false, device: device.map(str::to_string) };
+        let mut players = Vec::new();
+        for f in files {
+            let mut p = Player::new(api.clone(), &opts)?;
+            // Carrega parado (o `keep-open` segura o arquivo no fim, sem fechar a saída de som).
+            p.set("pause", "yes");
+            p.load(f, false)?;
+            players.push(p);
+        }
+        Ok(Self { players })
+    }
+
+    /// Toca o som `i` desde o começo, no volume (0 a 100).
+    pub fn play(&mut self, i: usize, volume: u8) {
+        let Some(p) = self.players.get_mut(i) else { return };
+        p.set_volume(volume, false);
+        p.set("pause", "yes");
+        if let Err(e) = p.command(&["seek", "0", "absolute", "exact"]) {
+            tracing::warn!("som do quiz: {e}");
+            return;
+        }
+        // A volta ao começo é assíncrona: soltar a pausa antes dela terminar, parado no fim do
+        // arquivo, pausava de novo na hora (o som saía mudo). Espera (é um arquivo local: ms).
+        let t0 = Instant::now();
+        while t0.elapsed() < Duration::from_millis(80) {
+            let at_start = p.get_string("time-pos").and_then(|t| t.parse::<f64>().ok()).is_some_and(|t| t < 0.02);
+            if at_start && p.get_flag("eof-reached") != Some(true) {
+                break;
+            }
+            std::thread::sleep(Duration::from_millis(2));
+        }
+        p.set("pause", "no");
+    }
+
+    /// Esvazia os avisos da libmpv (chame de tempos em tempos).
+    pub fn drain(&mut self) {
+        for p in &mut self.players {
+            p.drain_events();
+        }
+    }
+
+    pub fn set_device(&mut self, device: Option<&str>) {
+        for p in &mut self.players {
+            p.set_device(device);
+        }
+    }
+}
+
 /// Bipe curto no aparelho escolhido (botão "Testar o som"). Espera terminar.
 pub fn test_tone(api: Arc<Api>, device: Option<&str>) -> Result<()> {
     let mut t = Track::new(api, device)?;
@@ -138,6 +196,24 @@ pub fn test_tone(api: Arc<Api>, device: Option<&str>) -> Result<()> {
 #[cfg(test)]
 mod tests {
     use super::*;
+
+    /// Toca o mesmo efeito várias vezes (precisa da libmpv e de um aparelho de som; o
+    /// `LUMEN_TEST_AUDIO` escolhe qual, ex. `pipewire/lumen_teste`).
+    #[test]
+    #[ignore]
+    fn effects_play_again() {
+        let Some(api) = crate::mpv::api() else { return };
+        let dev = std::env::var("LUMEN_TEST_AUDIO").ok();
+        let dir = concat!(env!("CARGO_MANIFEST_DIR"), "/../../apps/desktop/src/lib/assets/sons/");
+        let files = vec![format!("{dir}tique.wav"), format!("{dir}taque.wav")];
+        let mut fx = Effects::new(api, dev.as_deref(), &files).unwrap();
+        std::thread::sleep(Duration::from_millis(500));
+        for i in 0..12 {
+            fx.play(i % 2, 100);
+            fx.drain();
+            std::thread::sleep(Duration::from_millis(1000));
+        }
+    }
 
     #[test]
     fn does_not_jump_past_the_end_of_a_finished_video() {

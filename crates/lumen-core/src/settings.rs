@@ -61,6 +61,15 @@ pub struct GeneralSettings {
     /// Por onde sai o som (música e vídeos): o `name` de um aparelho da libmpv.
     /// `None` = o padrão do sistema.
     pub audio_device: Option<String>,
+    /// Quiz pelo celular pela internet: o link público é criado ao começar o quiz
+    /// (ligado por padrão; quase nunca a igreja tem todos no mesmo Wi-Fi).
+    /// Desligado = só a rede local.
+    pub quiz_public: bool,
+    /// Sons do quiz no telão (tique-taque nas contagens, passagem, plim, fanfarra).
+    /// Ligado por padrão.
+    pub quiz_sound: bool,
+    /// Volume dos sons do quiz, de 0 a 100.
+    pub quiz_volume: u8,
     /// O que os celulares podem fazer (Controle remoto).
     pub remote: RemoteSettings,
     pub network: NetworkSettings,
@@ -217,6 +226,9 @@ impl Default for GeneralSettings {
             keep_awake: true,
             countdown_auto_off: true,
             audio_device: None,
+            quiz_public: true,
+            quiz_sound: true,
+            quiz_volume: 80,
             remote: RemoteSettings::default(),
             network: NetworkSettings::default(),
             backup: BackupSettings::default(),

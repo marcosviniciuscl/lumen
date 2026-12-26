@@ -287,6 +287,11 @@ impl ServerHandle {
         }
     }
 
+    /// O link público está sendo criado: as telas pela rede mostram "Preparando o link…".
+    pub fn set_quiz_preparing(&self, on: bool) {
+        self.hub.quiz.preparing.store(on, std::sync::atomic::Ordering::Relaxed);
+    }
+
     /// Avisa as telas que desempenho, configurações gerais ou saídas mudaram.
     pub fn settings_changed(&self) {
         self.settings.send_modify(|v| *v += 1);
@@ -1651,6 +1656,10 @@ mod tests {
         let bye = http(server.quiz_addr, "POST /quiz/leave HTTP/1.1\r\nContent-Type: text/plain", br#"{"voter":"v1"}"#).await;
         assert!(bye.starts_with("HTTP/1.1 204"), "{bye}");
         assert!(engine.snapshot().interactive.quiz.unwrap().online.is_empty());
+        // Link público sendo criado: as telas não mostram o QR da rede.
+        server.set_quiz_preparing(true);
+        let link = http(server.addr, "GET /quiz/link HTTP/1.1", b"").await;
+        assert!(link.contains(r#""preparing":true"#) && link.contains(r#""url":null"#), "{link}");
         server.set_quiz_public_url(Some("https://abc.trycloudflare.com/quiz".into()));
         let link = http(server.addr, "GET /quiz/link HTTP/1.1", b"").await;
         assert!(link.contains("https://abc.trycloudflare.com/quiz"), "{link}");

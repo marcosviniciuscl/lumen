@@ -59,6 +59,9 @@ pub struct Settings {
     pub audio_device: Option<String>,
     /// Endereço da votação do quiz (QR no telão).
     pub quiz_url: Option<String>,
+    /// O link público está sendo criado: a sala de espera mostra "Preparando o link…" no lugar
+    /// do QR (sem `quiz_url`).
+    pub quiz_preparing: bool,
     /// Escala da tela do sistema (para a dica "Fechar" ter tamanho normal).
     pub dpi: f32,
     /// Como o texto aparece (Configurações › Texto e slides).
@@ -83,6 +86,7 @@ impl Default for Settings {
             audible: false,
             audio_device: None,
             quiz_url: None,
+            quiz_preparing: false,
             dpi: 1.0,
             text: TextStyle::default(),
             fps: 0,
@@ -676,7 +680,7 @@ impl Output {
         self.f_it.set(it_key, now, dur);
         let items = self.f_it.items(now);
         if !items.is_empty() {
-            let view = ItView::of(&it, now_ms, self.set.quiz_url.clone());
+            let view = ItView::of(&it, now_ms, self.set.quiz_url.clone(), self.set.quiz_preparing);
             if view.spinning {
                 sooner(Wake::In(Duration::from_millis(45)), &mut wake);
             } else if view.ticking {
@@ -1007,6 +1011,8 @@ struct QuizView {
     pct: Vec<u32>,
     total: usize,
     url: Option<String>,
+    /// Link público sendo criado (sem `url`).
+    preparing: bool,
     /// Sala de espera (antes da primeira pergunta).
     lobby: Option<LobbyView>,
     /// (Já responderam, conectados): "Faltam 5 de 23".
@@ -1062,7 +1068,7 @@ fn fmt_pts(n: u32) -> String {
 }
 
 impl ItView {
-    fn of(it: &Interactive, now: u64, url: Option<String>) -> Self {
+    fn of(it: &Interactive, now: u64, url: Option<String>, preparing: bool) -> Self {
         let mut v = ItView { key: String::new(), kind: it.showing, cd: None, quiz: None, raffle: None, spinning: false, ticking: false };
         match it.showing {
             Some(Showing::Countdown) => {
@@ -1105,6 +1111,7 @@ impl ItView {
                         pct: counts.iter().map(|c| if total > 0 { (100.0 * *c as f64 / total as f64).round() as u32 } else { 0 }).collect(),
                         total,
                         url: url.clone(),
+                        preparing: preparing && url.is_none(),
                         lobby,
                         room: q.answered(),
                         step,
@@ -1132,7 +1139,7 @@ impl ItView {
             }
             None => {}
         }
-        let quiz_key = v.quiz.as_ref().map(|q| (q.index, q.left, q.reveal, &q.pct, q.total, &q.ranking, &q.text, q.room, &q.step, q.lobby.as_ref().map(|l| (&l.names, l.extra, &l.feed)), &q.url));
+        let quiz_key = v.quiz.as_ref().map(|q| (q.index, q.left, q.reveal, &q.pct, q.total, &q.ranking, &q.text, q.room, &q.step, q.lobby.as_ref().map(|l| (&l.names, l.extra, &l.feed)), &q.url, q.preparing));
         v.key = format!("{:?}|{:?}|{:?}|{:?}", v.kind, v.cd, quiz_key, v.raffle);
         v
     }
@@ -1311,7 +1318,8 @@ fn draw_lobby(c: &mut Canvas, q: &QuizView, lb: &LobbyView) {
         }
         None => {
             c.rrect(qx, qy, qs, qs, 24.0, rgba(255, 255, 255, 0.08));
-            let mut t = c.layout("Ligue o controle pelo celular em Configurações", &Style::new(34.0, 600).center().color(rgba(255, 255, 255, 0.6)), Some(qs - 100.0));
+            let msg = if q.preparing { "Preparando o link…" } else { "Ligue o controle pelo celular em Configurações" };
+            let mut t = c.layout(msg, &Style::new(34.0, 600).center().color(rgba(255, 255, 255, 0.6)), Some(qs - 100.0));
             let th = t.height;
             c.draw(&mut t, qx + 50.0, qy + (qs - th) / 2.0, qs - 100.0, 1.0);
         }

@@ -5,7 +5,7 @@
   import { now as clockNow } from "../clock";
   import { answered, countdownLeft, counts, fmtClock, lobbyNames, ranking, stepLabel, stepLeft, type Interactive } from "../interactive";
 
-  let { it, qr = null, url = null }: { it: Interactive; qr?: string | null; url?: string | null } = $props();
+  let { it, qr = null, url = null, preparing = false }: { it: Interactive; qr?: string | null; url?: string | null; preparing?: boolean } = $props();
 
   let now = $state(clockNow());
   $effect(() => {
@@ -45,7 +45,7 @@
       <div class="lobby">
         <div class="l-join">
           <div class="kicker">Entre pelo celular</div>
-          {#if qr}<span class="l-qr">{@html qr}</span>{:else}<span class="l-qr off">Ligue o controle pelo celular em Configurações</span>{/if}
+          {#if qr}<span class="l-qr">{@html qr}</span>{:else}<span class="l-qr off">{preparing ? "Preparando o link…" : "Ligue o controle pelo celular em Configurações"}</span>{/if}
           {#if url}<div class="l-url">{url}</div>{/if}
         </div>
         <div class="l-room">

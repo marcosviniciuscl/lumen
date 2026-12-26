@@ -10,6 +10,7 @@
   import BibleView from "./BibleView.svelte";
   import MediaView from "./MediaView.svelte";
   import AudioPlayer from "./AudioPlayer.svelte";
+  import QuizSound from "./QuizSound.svelte";
   import { sound } from "../sound.svelte";
   import OutputsPanel from "./OutputsPanel.svelte";
   import LiveView from "./LiveView.svelte";
@@ -290,7 +291,7 @@
   <OutputsPanel onopen={() => (view = "live")} />
   {/if}
   <!-- Sem libmpv a música toca aqui; com ela, o programa toca (sound.rs). -->
-  {#if !sound.available}<AudioPlayer />{/if}
+  {#if !sound.available}<AudioPlayer /><QuizSound />{/if}
 </div>
 
 {#if (live.needsSetup && live.general) || forceWizard}

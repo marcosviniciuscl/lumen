@@ -107,8 +107,10 @@ export function stepLabel(q: Quiz, n: number): string {
   return q.index + 1 >= q.def.questions.length ? `Ranking final em ${n}` : `Próxima pergunta em ${n}`;
 }
 
+/** Tempo para responder (o mesmo padrão do `secs` do interactive.rs). */
+export const DEFAULT_SECONDS = 40;
 export const DEFAULT_REVEAL_AFTER = 3;
-export const DEFAULT_NEXT_AFTER = 8;
+export const DEFAULT_NEXT_AFTER = 10;
 
 /** O que o automático tem que fazer agora (igual a `Quiz::due`). */
 function due(q: Quiz, now: number): Step | null {
@@ -272,4 +274,63 @@ export function applyInteractive(it: Interactive, cmd: { type: string } & Record
       return true;
   }
   return false;
+}
+
+/** Sons do quiz no telão (espelho de `Cue` do interactive.rs; arquivos em assets/sons). */
+export type Cue = "tick" | "tock" | "whoosh" | "ding" | "fanfare" | "pop";
+
+/** Últimos segundos do tempo de resposta com tique-taque. */
+export const TICK_LAST_SECS = 10;
+
+/**
+ * Diz que sons tocar a cada momento (espelho de `QuizCues` do interactive.rs: mudou um, mude o
+ * outro). Chame a cada 100 ms enquanto o quiz está no ar. `visible`: o interativo aparece no
+ * telão (logo, fundo e preto o cobrem).
+ */
+export class QuizCues {
+  private seen = false;
+  private question: number | null = null;
+  private reveal = false;
+  private ranking = false;
+  private feedAt = 0;
+  private beat: string | null = null;
+  /** A próxima batida é o taque: o relógio sempre alterna; cada pergunta começa no tique. */
+  private tock = false;
+
+  update(it: Interactive, visible: boolean, now: number): Cue[] {
+    const q = it.quiz;
+    if (!q || it.showing !== "quiz" || !visible) {
+      Object.assign(this, { seen: false, question: null, reveal: false, ranking: false, feedAt: 0, beat: null, tock: false });
+      return [];
+    }
+    const question = !q.lobby && !q.ranking ? q.started_ms : null;
+    const feed = q.feed ?? [];
+    const feedAt = feed.length ? feed[feed.length - 1].at_ms : 0;
+    let beat: [number, number, number] | null = null;
+    if (q.step) {
+      if (!q.lobby && !q.ranking) {
+        const n = Math.ceil(Math.max(0, q.step.at_ms - now) / 1000);
+        if (n >= 1) beat = [1, q.step.at_ms, n];
+      }
+    } else if (question !== null && !q.reveal) {
+      const n = Math.ceil(Math.max(0, q.started_ms + q.def.seconds * 1000 - now) / 1000);
+      if (n >= 1 && n <= TICK_LAST_SECS) beat = [0, q.started_ms, n];
+    }
+    const out: Cue[] = [];
+    let tock = this.tock;
+    if (this.seen) {
+      if (question !== null && question !== this.question) {
+        out.push("whoosh");
+        tock = false;
+      } else if (q.reveal && !this.reveal && question !== null) out.push("ding");
+      if (q.ranking && !this.ranking && q.index + 1 >= q.def.questions.length) out.push("fanfare");
+      if (q.lobby && feed.some((p) => p.joined && p.at_ms > this.feedAt)) out.push("pop");
+      if (beat && beat.join() !== this.beat) {
+        out.push(tock ? "tock" : "tick");
+        tock = !tock;
+      }
+    }
+    Object.assign(this, { seen: true, question, reveal: q.reveal, ranking: q.ranking, feedAt, beat: beat ? beat.join() : null, tock });
+    return out;
+  }
 }

@@ -65,6 +65,12 @@ export type GeneralSettings = {
   debug_mode: boolean;
   /** Por onde sai o som (`name` de um `AudioDevice`); null = o padrão do sistema. */
   audio_device: string | null;
+  /** Quiz pelo celular pela internet (link público ao começar). Desligado = só a rede local. */
+  quiz_public: boolean;
+  /** Sons do quiz no telão. */
+  quiz_sound: boolean;
+  /** Volume dos sons do quiz, 0 a 100. */
+  quiz_volume: number;
 };
 
 // Espelho de crates/lumen-core/src/style.rs e settings.rs (padrões em settings.ts).

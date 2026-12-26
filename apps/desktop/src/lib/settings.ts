@@ -94,6 +94,9 @@ export const DEFAULT_GENERAL: GeneralSettings = {
   log_level: "normal",
   debug_mode: false,
   audio_device: null,
+  quiz_public: true,
+  quiz_sound: true,
+  quiz_volume: 80,
 };
 
 /** Completa configurações que vieram sem os campos novos (demonstração, versão antiga). */
@@ -193,6 +196,8 @@ export const SEARCH: { page: PageId; label: string; words?: string }[] = [
   { page: "general", label: "Tirar a contagem do telão quando zerar", words: "contagem regressiva cronômetro zero acabou sair sozinha interativo" },
   { page: "media", label: "Saída de som", words: "áudio alto-falante caixa hdmi placa mesa fone volume música" },
   { page: "media", label: "Testar o som", words: "áudio bipe alto-falante" },
+  { page: "media", label: "Sons do quiz", words: "áudio tique-taque relógio contagem volume efeitos interativos" },
+  { page: "general", label: "Entrada no quiz", words: "link público internet 4g rede local wi-fi qr celular interativos" },
   { page: "general", label: "Modo de depuração", words: "debug erro bug problema log registro detalhado" },
   { page: "general", label: "Gerar relatório de erro", words: "bug problema relatar enviar suporte log" },
   { page: "general", label: "Refazer o assistente inicial", words: "configuração inicial" },

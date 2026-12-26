@@ -4,17 +4,21 @@
 //! dois players da libmpv sem imagem, no aparelho escolhido. O telão nativo
 //! toca o som do próprio vídeo (fica junto da imagem), no mesmo aparelho.
 //! Sem libmpv, tudo continua com a interface (`AudioPlayer.svelte`).
+//!
+//! Os sons do quiz (tique-taque, passagem, plim, fanfarra, pop: `lumen_core::interactive::QuizCues`
+//! diz quando) também saem daqui, no mesmo aparelho; sem libmpv, `quizsound.svelte.ts`.
 
-use std::path::Path;
+use std::path::{Path, PathBuf};
 use std::sync::atomic::{AtomicBool, Ordering};
 use std::sync::mpsc::{self, Receiver, RecvTimeoutError, Sender};
 use std::sync::{Arc, Mutex};
 use std::time::Duration;
 
+use lumen_core::interactive::{Cue, QuizCues, Showing};
 use lumen_core::model::{FooterKind, Layer, LiveState, MediaRef, OutputMode};
 use lumen_core::MediaKind;
 use lumen_render::mpv::Api;
-use lumen_render::sound::{test_tone, AudioDevice, Track};
+use lumen_render::sound::{test_tone, AudioDevice, Effects, Track};
 use serde::Serialize;
 use tauri::{AppHandle, Manager};
 
@@ -23,6 +27,8 @@ use crate::AppState;
 enum Msg {
     State(Box<LiveState>),
     Device(Option<String>),
+    /// Sons do quiz ligados e o volume (Configurações gerais).
+    Quiz(bool, u8),
     Test,
     Devices(Sender<Vec<AudioDevice>>),
 }
@@ -45,7 +51,9 @@ pub fn start(app: &AppHandle) {
         tracing::info!("sem libmpv: a música toca pela janela do operador");
         return;
     };
-    let device = crate::load_general(&app.state::<AppState>().engine.db()).audio_device;
+    let general = crate::load_general(&app.state::<AppState>().engine.db());
+    let device = general.audio_device;
+    let quiz = (general.quiz_sound, general.quiz_volume);
     let (tx, rx) = mpsc::channel();
     let sound = app.state::<Sound>();
     sound.available.store(true, Ordering::Relaxed);
@@ -53,7 +61,7 @@ pub fn start(app: &AppHandle) {
         *t = Some(tx.clone());
     }
     let app2 = app.clone();
-    let spawned = std::thread::Builder::new().name("som".into()).spawn(move || run(app2, api, device, rx));
+    let spawned = std::thread::Builder::new().name("som".into()).spawn(move || run(app2, api, device, quiz, rx));
     if let Err(e) = spawned {
         tracing::warn!("som: {e}");
         sound.available.store(false, Ordering::Relaxed);
@@ -74,7 +82,40 @@ pub fn set_device(app: &AppHandle, device: Option<String>) {
     app.state::<Sound>().send(Msg::Device(device));
 }
 
-fn run(app: AppHandle, api: Arc<Api>, mut device: Option<String>, rx: Receiver<Msg>) {
+/// Sons do quiz ligados ou não, e o volume.
+pub fn set_quiz(app: &AppHandle, on: bool, volume: u8) {
+    app.state::<Sound>().send(Msg::Quiz(on, volume));
+}
+
+/// Os sons do quiz (`scripts/sons-quiz.py`), os mesmos que a interface usa.
+const QUIZ_SOUNDS: [(Cue, &str, &[u8]); 6] = [
+    (Cue::Tick, "tique.wav", include_bytes!("../../src/lib/assets/sons/tique.wav")),
+    (Cue::Tock, "taque.wav", include_bytes!("../../src/lib/assets/sons/taque.wav")),
+    (Cue::Whoosh, "passagem.wav", include_bytes!("../../src/lib/assets/sons/passagem.wav")),
+    (Cue::Ding, "plim.wav", include_bytes!("../../src/lib/assets/sons/plim.wav")),
+    (Cue::Fanfare, "fanfarra.wav", include_bytes!("../../src/lib/assets/sons/fanfarra.wav")),
+    (Cue::Pop, "entrou.wav", include_bytes!("../../src/lib/assets/sons/entrou.wav")),
+];
+
+/// A libmpv toca de um arquivo: grava os sons do quiz na pasta de cache (só se mudaram).
+fn quiz_files(app: &AppHandle) -> Option<Vec<(Cue, String)>> {
+    let dir: PathBuf = app.path().app_cache_dir().ok()?.join("sons-quiz");
+    std::fs::create_dir_all(&dir).ok()?;
+    let mut out = Vec::new();
+    for (cue, name, bytes) in QUIZ_SOUNDS {
+        let path = dir.join(name);
+        if std::fs::read(&path).ok().as_deref() != Some(bytes) {
+            if let Err(e) = std::fs::write(&path, bytes) {
+                tracing::warn!("sons do quiz: {e}");
+                return None;
+            }
+        }
+        out.push((cue, path.to_string_lossy().into_owned()));
+    }
+    Some(out)
+}
+
+fn run(app: AppHandle, api: Arc<Api>, mut device: Option<String>, mut quiz: (bool, u8), rx: Receiver<Msg>) {
     let tracks = Track::new(api.clone(), device.as_deref()).and_then(|m| Ok((m, Track::new(api.clone(), device.as_deref())?)));
     let (mut music, mut video) = match tracks {
         Ok(t) => t,
@@ -99,16 +140,28 @@ fn run(app: AppHandle, api: Arc<Api>, mut device: Option<String>, rx: Receiver<M
     }
     let media_dir = crate::media::media_dir(&app).unwrap_or_default();
     let mut st = app.state::<AppState>().engine.snapshot();
+    // Sons do quiz: os players abrem quando o quiz aparece pela primeira vez (quem não usa o quiz
+    // não fica com seis players parados). Sem eles, o quiz fica mudo.
+    let mut files: Vec<(Cue, String)> = Vec::new();
+    let mut effects: Option<Effects> = None;
+    let mut effects_tried = false;
+    let mut cues = QuizCues::default();
     // Quem toca o som do vídeo, para anotar só quando muda.
     let mut here_was = false;
     loop {
-        match rx.recv_timeout(Duration::from_millis(400)) {
+        // Com o quiz no ar, olha mais vezes (o tique-taque bate a cada segundo, na hora).
+        let wait = if st.interactive.showing == Some(Showing::Quiz) { 100 } else { 400 };
+        match rx.recv_timeout(Duration::from_millis(wait)) {
             Ok(Msg::State(s)) => st = *s,
+            Ok(Msg::Quiz(on, volume)) => quiz = (on, volume),
             Ok(Msg::Device(d)) => {
                 if d != device {
                     tracing::debug!(target: "lumen::som", "aparelho de som: {}", d.as_deref().unwrap_or("padrão do sistema"));
                     music.set_device(d.as_deref());
                     video.set_device(d.as_deref());
+                    if let Some(fx) = &mut effects {
+                        fx.set_device(d.as_deref());
+                    }
                     device = d;
                 }
             }
@@ -127,6 +180,30 @@ fn run(app: AppHandle, api: Arc<Api>, mut device: Option<String>, rx: Receiver<M
             Err(RecvTimeoutError::Disconnected) => return,
         }
         let now = lumen_core::engine::now_ms();
+        // O interativo aparece no telão (logo, fundo e preto o cobrem).
+        let visible = matches!(st.mode, OutputMode::Normal | OutputMode::Clear);
+        let due = cues.update(&st.interactive, visible, now);
+        if !effects_tried && st.interactive.showing == Some(Showing::Quiz) {
+            effects_tried = true;
+            files = quiz_files(&app).unwrap_or_default();
+            let paths: Vec<String> = files.iter().map(|(_, p)| p.clone()).collect();
+            match Effects::new(api.clone(), device.as_deref(), &paths) {
+                Ok(e) if !paths.is_empty() => effects = Some(e),
+                Ok(_) => {}
+                Err(e) => tracing::warn!("sons do quiz: {e}"),
+            }
+        }
+        if let Some(fx) = &mut effects {
+            for cue in due {
+                tracing::debug!(target: "lumen::som", "som do quiz: {cue:?}");
+                if let (true, 1..) = quiz {
+                    if let Some(i) = files.iter().position(|(c, _)| *c == cue) {
+                        fx.play(i, quiz.1);
+                    }
+                }
+            }
+            fx.drain();
+        }
         match &st.live_audio {
             Some(a) => music.follow(&path(&media_dir, a), a.looped, &st.audio_playback, a.duration_ms, now),
             None => music.stop(),

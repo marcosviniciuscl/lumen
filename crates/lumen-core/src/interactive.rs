@@ -68,7 +68,7 @@ pub struct QuizDef {
 }
 
 fn secs() -> u32 {
-    20
+    40
 }
 
 fn reveal_secs() -> u32 {
@@ -76,7 +76,7 @@ fn reveal_secs() -> u32 {
 }
 
 fn next_secs() -> u32 {
-    8
+    10
 }
 
 /// Próximo passo do automático do quiz.
@@ -495,6 +495,97 @@ impl Interactive {
     }
 }
 
+/// Sons do quiz no telão. Quem toca é o `src-tauri/src/sound.rs` (no aparelho de som escolhido);
+/// sem libmpv, a interface. Os arquivos ficam em `apps/desktop/src/lib/assets/sons/`
+/// (`scripts/sons-quiz.py`).
+#[derive(Debug, Clone, Copy, PartialEq, Eq, Serialize, Deserialize)]
+#[serde(rename_all = "snake_case")]
+pub enum Cue {
+    /// Relógio, uma batida por segundo (alterna com `Tock`): contagens do automático e os
+    /// últimos segundos do tempo de resposta.
+    Tick,
+    Tock,
+    /// Entrou a próxima pergunta.
+    Whoosh,
+    /// A resposta certa apareceu.
+    Ding,
+    /// Ranking final.
+    Fanfare,
+    /// Alguém entrou na sala de espera.
+    Pop,
+}
+
+/// Últimos segundos do tempo de resposta com tique-taque.
+pub const TICK_LAST_SECS: u64 = 10;
+
+/// Acompanha o quiz no telão e diz que sons tocar. Chame a cada estado e de 100 em 100 ms
+/// enquanto o quiz está no ar. Espelho em TypeScript: `QuizCues` em `interactive.ts`.
+#[derive(Debug, Default, Clone)]
+pub struct QuizCues {
+    /// Já viu o quiz no telão: a primeira olhada só anota (nada do que já estava toca).
+    seen: bool,
+    /// Pergunta à mostra (`started_ms`); `None` na sala de espera e no ranking.
+    question: Option<u64>,
+    reveal: bool,
+    ranking: bool,
+    /// Hora do último que entrou ou saiu já visto.
+    feed_at: u64,
+    /// Última batida do relógio: (contagem do automático = 1 ou tempo de resposta = 0, a que
+    /// contagem pertence, o número).
+    beat: Option<(u8, u64, u64)>,
+    /// A próxima batida é o taque: o relógio sempre alterna (o voto que chega no meio da
+    /// contagem não dá dois tiques seguidos). Cada pergunta começa no tique.
+    tock: bool,
+}
+
+impl QuizCues {
+    /// `visible`: o interativo aparece no telão (não está escondido por logo, fundo ou preto).
+    pub fn update(&mut self, it: &Interactive, visible: bool, now: u64) -> Vec<Cue> {
+        let q = match (&it.quiz, it.showing, visible) {
+            (Some(q), Some(Showing::Quiz), true) => q,
+            _ => {
+                *self = Self::default();
+                return Vec::new();
+            }
+        };
+        let question = (!q.lobby && !q.ranking).then_some(q.started_ms);
+        let feed_at = q.feed.last().map_or(0, |p| p.at_ms);
+        let beat = match q.step {
+            Some(s) if !q.lobby && !q.ranking => {
+                let n = s.at_ms.saturating_sub(now).div_ceil(1000);
+                (n >= 1).then_some((1, s.at_ms, n))
+            }
+            None if question.is_some() && !q.reveal => {
+                let n = q.ends_ms().saturating_sub(now).div_ceil(1000);
+                (1..=TICK_LAST_SECS).contains(&n).then_some((0, q.started_ms, n))
+            }
+            _ => None,
+        };
+        let mut out = Vec::new();
+        let mut tock = self.tock;
+        if self.seen {
+            if question.is_some() && question != self.question {
+                out.push(Cue::Whoosh);
+                tock = false;
+            } else if q.reveal && !self.reveal && question.is_some() {
+                out.push(Cue::Ding);
+            }
+            if q.ranking && !self.ranking && q.index + 1 >= q.def.questions.len() {
+                out.push(Cue::Fanfare);
+            }
+            if q.lobby && q.feed.iter().any(|p| p.joined && p.at_ms > self.feed_at) {
+                out.push(Cue::Pop);
+            }
+            if beat.is_some() && beat != self.beat {
+                out.push(if tock { Cue::Tock } else { Cue::Tick });
+                tock = !tock;
+            }
+        }
+        *self = Self { seen: true, question, reveal: q.reveal, ranking: q.ranking, feed_at, beat, tock };
+        out
+    }
+}
+
 #[cfg(test)]
 mod tests {
     use super::*;
@@ -607,7 +698,46 @@ mod tests {
         assert!(q(&it).feed.is_empty() && q(&it).scores.is_empty());
         // Quiz salvo antes dos campos novos continua abrindo.
         let old: QuizDef = serde_json::from_str(r#"{"title":"x","questions":[]}"#).unwrap();
-        assert_eq!((old.auto, old.reveal_after, old.next_after), (false, 3, 8));
+        assert_eq!((old.seconds, old.auto, old.reveal_after, old.next_after), (40, false, 3, 10));
+    }
+
+    #[test]
+    fn quiz_sounds_follow_the_screen() {
+        use InteractiveCommand as C;
+        let mut it = Interactive::default();
+        let mut cues = QuizCues::default();
+        it.apply(C::QuizLoad { quiz: QuizDef { auto: true, seconds: 40, ..quiz() } }, 0).unwrap();
+        assert!(cues.update(&it, true, 0).is_empty(), "a primeira olhada só anota");
+        // Alguém entrou na sala de espera: pop (uma vez).
+        it.apply(C::QuizPresence { online: [("ana".to_string(), "Ana".to_string())].into() }, 100).unwrap();
+        assert_eq!(cues.update(&it, true, 100), vec![Cue::Pop]);
+        assert!(cues.update(&it, true, 200).is_empty());
+        // Começou: passagem. Com tempo sobrando, o relógio fica quieto.
+        it.apply(C::QuizNext, 1000).unwrap();
+        assert_eq!(cues.update(&it, true, 1000), vec![Cue::Whoosh]);
+        assert!(cues.update(&it, true, 20_000).is_empty());
+        // Últimos 10 s: uma batida por segundo, tique e taque.
+        assert_eq!(cues.update(&it, true, 31_001), vec![Cue::Tick]);
+        assert!(cues.update(&it, true, 31_500).is_empty(), "o mesmo segundo não bate duas vezes");
+        assert_eq!(cues.update(&it, true, 32_001), vec![Cue::Tock]);
+        // Todos responderam: "Resposta em 3" bate 3, 2, 1 (sem perder a vez do tique), e a
+        // resposta aparece com o plim.
+        it.apply(C::QuizVote { voter: "ana".into(), name: "Ana".into(), option: 1 }, 32_500).unwrap();
+        it.apply(C::QuizTick, 32_600).unwrap();
+        assert_eq!(cues.update(&it, true, 32_600), vec![Cue::Tick]);
+        assert_eq!(cues.update(&it, true, 33_700), vec![Cue::Tock]);
+        assert_eq!(cues.update(&it, true, 34_700), vec![Cue::Tick]);
+        it.apply(C::QuizTick, 35_600).unwrap();
+        assert_eq!(cues.update(&it, true, 35_600), vec![Cue::Ding, Cue::Tock], "plim e a contagem da próxima (10)");
+        // Última pergunta, depois o ranking final com a fanfarra.
+        it.apply(C::QuizNext, 40_000).unwrap();
+        assert_eq!(cues.update(&it, true, 40_000), vec![Cue::Whoosh]);
+        it.apply(C::QuizNext, 41_000).unwrap();
+        assert_eq!(cues.update(&it, true, 41_000), vec![Cue::Fanfare]);
+        // Telão escondido (logo, preto): nada toca; ao voltar, só anota de novo.
+        assert!(cues.update(&it, false, 42_000).is_empty());
+        it.apply(C::QuizGoto { index: 0 }, 43_000).unwrap();
+        assert!(cues.update(&it, true, 43_000).is_empty());
     }
 
     #[test]

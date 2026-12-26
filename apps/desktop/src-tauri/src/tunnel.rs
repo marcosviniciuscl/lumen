@@ -94,11 +94,20 @@ pub fn status(app: &AppHandle) -> Status {
     app.try_state::<Tunnel>().and_then(|t| t.0.lock().ok().map(|i| i.status.clone())).unwrap_or_else(Status::off)
 }
 
-/// Endereço da página do quiz para o QR: o público, se ligado; senão o da rede local.
+/// O link público está sendo criado: os telões mostram "Preparando o link…" no lugar do QR
+/// (ninguém lê o QR da rede local, que logo vai trocar).
+pub fn preparing(app: &AppHandle) -> bool {
+    status(app).state == "starting"
+}
+
+/// Endereço da página do quiz para o QR: o público, se ligado; senão o da rede local (nenhum
+/// enquanto o público está sendo criado).
 pub fn quiz_url(app: &AppHandle) -> Option<String> {
     let s = status(app);
-    if let (Some(url), "on") = (s.url, s.state) {
-        return Some(url);
+    match (s.url, s.state) {
+        (Some(url), "on") => return Some(url),
+        (_, "starting") => return None,
+        _ => {}
     }
     let st = app.state::<AppState>();
     let port = st.server.lock().ok().as_deref().and_then(|s| s.as_ref()).filter(|h| !h.addr.ip().is_loopback()).map(|h| h.addr.port());
@@ -118,6 +127,7 @@ fn publish(app: &AppHandle, run: u64, status: Status) {
     let url = (status.state == "on").then(|| status.url.clone()).flatten();
     if let Some(h) = app.state::<AppState>().server.lock().ok().as_deref().and_then(|s| s.as_ref()) {
         h.set_quiz_public_url(url);
+        h.set_quiz_preparing(status.state == "starting");
     }
     crate::native::refresh(app);
     let _ = app.emit("quiz_tunnel", &status);
@@ -151,13 +161,21 @@ pub fn start(app: &AppHandle) -> Result<Status, String> {
         if status(&app3).state == "starting" && current(&app3, run) {
             let Some(run) = bump(&app3) else { return };
             kill(&app3);
-            publish(&app3, run, Status::error(NO_NET));
+            fail(&app3, run, NO_NET);
         }
     });
     Ok(status(app))
 }
 
 const NO_NET: &str = "Não deu para criar o link público. Confira a internet deste computador.";
+
+/// Não ligou: o QR volta ao da rede local e o sino avisa (no começo do quiz ninguém está
+/// olhando o botão).
+fn fail(app: &AppHandle, run: u64, msg: &str) {
+    publish(app, run, Status::error(msg));
+    let body = format!("{msg} O QR do telão é o da rede local: só entra quem está no mesmo Wi-Fi deste computador.");
+    notices::add(app, Level::Warn, "quiz", "Não deu para criar o link público do quiz", &body, true);
+}
 
 /// Novo número: a linha de leitura do túnel que vai fechar não mexe mais no estado.
 fn bump(app: &AppHandle) -> Option<u64> {
@@ -193,7 +211,7 @@ fn run_tunnel(app: &AppHandle, run: u64, target: SocketAddr) {
         Err(e) => {
             tracing::warn!("link público: o cloudflared não abriu: {e}");
             let msg = if e.kind() == std::io::ErrorKind::NotFound { "O programa do link público (cloudflared) não veio junto." } else { "O programa do link público não abriu." };
-            publish(app, run, Status::error(msg));
+            fail(app, run, msg);
             return;
         }
     };
@@ -237,8 +255,10 @@ fn run_tunnel(app: &AppHandle, run: u64, target: SocketAddr) {
         }
         if status(app).state != "off" {
             tracing::warn!("link público: o cloudflared fechou");
-            publish(app, run, Status::error(if on { "O link público caiu. Crie de novo (o endereço muda)." } else { NO_NET }));
-            if on {
+            if !on {
+                fail(app, run, NO_NET);
+            } else {
+                publish(app, run, Status::error("O link público caiu. Crie de novo (o endereço muda)."));
                 notices::add(app, Level::Warn, "quiz", "O link público do quiz caiu", "Crie de novo na tela Interativos: o endereço e o QR mudam.", true);
             }
         }

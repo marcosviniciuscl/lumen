@@ -8,6 +8,8 @@ class QuizLink {
   qr = $state<string | null>(null);
   url = $state<string | null>(null);
   tunnel = $state<TunnelStatus>({ state: "off", url: null, error: null });
+  /** Numa tela pela rede: o servidor disse que o link público está sendo criado. */
+  private netPreparing = $state(false);
   private loaded = false;
   private watching = false;
 
@@ -17,9 +19,18 @@ class QuizLink {
     } else if (inNet) {
       fetch("/quiz/link", { cache: "no-store" })
         .then((r) => r.json())
-        .then((l: { url: string; qr: string | null }) => { this.url = l.url; this.qr = l.qr; })
+        .then((l: { url: string | null; qr: string | null; preparing?: boolean }) => {
+          this.url = l.url;
+          this.qr = l.qr;
+          this.netPreparing = !!l.preparing;
+        })
         .catch(() => (this.loaded = false));
     }
+  }
+
+  /** O link público está sendo criado: a sala de espera mostra "Preparando o link…" no lugar do QR. */
+  get preparing() {
+    return inTauri ? this.tunnel.state === "starting" : this.netPreparing;
   }
 
   load() {
@@ -34,7 +45,11 @@ class QuizLink {
         this.tunnel = s;
         this.fetch();
       });
-    } else if (inNet) setInterval(() => this.fetch(), 15_000);
+    } else if (inNet) {
+      // Enquanto o link público é criado, confere a cada 2 s (o QR troca logo).
+      const again = () => setTimeout(() => { this.fetch(); again(); }, this.netPreparing ? 2_000 : 15_000);
+      again();
+    }
   }
 
   /** Liga ou desliga o link público. */

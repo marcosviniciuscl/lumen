@@ -71,6 +71,39 @@ interativos, celular) e depois a correção do que apareceu. Feito:
     abaixo); **falta conferir no aparelho** se parou.
   - `ShowCamera` continua tirando o texto do ar (regra antiga, mantida).
 
+## Quiz: link público por padrão, tempos novos e sons (26/12/2026)
+
+Pedido do usuário: link público por padrão (quase ninguém está na mesma rede), mas com a opção
+local; 40 s para responder (manual e automático) e 10 s para a próxima; sons na tela do quiz
+(relógio nas contagens, algo de "passagem" para a próxima). Ele aprovou também os extras: tique
+nos últimos 10 s, plim na resposta, fanfarra no ranking e um "pop" quando alguém entra.
+
+- **Link público por padrão:** "Entrada pelo celular" (no editor do quiz e em Configurações ›
+  Geral, `general.quiz_public`): Pela internet (padrão) ou Só na rede local. Pela internet,
+  "Começar quiz" cria o link sozinho; enquanto isso o telão mostra "Preparando o link…" no lugar
+  do QR; se não der em 40 s, o QR fica o da rede local e o sino avisa. O link fica ligado até
+  desligar ou fechar o Lumen. Só na rede local desliga um link ligado ao começar.
+- **Tempos:** 40 s para responder e "Próxima em" 10 s ("Resposta em" continua 3 s). O rascunho
+  antigo com 20 s / 8 s passa para os novos uma vez (`DRAFT_V`).
+- **Sons** (arte própria, `scripts/sons-quiz.py`; tique, taque, passagem, plim, fanfarra, entrou):
+  saem do computador, no aparelho de som escolhido, mesmo sem telão aberto; os celulares ficam
+  mudos. Botão de som no painel do quiz e "Som" (Ligado/Desligado + volume) no editor e em
+  Configurações › Vídeos e imagens, ligado por padrão. Só tocam com o quiz à mostra (logo, fundo
+  ou preto calam).
+- **Conferido no `tauri dev`** (dados de teste, telão nativo no HDMI, saída de som num aparelho
+  virtual do PipeWire **gravada**, já que daqui não dá para ouvir): "Preparando o link…" e, ~6 s
+  depois, o QR público, no telão nativo e no web; 2 celulares simulados (pop a cada entrada); quiz
+  automático de 2 perguntas do começo ao fim. Os 23 sons anotados no registro estavam todos na
+  gravação, cada um ~0,2 s depois (0,08 s é o respiro do começo dos arquivos), com o relógio
+  firme (batidas a cada 0,98–1,005 s).
+- **Achado no teste e corrigido:** os efeitos tocavam uma vez e emudeciam (a libmpv pausa no fim
+  do arquivo e reabrir a cada batida atrasava até 1 s e engolia o começo). Agora há um player por
+  som, sempre aberto, e a pausa só sai depois de voltar ao começo. O relógio também dava dois
+  "tique" seguidos quando o voto chegava no meio da contagem: agora sempre alterna.
+- **Falta conferir:** ouvir os sons em caixas de som de verdade (volume e gosto: o usuário pode
+  pedir outros); no Windows; sem libmpv (a interface toca, `QuizSound.svelte`; conferido só na
+  demonstração do navegador).
+
 ## Quiz: sala de espera, automático, banco de perguntas e link público (26/12/2026)
 
 Pedido do usuário: tela de antes de começar com quantos estão conectados, quem entrou e saiu e o

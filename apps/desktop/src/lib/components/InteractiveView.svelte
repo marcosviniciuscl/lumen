@@ -107,13 +107,17 @@
             {#if quizLink.url}<code>{quizLink.url}</code>{/if}
             <p class="muted small">
               {#if quizLink.tunnel.state === "on"}Sem app e de qualquer lugar com internet: é o link público.
-              {:else}Sem app: funciona no navegador do celular, na mesma rede Wi-Fi.{/if}
-              {#if !quizLink.url}Ligue o controle pelo celular em Configurações para gerar o endereço.{/if}</p>
+              {:else if quizLink.preparing}Criando o link público: o QR aparece em alguns segundos.
+              {:else}Sem app: funciona no navegador do celular, na mesma rede Wi-Fi.
+                {#if !quizLink.url}Ligue o controle pelo celular em Configurações para gerar o endereço.{/if}{/if}</p>
           </div>
         </div>
         <div class="pub">
           <div class="pubh"><Icon name="globe" size={18} /><b>Link público</b>{#if quizLink.tunnel.state === "on"}<em>ligado</em>{/if}</div>
-          <p class="muted small">Para quem está no 4G, fora do Wi-Fi. Usa a internet deste computador e o endereço muda a cada vez que liga.
+          <p class="muted small">
+            {live.general?.quiz_public === false
+              ? "O quiz está só na rede local (Configurações › Geral). Ligue aqui para quem está no 4G."
+              : "Liga sozinho ao começar o quiz, para quem está no 4G ou em outro Wi-Fi. O endereço muda a cada vez que liga."}
             Pela internet só abre a página do quiz.</p>
           {#if quizLink.tunnel.state === "error"}<p class="err small">{quizLink.tunnel.error}</p>{/if}
           <button class={{ on: quizLink.tunnel.state === "on" }} disabled={quizLink.tunnel.state === "starting"}

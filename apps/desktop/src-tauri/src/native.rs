@@ -116,6 +116,7 @@ fn settings_for(app: &AppHandle, cfg: &OutputConfig) -> Settings {
         audible: cfg.id == "main",
         audio_device: general.audio_device,
         quiz_url,
+        quiz_preparing: crate::tunnel::preparing(app),
         dpi: 1.0,
         fps: perf.output_fps,
         end_hold: general.video_end_hold,

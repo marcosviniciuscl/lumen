@@ -217,7 +217,7 @@ data class Countdown(val endsMs: Long, val title: String = "")
 data class QuizQuestion(val text: String, val options: List<String> = emptyList(), val correct: Int = 0)
 
 @Serializable
-data class QuizDef(val title: String, val questions: List<QuizQuestion> = emptyList(), val seconds: Int = 20)
+data class QuizDef(val title: String, val questions: List<QuizQuestion> = emptyList(), val seconds: Int = 40)
 
 @Serializable
 data class QuizState(val def: QuizDef, val index: Int = 0, val reveal: Boolean = false, val ranking: Boolean = false, val names: Map<String, String> = emptyMap())

@@ -290,6 +290,7 @@ async fn set_general(app: AppHandle, settings: GeneralSettings) -> CmdResult<()>
     config::set_interface(settings.network.interface.clone());
     awake::apply(&app, &settings);
     sound::set_device(&app, settings.audio_device.clone());
+    sound::set_quiz(&app, settings.quiz_sound, settings.quiz_volume);
     if before.audio_device != settings.audio_device {
         browser::audio_changed(&app);
     }
