@@ -239,7 +239,7 @@ scripts/versao.sh       Muda a versão em todos os arquivos (`correcao`, `novida
   | `QuickSearch` | busca geral do Ctrl+K: Bíblia, músicas, mídia, apresentações, cenas, ações, configurações, telas | — |
   | `PresentationsView`, `ImportView` | Mídia › Apresentações: lista e painel de importar | 09 |
   | `ScenesView`, `SceneEditor` | cenas; "Adicionar fonte" abre os tipos e a janela de configurar (`AddSource`); `AudioMixer` embaixo (vídeo, música e páginas) | 14, 15 |
-  | `InteractiveView` | interativos (o quiz fica em `QuizPanel`: 10 modelos e o banco de 160 perguntas de `src/lib/quizbank.ts`, quiz rápido sorteado, Manual/Automático, sala de espera) | 10 (a sala de espera não tem prancha; segue o estilo da 10) |
+  | `InteractiveView` | interativos, **uma coisa por vez** (pedido do usuário; a prancha mostra tudo junto): os três cartões à esquerda, as opções do escolhido no meio, a prévia à direita (no quiz, também QR e link público); abre no que está no telão, senão nenhum escolhido (o quiz fica em `QuizPanel`: 10 modelos e o banco de 160 perguntas de `src/lib/quizbank.ts`, quiz rápido sorteado, Manual/Automático, sala de espera) | 10 (a sala de espera não tem prancha; segue o estilo da 10) |
   | `TransmissionView` | transmissão | 08 |
   | `PluginsView` | plugins | 04 |
   | `ScreensView` | telas e saídas | — |

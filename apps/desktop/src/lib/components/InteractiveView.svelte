@@ -1,17 +1,43 @@
 <script lang="ts">
   // Interativos (prancha 10): contagem regressiva, quiz bíblico com votação
-  // pelo celular (QR, sem app) e sorteio.
+  // pelo celular (QR, sem app) e sorteio. Uma coisa por vez (pedido do usuário; a prancha
+  // mostra tudo junto): à esquerda os três cartões, no meio as opções do escolhido e à direita a
+  // prévia (no quiz, também o QR e o link público). Abre no que está no telão; sem nada no
+  // telão, nenhum vem escolhido.
   import { live } from "../live.svelte";
-  import { fmtClock, type Interactive, type Showing } from "../interactive";
+  import { countdownLeft, fmtClock, type Interactive, type Showing } from "../interactive";
   import { quizLink } from "../quizlink.svelte";
+  import { ticker } from "../time.svelte";
+  import { untrack } from "svelte";
   import Icon from "./Icon.svelte";
   import SlideView from "./SlideView.svelte";
   import QuizPanel from "./QuizPanel.svelte";
 
   const s = $derived(live.state);
   const it = $derived(s?.interactive);
-  let tab = $state<Showing>("quiz");
+  let tab = $state<Showing | null>(live.state?.interactive.showing ?? null);
+  // Enquanto a pessoa não escolheu: o estado chegou depois, ou algo foi ao telão por outra tela.
+  let chosen = false;
+  $effect(() => {
+    const w = live.state?.interactive.showing;
+    if (!chosen && w && untrack(() => tab) === null) tab = w;
+  });
+  const choose = (id: Showing) => {
+    chosen = true;
+    tab = id;
+  };
   $effect(() => quizLink.load());
+  const clock = ticker(500);
+  const KINDS: [Showing, string, string, string][] = [
+    ["countdown", "clock", "Contagem regressiva", "Antes do culto, com título e horário"],
+    ["quiz", "help", "Quiz bíblico", "Perguntas com votação pelo celular (QR)"],
+    ["raffle", "gift", "Sorteio", "Nomes ou números"],
+  ];
+  /** Selo do cartão que está no telão (a contagem diz quanto falta). */
+  function onAir(id: Showing) {
+    if (it?.showing !== id) return "";
+    return id === "countdown" && it.countdown ? `no telão · ${fmtClock(countdownLeft(it.countdown, clock.now))}` : "no telão";
+  }
 
   // ---- Contagem ----
   let minutes = $state(10);
@@ -53,88 +79,100 @@
   </div>
 
   {#if s && it}
-    <div class="grid">
+    <div class={["grid", { "g-none": !tab }]}>
       <div class="col">
-        {#each [["countdown", "clock", "Contagem regressiva", "Antes do culto, com título e horário"], ["quiz", "help", "Quiz bíblico", "Perguntas com votação pelo celular (QR)"], ["raffle", "gift", "Sorteio", "Nomes ou números"]] as [id, icon, title, sub]}
-          <button class={["kind", `k-${id}`, { on: tab === id }]} onclick={() => (tab = id as Showing)}>
+        {#each KINDS as [id, icon, title, sub]}
+          <button class={["kind", `k-${id}`, { on: tab === id }]} onclick={() => choose(id)}>
             <span class="ki"><Icon name={icon} size={22} /></span>
-            <span class="kt"><b>{title}</b><small>{sub}</small>{#if it.showing === id}<em>no telão</em>{/if}</span>
+            <span class="kt"><b>{title}</b><small>{sub}</small>{#if onAir(id)}<em>{onAir(id)}</em>{/if}</span>
           </button>
         {/each}
+      </div>
 
-        <div class="box">
-          <span class="label">Contagem — config. rápida</span>
-          <label class="line"><span>Até o início</span>
-            <span class="cdv"><input type="number" min="1" max="600" bind:value={minutes} /> min</span>
-            <b class="big">{fmtClock(minutes * 60000)}</b>
-          </label>
-          <label class="prop">Título<input bind:value={cdTitle} maxlength="80" /></label>
-          <label class="prop">Linha de baixo<input bind:value={cdSub} maxlength="80" placeholder="Ex.: Hoje 19h · Culto de jovens" /></label>
-          <div class="btns">
-            <button class="primary" onclick={startCountdown}><Icon name="play" size={14} /> {it.countdown ? "Recomeçar" : "Começar"}</button>
-            {#if it.countdown && it.showing !== "countdown"}<button onclick={() => show("countdown")}>Mostrar de novo</button>{/if}
+      {#if !tab}
+        <div class="pick-hint">
+          <Icon name="play" size={22} />
+          <b>Escolha contagem, quiz ou sorteio</b>
+          <p class="muted">As opções de cada um aparecem aqui.</p>
+        </div>
+      {:else if tab === "countdown"}
+        <div class="col">
+          <div class="box">
+            <span class="label">Contagem regressiva</span>
+            <label class="line"><span>Até o início</span>
+              <span class="cdv"><input type="number" min="1" max="600" bind:value={minutes} /> min</span>
+              <b class="big">{fmtClock(minutes * 60000)}</b>
+            </label>
+            <label class="prop">Título<input bind:value={cdTitle} maxlength="80" /></label>
+            <label class="prop">Linha de baixo<input bind:value={cdSub} maxlength="80" placeholder="Ex.: Hoje 19h · Culto de jovens" /></label>
+            <div class="btns">
+              <button class="primary" onclick={startCountdown}><Icon name="play" size={14} /> {it.countdown ? "Recomeçar" : "Começar"}</button>
+              {#if it.countdown && it.showing !== "countdown"}<button onclick={() => show("countdown")}>Mostrar de novo</button>{/if}
+            </div>
           </div>
         </div>
-
-        <div class="box">
-          <span class="label">Sorteio</span>
-          <div class="chips">
-            <button class={{ on: rMode === "names" }} onclick={() => (rMode = "names")}>Nomes</button>
-            <button class={{ on: rMode === "numbers" }} onclick={() => (rMode = "numbers")}>Números</button>
+      {:else if tab === "raffle"}
+        <div class="col">
+          <div class="box">
+            <span class="label">Sorteio</span>
+            <div class="chips">
+              <button class={{ on: rMode === "names" }} onclick={() => (rMode = "names")}>Nomes</button>
+              <button class={{ on: rMode === "numbers" }} onclick={() => (rMode = "numbers")}>Números</button>
+            </div>
+            {#if rMode === "names"}
+              <textarea rows="8" bind:value={names} placeholder="Um nome por linha"></textarea>
+              <span class="muted small">{names.split(/\n|,/).filter((x) => x.trim()).length} nomes{it.raffle ? ` · faltam ${it.raffle.pool.length}` : ""}</span>
+            {:else}
+              <div class="range">De <input type="number" bind:value={from} /> até <input type="number" bind:value={to} /></div>
+            {/if}
+            <label class="check"><input type="checkbox" bind:checked={remove} /> Remover sorteado da lista</label>
+            {#if it.raffle?.picked.length}<span class="muted small">Sorteados: {it.raffle.picked.join(", ")}</span>{/if}
+            <button class="pickbtn" onclick={pick}><Icon name="gift" size={16} /> Sortear agora</button>
           </div>
-          {#if rMode === "names"}
-            <textarea rows="4" bind:value={names} placeholder="Um nome por linha"></textarea>
-            <span class="muted small">{names.split(/\n|,/).filter((x) => x.trim()).length} nomes{it.raffle ? ` · faltam ${it.raffle.pool.length}` : ""}</span>
-          {:else}
-            <div class="range">De <input type="number" bind:value={from} /> até <input type="number" bind:value={to} /></div>
+        </div>
+      {:else}
+        <div class="col quiz">
+          <QuizPanel {it} />
+        </div>
+      {/if}
+
+      {#if tab}
+        <div class="col side">
+          {#if tab === "quiz"}
+            <span class="label">Participação pelo celular</span>
+            <div class="join">
+              {#if quizLink.qr}<span class="qr">{@html quizLink.qr}</span>{:else}<span class="qr empty"><Icon name="wifi" size={28} /></span>{/if}
+              <div>
+                <b>Aponte a câmera{quizLink.url ? " ou abra" : ""}</b>
+                {#if quizLink.url}<code>{quizLink.url}</code>{/if}
+                <p class="muted small">
+                  {#if quizLink.tunnel.state === "on"}Sem app e de qualquer lugar com internet: é o link público.
+                  {:else if quizLink.preparing}Criando o link público: o QR aparece em alguns segundos.
+                  {:else}Sem app: funciona no navegador do celular, na mesma rede Wi-Fi.
+                    {#if !quizLink.url}Ligue o controle pelo celular em Configurações para gerar o endereço.{/if}{/if}</p>
+              </div>
+            </div>
+            <div class="pub">
+              <div class="pubh"><Icon name="globe" size={18} /><b>Link público</b>{#if quizLink.tunnel.state === "on"}<em>ligado</em>{/if}</div>
+              <p class="muted small">
+                {live.general?.quiz_public === false
+                  ? "O quiz está só na rede local (Configurações › Geral). Ligue aqui para quem está no 4G."
+                  : "Liga sozinho ao começar o quiz, para quem está no 4G ou em outro Wi-Fi. O endereço muda a cada vez que liga."}
+                Pela internet só abre a página do quiz.</p>
+              {#if quizLink.tunnel.state === "error"}<p class="err small">{quizLink.tunnel.error}</p>{/if}
+              <button class={{ on: quizLink.tunnel.state === "on" }} disabled={quizLink.tunnel.state === "starting"}
+                onclick={() => quizLink.setTunnel(quizLink.tunnel.state !== "on")}>
+                <Icon name="globe" size={15} />
+                {quizLink.tunnel.state === "starting" ? "Criando o link…" : quizLink.tunnel.state === "on" ? "Desligar o link público" : "Criar link público"}
+              </button>
+            </div>
           {/if}
-          <label class="check"><input type="checkbox" bind:checked={remove} /> Remover sorteado da lista</label>
-          {#if it.raffle?.picked.length}<span class="muted small">Sorteados: {it.raffle.picked.join(", ")}</span>{/if}
-          <button class="pickbtn" onclick={pick}><Icon name="gift" size={16} /> Sortear agora</button>
-        </div>
-      </div>
-
-      <div class="col quiz">
-        <QuizPanel {it} />
-      </div>
-
-      <div class="col side">
-        <span class="label">Participação pelo celular</span>
-        <div class="join">
-          {#if quizLink.qr}<span class="qr">{@html quizLink.qr}</span>{:else}<span class="qr empty"><Icon name="wifi" size={28} /></span>{/if}
-          <div>
-            <b>Aponte a câmera{quizLink.url ? " ou abra" : ""}</b>
-            {#if quizLink.url}<code>{quizLink.url}</code>{/if}
-            <p class="muted small">
-              {#if quizLink.tunnel.state === "on"}Sem app e de qualquer lugar com internet: é o link público.
-              {:else if quizLink.preparing}Criando o link público: o QR aparece em alguns segundos.
-              {:else}Sem app: funciona no navegador do celular, na mesma rede Wi-Fi.
-                {#if !quizLink.url}Ligue o controle pelo celular em Configurações para gerar o endereço.{/if}{/if}</p>
+          <span class="label">Prévia do telão</span>
+          <div class="pv">
+            <SlideView slide={null} wallpaper={s.wallpaper} interactive={preview(tab)} />
           </div>
         </div>
-        <div class="pub">
-          <div class="pubh"><Icon name="globe" size={18} /><b>Link público</b>{#if quizLink.tunnel.state === "on"}<em>ligado</em>{/if}</div>
-          <p class="muted small">
-            {live.general?.quiz_public === false
-              ? "O quiz está só na rede local (Configurações › Geral). Ligue aqui para quem está no 4G."
-              : "Liga sozinho ao começar o quiz, para quem está no 4G ou em outro Wi-Fi. O endereço muda a cada vez que liga."}
-            Pela internet só abre a página do quiz.</p>
-          {#if quizLink.tunnel.state === "error"}<p class="err small">{quizLink.tunnel.error}</p>{/if}
-          <button class={{ on: quizLink.tunnel.state === "on" }} disabled={quizLink.tunnel.state === "starting"}
-            onclick={() => quizLink.setTunnel(quizLink.tunnel.state !== "on")}>
-            <Icon name="globe" size={15} />
-            {quizLink.tunnel.state === "starting" ? "Criando o link…" : quizLink.tunnel.state === "on" ? "Desligar o link público" : "Criar link público"}
-          </button>
-        </div>
-        <span class="label">Prévia do telão</span>
-        <div class="pv">
-          <SlideView slide={null} wallpaper={s.wallpaper} interactive={preview(tab === "countdown" ? "countdown" : tab === "raffle" ? "raffle" : "quiz")} />
-        </div>
-        {#if it.countdown && tab !== "countdown"}
-          <span class="label">Contagem ao vivo</span>
-          <div class="pv"><SlideView slide={null} wallpaper={s.wallpaper} interactive={preview("countdown")} /></div>
-        {/if}
-      </div>
+      {/if}
     </div>
   {/if}
 </div>
@@ -147,6 +185,12 @@
   .head p { margin: 0; font-size: 14px; }
   .off { display: flex; align-items: center; gap: 6px; background: color-mix(in srgb, var(--live) 18%, transparent); color: var(--live); }
   .grid { display: grid; grid-template-columns: 420px minmax(0, 1fr) 470px; gap: 24px; align-items: start; }
+  .grid.g-none { grid-template-columns: 420px minmax(0, 1fr); }
+  /* Nada escolhido: o recado ocupa o lugar das opções. */
+  .pick-hint { display: flex; flex-direction: column; align-items: center; justify-content: center; gap: 8px; min-height: 320px;
+    padding: 24px; border-radius: 14px; border: 2px dashed var(--bd); color: var(--mu); text-align: center; }
+  .pick-hint b { font-size: 17px; color: var(--tx); }
+  .pick-hint p { margin: 0; font-size: 14px; }
   .col { display: flex; flex-direction: column; gap: 14px; }
   .label { font-size: 11px; font-weight: 800; letter-spacing: 0.12em; color: var(--dim); text-transform: uppercase; }
   .small { font-size: 12px; }

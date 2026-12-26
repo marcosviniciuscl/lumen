@@ -71,6 +71,23 @@ interativos, celular) e depois a correção do que apareceu. Feito:
     abaixo); **falta conferir no aparelho** se parou.
   - `ShowCamera` continua tirando o texto do ar (regra antiga, mantida).
 
+## Interativos organizados: uma coisa por vez (26/12/2026)
+
+Pedido do usuário: a tela de Interativos estava bagunçada (as opções da contagem e do sorteio
+sempre abertas embaixo dos cartões e o quiz sempre no meio); as opções só devem aparecer ao
+escolher contagem, quiz ou sorteio. Feito (roteiro aprovado):
+
+- À esquerda só os três cartões; o que está no telão tem o selo "no telão" (a contagem mostra
+  quanto falta). No meio, só as opções do escolhido; à direita, a prévia do telão (no quiz,
+  também o QR e o link público). A prévia "Contagem ao vivo" saiu (o tempo está no cartão).
+- Abre no que está no telão; sem nada no telão, nenhum vem escolhido e aparece o recado "Escolha
+  contagem, quiz ou sorteio". Se algo for ao telão por outra tela antes de escolher, abre nele.
+- **Diferença do Penpot:** a prancha 10 mostra tudo ao mesmo tempo; o visual (cartões, caixas,
+  cores) é o dela.
+- **Os testes no app ficaram com o usuário:** passou o svelte-check. Falta conferir a tela nos
+  três casos, em janela pequena, e se o editor do quiz guarda o que foi digitado ao trocar de
+  cartão (o rascunho fica salvo; o painel do quiz é montado de novo a cada troca).
+
 ## Barra de status (26/12/2026)
 
 Pedido do usuário: uma barra embaixo do programa com informações relevantes, de preferência
