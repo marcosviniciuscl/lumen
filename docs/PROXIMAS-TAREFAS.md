@@ -71,6 +71,24 @@ interativos, celular) e depois a correção do que apareceu. Feito:
     abaixo); **falta conferir no aparelho** se parou.
   - `ShowCamera` continua tirando o texto do ar (regra antiga, mantida).
 
+## Som das mídias que às vezes não saía (26/12/2026)
+
+O usuário notou que o som das mídias às vezes sai e às vezes não. Duas causas, achadas no `tauri
+dev` dele (telão web com cenas, aparelho de som HDMI escolhido, então o som do vídeo sai pela
+linha de som da libmpv):
+
+- **Mídia tocada de novo depois de acabar ficava pausada:** a libmpv pausa no fim do arquivo e a
+  pausa tirada junto com a volta ao começo voltava na hora. Reproduzido gravando o som (7 de 8
+  vezes muda) e visto no registro dele (pulando para 5, 10, 15, 20 s sem tocar). Agora
+  `sound::heal` tira essa pausa (a cada 300 ms, só quando o estado diz "tocando").
+- **O sistema de som punha o vídeo no mudo:** o PipeWire guarda o mudo por tipo de som e os
+  vídeos mudos da tela marcaram "vídeo = mudo" (`media.role:Movie`), aplicado ao player da
+  libmpv. Medido: fluxo "Lumen" no mudo e zero de som na saída HDMI. Agora `heal` tira esse mudo
+  (`ao-mute`). Música (mp3) é outro tipo e não pegava.
+- **Os testes ficaram com o usuário** (pedido dele): só passaram testes, clippy e svelte-check.
+  Falta conferir no app: vídeo e música que acabam e são projetados de novo, e vídeo novo depois
+  de outro (som sempre saindo), no telão web e no nativo.
+
 ## Quiz: link público por padrão, tempos novos e sons (26/12/2026)
 
 Pedido do usuário: link público por padrão (quase ninguém está na mesma rede), mas com a opção

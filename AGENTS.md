@@ -713,6 +713,15 @@ dependências, HTTP na rede local, um recurso sem uso). Não crie avisos novos.
   isso `Effects` deixa cada som carregado e espera a volta ao começo antes de tocar. Teste com som
   de verdade gravado: `LUMEN_TEST_AUDIO=<aparelho> cargo test -p lumen-render effects_play_again
   -- --ignored`.
+- **libmpv, mídia que toca de novo:** pelo mesmo motivo, tocar de novo um vídeo ou música que
+  acabou ficava pausado e mudo (o Lumen pulava a cada 5 s e nada tocava). `sound::heal` (chamado
+  pelo `Follow::apply` a cada 300 ms) tira a pausa quando o estado diz "tocando" e a mídia não
+  acabou. Não volte a confiar só no `set_paused` da hora do comando.
+- **PipeWire põe o player no mudo:** o WirePlumber lembra volume e mudo por tipo de som
+  (`media.role`; todo vídeo é "Movie", em `~/.local/state/wireplumber/stream-properties`). Os
+  vídeos mudos da tela (prévia do operador, telão web) gravam "Movie = mudo" e ele aplica no
+  player da libmpv: o som do vídeo saía às vezes sim, às vezes não. `heal` tira o mudo do fluxo
+  (`ao-mute`) quando o Lumen não pediu mudo.
 - **Testes do renderizador:** o primeiro quadro de um fade tem opacidade 0. Use `Transition::Cut`.
 - **wgpu 31:** `get_current_texture()` devolve o enum `CurrentSurfaceTexture`; `queue.present(frame)`;
   descritores ganharam campos novos (`apply_limit_buckets`, `texture_binding_view_dimension`).

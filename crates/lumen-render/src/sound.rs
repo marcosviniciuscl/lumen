@@ -26,6 +26,8 @@ pub struct Follow {
     last: Option<Instant>,
     /// Posição do player na última conferência (ver `apply`).
     last_pos: Option<u64>,
+    /// Última vez que conferiu a pausa e o mudo vindos de fora (ver `heal`).
+    healed: Option<Instant>,
 }
 
 impl Follow {
@@ -61,6 +63,28 @@ impl Follow {
             self.last = Some(Instant::now());
             self.last_pos = at;
         }
+        if self.healed.is_none_or(|t| t.elapsed() > Duration::from_millis(300)) {
+            self.healed = Some(Instant::now());
+            let should_play = pb.playing && target_ms(pb, looped, duration_ms, now_ms).is_some();
+            heal(player, should_play, audible && !pb.muted);
+        }
+    }
+}
+
+/// Desfaz o que pararam por fora do Lumen:
+/// - a pausa: a libmpv pausa sozinha no fim do arquivo (`keep-open`). Tocar de novo a mesma
+///   mídia volta ao começo, mas o `seek` é assíncrono e a pausa tirada antes de ele terminar
+///   volta na hora: ficava mudo e parado (pulando a cada 5 s) até o próximo comando;
+/// - o mudo: o sistema de som (PipeWire) lembra o mudo por tipo de som, e os vídeos mudos da
+///   tela (prévia do operador, telão web) marcam "vídeo = mudo", que ele aplica no player.
+pub fn heal(player: &mut Player, should_play: bool, audible: bool) {
+    if should_play && player.position_ms().is_some() && player.get_flag("pause") == Some(true) && player.get_flag("eof-reached") != Some(true) {
+        tracing::debug!(target: "lumen::video", "a libmpv pausou sozinha: tocando de novo");
+        player.set_paused(false);
+    }
+    if audible && player.get_flag("ao-mute") == Some(true) {
+        tracing::debug!(target: "lumen::video", "o sistema de som pôs no mudo: tirando");
+        player.set("ao-mute", "no");
     }
 }
 
@@ -168,6 +192,7 @@ impl Effects {
             std::thread::sleep(Duration::from_millis(2));
         }
         p.set("pause", "no");
+        heal(p, false, volume > 0);
     }
 
     /// Esvazia os avisos da libmpv (chame de tempos em tempos).
