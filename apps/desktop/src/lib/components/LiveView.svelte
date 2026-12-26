@@ -4,14 +4,16 @@
   // novo" embaixo; o painel da direita (OutputsPanel) fica ao lado. O centro
   // muda conforme o que está por cima no telão (onair.ts): Bíblia em lista,
   // música/texto/apresentação em cartões, vídeo com linha do tempo, imagem,
-  // contagem, quiz, sorteio, câmera, nada no ar ou tela preta.
+  // contagem, quiz, sorteio, câmera, nada no ar ou tela preta. Telão que segue as
+  // cenas com uma cena sem a projeção no ar (só a câmera…): mostra a cena.
   import { onMount } from "svelte";
   import { live } from "../live.svelte";
   import { api, onBibles, onMedia, type BibleVersion, type MediaItem } from "../api";
   import { CAMERA_COLOR, INTERACTIVE_COLOR, KIND_COLOR, KIND_LABEL } from "../kinds";
   import { countdownLeft } from "../interactive";
   import { fmtTime } from "../media";
-  import { onAir, onAirKey, verseRef, type OnAir } from "../onair";
+  import { onAir, onAirKey, sceneCover, verseRef, type OnAir } from "../onair";
+  import { screens } from "../screens.svelte";
   import { recent } from "../recent.svelte";
   import { sound } from "../sound.svelte";
   import { hhmm, ticker } from "../time.svelte";
@@ -25,6 +27,7 @@
   import { shortUrl, sourceKind, SOURCE_TAG } from "../sources";
   import LiveIdle from "./live/LiveIdle.svelte";
   import LiveHidden from "./live/LiveHidden.svelte";
+  import LiveScene from "./live/LiveScene.svelte";
   import LiveRecent from "./live/LiveRecent.svelte";
 
   type Go = "bible" | "songs" | "media" | "scenes" | "interactive";
@@ -43,7 +46,8 @@
 
   // Relógio para notar o fim do vídeo (que some do telão e mostra o de baixo).
   const clock = ticker(500);
-  const o = $derived<OnAir>(s ? onAir(s, clock.now, !!live.general?.video_end_hold) : { kind: "none" });
+  const cover = $derived(s ? sceneCover(s, screens.list, screens.open) : null);
+  const o = $derived<OnAir>(s ? onAir(s, clock.now, !!live.general?.video_end_hold, cover) : { kind: "none" });
   const top = $derived(o.kind === "hidden" ? o.under : o);
   const key = $derived(onAirKey(o));
 
@@ -54,6 +58,7 @@
     const bibles = () => api.bibleVersions().then((v) => (versions = v)).catch(() => {});
     media();
     bibles();
+    screens.init();
     onMedia(media);
     onBibles(bibles);
     sound.init();
@@ -74,6 +79,7 @@
       case "video": case "image": return x.item?.title ?? s.live_media?.name ?? "";
       case "camera": return camName(x.id);
       case "interactive": return x.what === "countdown" ? "a contagem" : x.what === "quiz" ? "o quiz" : "o sorteio";
+      case "scene": return `a cena ${x.scene.name}`;
       default: return "";
     }
   }
@@ -87,6 +93,12 @@
       return { title, info: [keyName, top.kind === "none" ? "nada guardado" : "o que estava no ar continua guardado"] };
     }
     switch (o.kind) {
+      case "scene": {
+        const under = nameOf(o.under);
+        return { title: o.scene.name, tag: "Cena", color: CAMERA_COLOR,
+          info: ["a cena no ar não mostra a projeção", under ? `${under} continua guardado` : ""].filter(Boolean),
+          open: { label: "Abrir em Cenas", run: () => onopen("scenes") } };
+      }
       case "text": {
         const it = o.item;
         const base = { title: it.title, tag: KIND_LABEL[it.kind], color: KIND_COLOR[it.kind], off: () => live.send({ type: "clear_text" }) };
@@ -197,6 +209,8 @@
       <LiveInteractive what={o.what} />
     {:else if o.kind === "camera"}
       <LiveCamera id={o.id} />
+    {:else if o.kind === "scene"}
+      <LiveScene cover={o} back={nameOf(o.under)} />
     {:else}
       <LiveIdle {onsearch} ongo={(v) => onopen(v)} />
     {/if}

@@ -71,6 +71,21 @@ interativos, celular) e depois a correção do que apareceu. Feito:
     abaixo); **falta conferir no aparelho** se parou.
   - `ShowCamera` continua tirando o texto do ar (regra antiga, mantida).
 
+## Ao vivo seguia no quiz com a cena da câmera no ar (26/12/2026)
+
+Relato do usuário: pôs o quiz e depois mudou para a câmera; o Ao vivo continuou no quiz. O log
+mostrou que a "câmera" era a cena **Pastor** (só a câmera) no telão principal, que segue as cenas.
+O centro do Ao vivo só olhava o projetado (pilha), não a cena no ar.
+
+- Agora, cena no ar sem a projeção (mesma regra do aviso do painel da direita, `sceneCover`): o
+  centro mostra a cena (selo "Cena", "o quiz continua guardado"), os botões das cenas e "Voltar
+  para o quiz" (põe no ar a cena "Só projeção"). Cena com a projeção continua com os controles do
+  quiz. Fundo, logo e preto continuam por cima de tudo.
+- **Não tem prancha:** segue os cartões "Câmera" e "Tela preta" da 16d.
+- **Os testes no app ficaram com o usuário:** passou o svelte-check (o Rust não mudou). Falta
+  conferir: quiz no ar e cena Pastor (o centro troca), "Voltar para o quiz", trocar pelos botões
+  das cenas, cena "Pastor + projeção" (fica no quiz) e telão fechado (fica no quiz).
+
 ## Interativos organizados: uma coisa por vez (26/12/2026)
 
 Pedido do usuário: a tela de Interativos estava bagunçada (as opções da contagem e do sorteio

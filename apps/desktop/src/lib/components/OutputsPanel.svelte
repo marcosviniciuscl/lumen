@@ -13,7 +13,7 @@
   import { sound } from "../sound.svelte";
   import { keyLabel, keysFor, type ActionId } from "../controls.svelte";
   import type { OutputMode } from "../api";
-  import { busOf } from "../scenes";
+  import { projectionScene, sceneCover } from "../onair";
 
   let { onopen }: { onopen?: () => void } = $props();
 
@@ -34,23 +34,12 @@
   });
 
   // Telão aberto que segue as cenas, com uma cena no ar sem a camada de projeção: o que foi
-  // projetado não aparece lá. Avisa e oferece a cena "Só projeção". Só com algo no ar.
-  const sceneOff = $derived.by(() => {
-    if (!s || !(s.live_slide || s.live_media || s.interactive.showing)) return null;
-    for (const o of screens.list) {
-      if (o.role !== "presentation" || !o.scenes || o.network || !screens.open.includes(o.id)) continue;
-      const sc = s.scene_set.scenes.find((x) => x.id === busOf(s, o.id).program);
-      const shows = (t: string) => !!sc?.layers.some((l) => l.visible && l.type === t);
-      // Só texto no ar: a legenda também mostra.
-      const ok = shows("projection") || (!s.live_media && !s.interactive.showing && shows("caption"));
-      if (sc && !ok) return { output: o.id, scene: sc.name };
-    }
-    return null;
-  });
-  const onlyProjection = $derived(
-    s?.scene_set.scenes.find((x) => x.template === "projecao") ??
-      s?.scene_set.scenes.find((x) => x.layers.some((l) => l.visible && l.type === "projection" && l.w >= 99 && l.h >= 99)),
+  // projetado não aparece lá. Avisa e oferece a cena "Só projeção". Só com algo no ar. A regra é
+  // a mesma do centro do Ao vivo (`sceneCover`).
+  const sceneOff = $derived(
+    s && (s.live_slide || s.live_media || s.interactive.showing) ? sceneCover(s, screens.list, screens.open) : null,
   );
+  const onlyProjection = $derived(s ? projectionScene(s) : null);
 
   const modeLabel: Record<string, string> = {
     clear: "Texto oculto",
@@ -115,7 +104,7 @@
     {#if sceneOff}
       <div class="sc-warn" role="status">
         <Icon name="alert" size={15} />
-        <span>A cena no ar ({sceneOff.scene}) não mostra a projeção</span>
+        <span>A cena no ar ({sceneOff.scene.name}) não mostra a projeção</span>
         {#if onlyProjection}
           <button onclick={() => live.send({ type: "scene_program", output: sceneOff!.output, scene: onlyProjection!.id })}>
             Trocar para {onlyProjection.name}

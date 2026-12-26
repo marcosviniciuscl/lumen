@@ -1,14 +1,20 @@
 // O que a tela Ao vivo mostra no centro: o que está por cima no telão agora
 // (pilha dinâmica, stack.ts). A ordem das camadas em si não aparece para o
 // operador: só o de cima ganha os controles.
-import type { LiveState, OutputMode, ServiceItem } from "./api";
+import type { LiveState, OutputConfig, OutputMode, ServiceItem } from "./api";
 import type { Showing } from "./interactive";
 import { playbackPosition } from "./media";
+import { busOf, type SceneDef } from "./scenes";
 import { layers } from "./stack";
+
+/** Telão que segue as cenas, com uma cena no ar que não mostra a projeção. */
+export type SceneCover = { output: string; cfg: OutputConfig; scene: SceneDef };
 
 export type OnAir =
   /** Limpar, Fundo, Logo ou Preto: o que estava no ar fica guardado em `under`. */
   | { kind: "hidden"; mode: Exclude<OutputMode, "normal">; under: OnAir }
+  /** A cena no ar cobre a projeção (só câmera, logo…): o projetado fica guardado em `under`. */
+  | ({ kind: "scene"; under: OnAir } & SceneCover)
   | { kind: "interactive"; what: Showing }
   | { kind: "video"; item: ServiceItem | null }
   | { kind: "image"; item: ServiceItem | null }
@@ -43,12 +49,40 @@ function visible(s: LiveState, now: number, hold: boolean): OnAir {
   return { kind: "none" };
 }
 
-export function onAir(s: LiveState, now: number, hold: boolean): OnAir {
+export function onAir(s: LiveState, now: number, hold: boolean, cover: SceneCover | null = null): OnAir {
   const under = visible(s, now, hold);
-  if (s.mode === "black" || s.mode === "logo" || s.mode === "background") return { kind: "hidden", mode: s.mode, under };
+  const shown: OnAir = cover ? { kind: "scene", ...cover, under } : under;
+  // Fundo, logo e preto cobrem também as cenas.
+  if (s.mode === "black" || s.mode === "logo" || s.mode === "background") return { kind: "hidden", mode: s.mode, under: shown };
+  if (cover) return shown;
   // Limpar só esconde o texto: vídeo, câmera e interativos continuam.
   if (s.mode === "clear" && under.kind === "text") return { kind: "hidden", mode: "clear", under };
   return under;
+}
+
+/**
+ * Telão aberto que segue as cenas e cuja cena no ar não mostra a projeção: o que foi projetado
+ * não aparece lá. O centro do Ao vivo mostra a cena e o painel da direita avisa (mesma regra).
+ */
+export function sceneCover(s: LiveState, outputs: OutputConfig[], open: string[]): SceneCover | null {
+  for (const o of outputs) {
+    if (o.role !== "presentation" || !o.scenes || o.network || !open.includes(o.id)) continue;
+    const sc = s.scene_set.scenes.find((x) => x.id === busOf(s, o.id).program);
+    if (!sc) continue;
+    const shows = (t: string) => sc.layers.some((l) => l.visible && l.type === t);
+    // Só texto no ar: a legenda também mostra.
+    const ok = shows("projection") || (!s.live_media && !s.interactive.showing && shows("caption"));
+    if (!ok) return { output: o.id, cfg: o, scene: sc };
+  }
+  return null;
+}
+
+/** A cena que mostra a projeção inteira ("Só projeção"), para voltar a ela. */
+export function projectionScene(s: LiveState): SceneDef | null {
+  const sc = s.scene_set.scenes;
+  const proj = (x: SceneDef, full: boolean) =>
+    x.layers.some((l) => l.visible && l.type === "projection" && (!full || (l.w >= 99 && l.h >= 99)));
+  return sc.find((x) => x.template === "projecao") ?? sc.find((x) => proj(x, true)) ?? sc.find((x) => proj(x, false)) ?? null;
 }
 
 /** Chave do que está no ar, a mesma dos recentes (recent.svelte.ts). */
@@ -58,7 +92,7 @@ export function onAirKey(o: OnAir): string | null {
     case "video": case "image": return o.item?.id ?? null;
     case "interactive": return `interactive:${o.what}`;
     case "camera": return `camera:${o.id}`;
-    case "hidden": return onAirKey(o.under);
+    case "hidden": case "scene": return onAirKey(o.under);
     default: return null;
   }
 }

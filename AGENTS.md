@@ -279,7 +279,10 @@ scripts/versao.sh       Muda a versão em todos os arquivos (`correcao`, `novida
     interativo embaixo (`SlideView.svelte` `ownBg` e `output.rs` `own_bg`). Mídia por cima do
     texto desliga o fundo próprio.
   - Saída com cenas cuja cena no ar não tem a projeção: o painel Ao vivo avisa ("A cena no ar (X)
-    não mostra a projeção") com o botão para trocar para a cena "Só projeção".
+    não mostra a projeção") com o botão para trocar para a cena "Só projeção", e o centro da tela
+    Ao vivo mostra a cena (`live/LiveScene.svelte`: imagem, botões das cenas e "Voltar para o
+    quiz"), não o projetado que ficou por baixo. Os dois usam a mesma regra (`sceneCover` e
+    `projectionScene` em `src/lib/onair.ts`).
   - **As duas versões têm que ficar iguais:** `crates/lumen-render/src/output.rs` repete as medidas
     de `SlideView` e `InteractiveScreen` no quadro 1920×1080. Mudou o visual de um, mude o outro.
 - `src-tauri/src`:
