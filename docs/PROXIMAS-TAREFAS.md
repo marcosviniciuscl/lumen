@@ -71,6 +71,17 @@ interativos, celular) e depois a correção do que apareceu. Feito:
     abaixo); **falta conferir no aparelho** se parou.
   - `ShowCamera` continua tirando o texto do ar (regra antiga, mantida).
 
+## Quiz pelo celular: teclado fechava no nome (26/12/2026)
+
+Depois de ler o QR do quiz, não dava para digitar o nome: o teclado fechava. A página
+(`crates/lumen-server/src/quiz.html`) pergunta o estado a cada segundo e redesenhava tudo,
+recriando o campo do nome (e os botões das respostas, onde um toque na hora do redesenho se
+perdia). Agora só redesenha quando algo muda (`view`) e o cronômetro só troca o número; o "Ir"
+do teclado também entra. Conferido no servidor de demonstração (porta 7071) em tamanho de celular:
+digitando devagar o texto fica e o campo segue selecionado; com um quiz rodando, os botões
+continuam os mesmos enquanto o cronômetro anda, o voto chega e a revelação aparece. **Falta
+conferir num celular de verdade** (o programa instalado só pega a página nova na próxima versão).
+
 ## Vigia de monitores (0.2.5, 26/12/2026)
 
 O usuário viu a projeção na tela do notebook com o projetor ligado. O registro mostrou: o Lumen abriu

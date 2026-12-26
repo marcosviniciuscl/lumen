@@ -29,19 +29,31 @@
   localStorage.setItem("lumen-voter", voter);
   let name = localStorage.getItem("lumen-name") || "";
   let st = null, mine = {}, offset = 0;
+  // O que está desenhado agora. A página pergunta o estado a cada segundo; só redesenha quando
+  // algo muda. Redesenhar sempre recriava o campo do nome (o teclado do celular fechava e o texto
+  // sumia) e os botões das respostas (um toque bem na hora se perdia).
+  let view = "";
   const esc = (s) => String(s).replace(/[&<>"]/g, (c) => ({ "&": "&amp;", "<": "&lt;", ">": "&gt;", '"': "&quot;" })[c]);
 
   function render() {
     if (!name) {
+      if (view === "name") return;
+      view = "name";
       app.innerHTML = `<h1>Quiz da igreja</h1><p class="m">Como você quer aparecer no ranking?</p>
-        <input id="n" maxlength="30" placeholder="Seu nome ou da equipe" autofocus><button class="go" id="ok">Entrar</button>`;
-      document.getElementById("ok").onclick = () => {
+        <form id="f"><input id="n" maxlength="30" placeholder="Seu nome ou da equipe" autofocus enterkeyhint="go" autocomplete="nickname">
+        <button class="go">Entrar</button></form>`;
+      // Botão Entrar ou o "Ir" do teclado.
+      document.getElementById("f").onsubmit = (e) => {
+        e.preventDefault();
         const v = document.getElementById("n").value.trim();
         if (v) { name = v; localStorage.setItem("lumen-name", v); render(); }
       };
       return;
     }
     if (!st || !st.question) {
+      const sig = "wait:" + name;
+      if (view === sig) return;
+      view = sig;
       app.innerHTML = `<h1>Olá, ${esc(name)}!</h1><p class="msg">Aguardando a próxima pergunta…</p>`;
       return;
     }
@@ -49,14 +61,20 @@
     const my = mine[key];
     const left = Math.max(0, Math.ceil((st.ends_ms - (Date.now() + offset)) / 1000));
     const open = !st.reveal && left > 0 && my === undefined;
-    app.innerHTML = `<h1>${esc(st.title)}</h1><span class="k">Pergunta ${st.index + 1} de ${st.total}</span>
-      <span class="timer">${st.reveal ? "" : left + " s"}</span>
-      <div class="q">${esc(st.question)}</div>
-      ${st.options.map((o, i) => `<button class="o${i} ${my === i ? "mine" : ""} ${st.reveal && st.correct === i ? "right" : ""}"
-        ${open ? "" : "disabled"} data-i="${i}"><b>${"ABCD"[i]}</b>${esc(o)}</button>`).join("")}
-      <p class="msg">${st.reveal ? (my === st.correct ? "🎉 Você acertou!" : my === undefined ? "Resposta certa: " + "ABCD"[st.correct] : "Não foi dessa vez.")
-        : my !== undefined ? "Resposta enviada. Aguarde…" : left === 0 ? "Tempo esgotado." : ""}</p>`;
-    app.querySelectorAll("button[data-i]").forEach((b) => (b.onclick = () => vote(Number(b.dataset.i), key)));
+    const sig = JSON.stringify([key, st.title, st.total, st.options, st.reveal, st.correct, my, open, left === 0]);
+    if (view !== sig) {
+      view = sig;
+      app.innerHTML = `<h1>${esc(st.title)}</h1><span class="k">Pergunta ${st.index + 1} de ${st.total}</span>
+        <span class="timer"></span>
+        <div class="q">${esc(st.question)}</div>
+        ${st.options.map((o, i) => `<button class="o${i} ${my === i ? "mine" : ""} ${st.reveal && st.correct === i ? "right" : ""}"
+          ${open ? "" : "disabled"} data-i="${i}"><b>${"ABCD"[i]}</b>${esc(o)}</button>`).join("")}
+        <p class="msg">${st.reveal ? (my === st.correct ? "🎉 Você acertou!" : my === undefined ? "Resposta certa: " + "ABCD"[st.correct] : "Não foi dessa vez.")
+          : my !== undefined ? "Resposta enviada. Aguarde…" : left === 0 ? "Tempo esgotado." : ""}</p>`;
+      app.querySelectorAll("button[data-i]").forEach((b) => (b.onclick = () => vote(Number(b.dataset.i), key)));
+    }
+    // O cronômetro só troca o número.
+    app.querySelector(".timer").textContent = st.reveal ? "" : left + " s";
   }
 
   async function vote(option, key) {
