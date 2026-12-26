@@ -5,6 +5,10 @@ import kotlinx.serialization.Serializable
 import kotlinx.serialization.json.Json
 import kotlinx.serialization.json.JsonElement
 import kotlinx.serialization.json.JsonNamingStrategy
+import kotlinx.serialization.json.JsonObject
+import kotlinx.serialization.json.booleanOrNull
+import kotlinx.serialization.json.contentOrNull
+import kotlinx.serialization.json.jsonPrimitive
 
 // Espelho do estado ao vivo do Lumen (crates/lumen-core/src/model.rs).
 // Campos que o app não usa ficam de fora (o JSON ignora o que sobra).
@@ -60,6 +64,8 @@ data class ServiceItem(
     val slides: List<Slide> = emptyList(),
     val media: MediaRef? = null,
     val song: SongMeta? = null,
+    /** Entrou na hora (projetado direto), não com "Adicionar ao culto": selo "na hora". */
+    val adhoc: Boolean = false,
 )
 
 /** Linha da cifra: acordes posicionados sobre a letra. */
@@ -126,13 +132,24 @@ data class LiveState(
     val sceneSet: SceneSet = SceneSet(),
     val buses: List<Bus> = emptyList(),
     val interactive: Interactive = Interactive(),
+    /** Última versão da Bíblia escolhida, no computador ou no celular ("ARC"; vazio = a primeira). */
+    val bibleVersion: String = "",
 ) {
+    /** A versão da Bíblia a usar: a escolhida por último, se está instalada; senão a primeira. */
+    fun bibleVersionIn(versions: List<BibleVersion>): String? =
+        versions.firstOrNull { it.abbrev.equals(bibleVersion, ignoreCase = true) }?.abbrev ?: versions.firstOrNull()?.abbrev
+
     fun scene(id: String?): SceneDef? = sceneSet.scenes.firstOrNull { it.id == id }
 
     /** Prévia/ar de uma saída (o computador cria na primeira troca). */
     fun bus(output: String): Bus = buses.firstOrNull { it.output == output }
         ?: Bus(output, sceneSet.scenes.firstOrNull()?.id ?: "", sceneSet.scenes.getOrNull(1)?.id ?: sceneSet.scenes.firstOrNull()?.id ?: "")
     fun item(id: String?): ServiceItem? = service.items.firstOrNull { it.id == id }
+
+    /** A câmera aparece agora: no telão (sem cenas) ou numa cena no ar de alguma saída. */
+    fun cameraOnAir(id: String): Boolean = liveCamera == id || buses.any { b ->
+        scene(b.program)?.layers?.any { it.type == "camera" && it.visible && sceneSet.cameraOf(it) == id } == true
+    }
 }
 
 @Serializable
@@ -274,4 +291,20 @@ data class MediaItem(
 /** Um computador com o Lumen na rede. */
 data class Host(val name: String, val address: String, val port: Int) {
     val base get() = "http://$address:$port"
+}
+
+/**
+ * O item do culto que o computador reaproveita num `add_song`/`add_media` (igual ao núcleo,
+ * `apply_to_state`): projetado na hora (`adhoc`), qualquer um igual que já está no culto; adicionado
+ * de propósito, só um igual que tinha entrado na hora (ele passa a ficar). Nulo = entra um novo.
+ */
+fun reusedItem(add: JsonObject, items: List<ServiceItem>): ServiceItem? {
+    val (field, kinds) = when (add["type"]?.jsonPrimitive?.contentOrNull) {
+        "add_song" -> "song_id" to setOf("song")
+        "add_media" -> "media_id" to setOf("video", "image", "audio")
+        else -> return null
+    }
+    val source = add[field]?.jsonPrimitive?.contentOrNull ?: return null
+    val adhoc = add["adhoc"]?.jsonPrimitive?.booleanOrNull == true
+    return items.firstOrNull { it.kind in kinds && it.source == source && (adhoc || it.adhoc) }
 }

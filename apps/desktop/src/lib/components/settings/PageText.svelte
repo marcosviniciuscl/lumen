@@ -5,6 +5,7 @@
   import { PRESET_FIELDS, TEXT_PRESETS, textPreset } from "../../settings";
   import Icon from "../Icon.svelte";
   import SlideView from "../SlideView.svelte";
+  import BackgroundPicker from "./BackgroundPicker.svelte";
   import Card from "./Card.svelte";
   import PageHead from "./PageHead.svelte";
   import Row from "./Row.svelte";
@@ -33,6 +34,17 @@
   }
 
   const restore = (keys: (keyof TextStyle)[]) => set(Object.fromEntries(keys.map((k) => [k, base[k]])));
+
+  // Fundo das músicas e textos (como o dos versículos): papel de parede, preto liso ou imagem.
+  // "Imagem" escolhido e nenhuma ainda: o BackgroundPicker começa com o primeiro fundo pronto.
+  let wantImage = $state(false);
+  const bgChoice = $derived(!t.text_background_on ? "wallpaper" : t.text_background || wantImage ? "image" : "black");
+  function pickBg(v: "wallpaper" | "black" | "image") {
+    wantImage = v === "image";
+    if (v === "wallpaper") set({ text_background_on: false });
+    else if (v === "black") set({ text_background_on: true, text_background: null });
+    else set({ text_background_on: true });
+  }
 
   const FONTS = ["Inter", "Montserrat", "Roboto", "Open Sans", "Lato", "Poppins", "Noto Sans", "Ubuntu", "Arial", "Verdana", "Georgia"];
 
@@ -76,6 +88,17 @@
         hint={live.perf.text_effects ? "Melhora a leitura sobre vídeos e fotos claras." : "Desligada pelo perfil de desempenho (Desempenho e rede)."}>
         <input type="checkbox" class="switch" checked={t.shadow} onchange={(e) => set({ shadow: e.currentTarget.checked })} />
       </Row>
+    </Card>
+
+    <Card title="Fundo das músicas e textos" onrestore={() => restore(["text_background_on", "text_background"])}>
+      <Row label="Atrás da letra" hint="Fica atrás do texto enquanto uma música ou um texto está no ar. O papel de parede volta quando sai."
+        changed={changed("text_background_on") || changed("text_background")}>
+        <Seg value={bgChoice} onchange={pickBg}
+          options={[{ value: "wallpaper", label: "Papel de parede" }, { value: "black", label: "Preto liso" }, { value: "image", label: "Imagem" }]} />
+      </Row>
+      {#if bgChoice === "image"}
+        <BackgroundPicker value={t.text_background} onpick={(file) => set({ text_background_on: true, text_background: file })} />
+      {/if}
     </Card>
 
     <Card title="Posição e quebra de linha" onrestore={() => restore(["align", "position", "max_lines", "contrast"])}>

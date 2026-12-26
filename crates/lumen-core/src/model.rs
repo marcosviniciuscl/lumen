@@ -108,6 +108,10 @@ pub struct ServiceItem {
     /// Tom e andamento (itens `Song`).
     #[serde(default, skip_serializing_if = "Option::is_none")]
     pub song: Option<SongMeta>,
+    /// Entrou na hora (projetado direto da Bíblia, Músicas, Mídia ou Ctrl+K), não montado com
+    /// "Adicionar ao culto". Sai da ordem do culto quando o Lumen abre num dia novo.
+    #[serde(default, skip_serializing_if = "std::ops::Not::not")]
+    pub adhoc: bool,
 }
 
 /// Dados de uma música no culto.
@@ -299,6 +303,10 @@ pub struct LiveState {
     /// ar (ou quando um vídeo/imagem sai). É configuração: muda raramente.
     #[serde(default)]
     pub wallpaper: Background,
+    /// Última versão da Bíblia escolhida (sigla, "ARC"). Vale na tela da Bíblia, no Ctrl+K, na busca
+    /// do Ao vivo e no pedido sem versão (celular). Vazio = a primeira instalada.
+    #[serde(default)]
+    pub bible_version: String,
     pub transition: Transition,
     pub transition_ms: u32,
     pub alert: Option<Alert>,
@@ -391,6 +399,7 @@ impl Default for LiveState {
             interactive: Default::default(),
             mode: OutputMode::Normal,
             wallpaper: Background::default(),
+            bible_version: String::new(),
             transition: Transition::Fade,
             transition_ms: 300,
             alert: None,

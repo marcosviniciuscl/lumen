@@ -16,7 +16,13 @@ use uuid::Uuid;
 #[derive(Debug, Clone, PartialEq, Serialize, Deserialize)]
 #[serde(tag = "type", rename_all = "snake_case")]
 pub enum Command {
-    AddSong { song_id: i64 },
+    /// `adhoc`: projetado na hora (sai do culto num dia novo); sem ele, "Adicionar ao culto". Se a
+    /// música já está no culto como da hora, ela passa a ficar (não duplica).
+    AddSong {
+        song_id: i64,
+        #[serde(default)]
+        adhoc: bool,
+    },
     AddBible { reference: String, version: String },
     /// Projeta a Bíblia na hora: o capítulo inteiro entra no culto (ou o que já está lá é
     /// reaproveitado) e o versículo pedido vai ao ar. Próximo segue para o versículo seguinte.
@@ -40,7 +46,12 @@ pub enum Command {
         preview: bool,
     },
     /// Imagem ou vídeo da biblioteca.
-    AddMedia { media_id: i64 },
+    /// `adhoc` como em `AddSong`.
+    AddMedia {
+        media_id: i64,
+        #[serde(default)]
+        adhoc: bool,
+    },
     /// Recarrega uma música do banco (depois de editar a letra).
     RefreshSong { song_id: i64 },
     /// Tom de uma música neste culto: a cifra dos slides muda para ele
@@ -132,11 +143,13 @@ pub enum Command {
     StopAudio,
     /// Troca o papel de parede (fica salvo).
     SetWallpaper { wallpaper: Background },
-    /// Tira texto e mídia: o telão volta ao papel de parede.
+    /// Tira tudo (texto, mídia, câmera, interativo e aviso): o telão volta ao papel de parede.
     ClearLive,
     SetTransition { transition: Transition, ms: u32 },
     ShowAlert { text: String },
     HideAlert,
+    /// Escolhe a versão da Bíblia (`LiveState::bible_version`) sem projetar nada.
+    SetBibleVersion { version: String },
 
     /// Vídeo no ar (`audio: true` para a música).
     MediaPlay {
@@ -196,10 +209,63 @@ pub fn now_ms() -> u64 {
 const SERVICE_KEY: &str = "service.current";
 const WALLPAPER_KEY: &str = "output.wallpaper";
 const SCENES_KEY: &str = "scenes";
+/// Última versão da Bíblia escolhida (`LiveState::bible_version`).
+const BIBLE_VERSION_KEY: &str = "bible_version";
+/// O que está no ar, para voltar depois de uma queda (`OnAir`, `Engine::recover`).
+const ON_AIR_KEY: &str = "on_air";
+/// Dia da última abertura do programa (`Engine::new_day`).
+const SERVICE_DAY_KEY: &str = "service_day";
+/// A contagem que zerou fica no telão por este tempo e sai sozinha (`Engine::tick`).
+pub const COUNTDOWN_OFF_MS: u64 = 10_000;
 
 pub struct Engine {
     db: Mutex<Db>,
     tx: watch::Sender<LiveState>,
+    /// O que está no ar, como foi gravado da última vez (`save_on_air`): só grava quando muda.
+    on_air_saved: Mutex<String>,
+    /// Câmera que estava no telão antes da queda e ainda não voltou (`recover`, `set_cameras`).
+    camera_back: Mutex<Option<String>>,
+}
+
+/// O que está no ar, gravado a cada mudança para voltar igual depois de uma queda
+/// (`Engine::recover`). A ordem do culto, as cenas e o papel de parede já são gravados à parte.
+#[derive(Debug, Clone, Serialize, Deserialize)]
+struct OnAir {
+    live: Option<Cursor>,
+    preview: Option<Cursor>,
+    mode: OutputMode,
+    live_media: Option<MediaRef>,
+    live_media_item: Option<Uuid>,
+    playback: Playback,
+    live_audio: Option<MediaRef>,
+    live_audio_item: Option<Uuid>,
+    audio_playback: Playback,
+    live_camera: Option<String>,
+    buses: Vec<crate::scenes::Bus>,
+    interactive: crate::interactive::Interactive,
+    alert: Option<Alert>,
+    stack: Vec<Layer>,
+}
+
+impl OnAir {
+    fn of(s: &LiveState) -> Self {
+        Self {
+            live: s.live,
+            preview: s.preview,
+            mode: s.mode,
+            live_media: s.live_media.clone(),
+            live_media_item: s.live_media_item,
+            playback: s.playback,
+            live_audio: s.live_audio.clone(),
+            live_audio_item: s.live_audio_item,
+            audio_playback: s.audio_playback,
+            live_camera: s.live_camera.clone(),
+            buses: s.buses.clone(),
+            interactive: s.interactive.clone(),
+            alert: s.alert.clone(),
+            stack: s.stack.clone(),
+        }
+    }
 }
 
 impl Engine {
@@ -217,8 +283,92 @@ impl Engine {
         if let Some(set) = db.setting(SCENES_KEY).ok().flatten().and_then(|j| serde_json::from_str::<crate::scenes::SceneSet>(&j).ok()) {
             state.scene_set = set.sane();
         }
+        state.bible_version = db.setting(BIBLE_VERSION_KEY).ok().flatten().unwrap_or_default();
         let (tx, _) = watch::channel(state);
-        Arc::new(Self { db: Mutex::new(db), tx })
+        Arc::new(Self { db: Mutex::new(db), tx, on_air_saved: Mutex::new(String::new()), camera_back: Mutex::new(None) })
+    }
+
+    /// Abriu o programa: num dia diferente do da última abertura, o que entrou na hora
+    /// (`ServiceItem::adhoc`) sai da ordem do culto; o montado com "Adicionar ao culto" fica.
+    /// `today`: o dia no relógio local ("2026-12-24"). Devolve quantos itens saíram.
+    pub fn new_day(&self, today: &str) -> usize {
+        let last = self.db().setting(SERVICE_DAY_KEY).ok().flatten().unwrap_or_default();
+        if last == today {
+            return 0;
+        }
+        if let Err(e) = self.db().set_setting(SERVICE_DAY_KEY, today) {
+            tracing::warn!("não consegui guardar o dia: {e}");
+        }
+        let mut removed = 0;
+        self.tx.send_modify(|s| {
+            let before = s.service.items.len();
+            s.service.items.retain(|i| !i.adhoc);
+            removed = before - s.service.items.len();
+            if removed > 0 {
+                let items = &s.service.items;
+                let has = |c: &Option<Cursor>| c.filter(|c| items.iter().any(|i| i.id == c.item));
+                (s.live, s.preview) = (has(&s.live), has(&s.preview));
+                resolve_slides(s);
+                s.revision += 1;
+            }
+        });
+        if removed > 0 {
+            tracing::info!("dia novo: {removed} itens que entraram na hora saíram do culto");
+            self.persist_service();
+        }
+        removed
+    }
+
+    /// Grava o que está no ar (só se mudou desde a última vez). Chamado a cada comando; ao abrir
+    /// normalmente, grava o telão vazio (uma queda logo depois não traz a reunião de ontem).
+    pub fn save_on_air(&self) {
+        let Ok(json) = serde_json::to_string(&OnAir::of(&self.tx.borrow())) else { return };
+        let mut saved = self.on_air_saved.lock().unwrap_or_else(|e| e.into_inner());
+        if *saved == json {
+            return;
+        }
+        if let Err(e) = self.db().set_setting(ON_AIR_KEY, &json) {
+            tracing::warn!("não consegui guardar o que está no ar: {e}");
+            return;
+        }
+        *saved = json;
+    }
+
+    /// Depois de uma queda (o launcher reabriu, `crashed_ms` = quando caiu): volta o que estava no
+    /// ar. Vídeo e música continuam do ponto em que estavam quando caiu; a câmera do telão volta
+    /// quando reconectar. `false` se não havia nada guardado.
+    pub fn recover(&self, crashed_ms: u64) -> bool {
+        let Some(a) = self.db().setting(ON_AIR_KEY).ok().flatten().and_then(|j| serde_json::from_str::<OnAir>(&j).ok()) else {
+            return false;
+        };
+        let now = now_ms();
+        let resume = |p: Playback| if p.playing { Playback { position_ms: p.position_at(crashed_ms), at_ms: now, ..p } } else { p };
+        let mut camera = None;
+        self.tx.send_modify(|s| {
+            let has = |c: &Option<Cursor>| c.filter(|c| s.service.items.iter().any(|i| i.id == c.item));
+            s.live = has(&a.live);
+            s.preview = has(&a.preview);
+            s.mode = a.mode;
+            s.live_media = a.live_media.clone();
+            s.live_media_item = a.live_media_item;
+            s.playback = resume(a.playback);
+            s.live_audio = a.live_audio.clone();
+            s.live_audio_item = a.live_audio_item;
+            s.audio_playback = resume(a.audio_playback);
+            match &a.live_camera {
+                Some(id) if s.cameras.iter().any(|c| &c.id == id) => s.live_camera = Some(id.clone()),
+                other => camera = other.clone(),
+            }
+            s.buses = a.buses.clone();
+            s.interactive = a.interactive.clone();
+            s.alert = a.alert.clone();
+            s.stack = a.stack.clone();
+            resolve_slides(s);
+            s.revision += 1;
+        });
+        *self.camera_back.lock().unwrap_or_else(|e| e.into_inner()) = camera;
+        self.save_on_air();
+        true
     }
 
     pub fn db(&self) -> MutexGuard<'_, Db> {
@@ -231,6 +381,17 @@ impl Engine {
 
     pub fn subscribe(&self) -> watch::Receiver<LiveState> {
         self.tx.subscribe()
+    }
+
+    /// Automações que dependem do relógio; o programa chama a cada segundo. Hoje: a contagem
+    /// que zerou sai do telão `COUNTDOWN_OFF_MS` depois (Configurações › Geral,
+    /// `countdown_auto_off`). Devolve `true` se tirou algo do telão.
+    pub fn tick(&self, now: u64) -> bool {
+        if !self.tx.borrow().interactive.countdown_expired(now, COUNTDOWN_OFF_MS) {
+            return false;
+        }
+        let on = crate::GeneralSettings::load(&self.db()).map(|g| g.countdown_auto_off).unwrap_or(true);
+        on && self.apply(Command::InteractiveShow { what: None }).is_ok()
     }
 
     /// Aplica um comando. No modo de depuração, cada comando vai ao registro
@@ -265,11 +426,21 @@ impl Engine {
             });
             return self.apply(*p.command);
         }
+        // Bíblia pedida sem versão (celular, versão antiga): a última escolhida, ou a primeira instalada.
+        let cmd = match cmd {
+            Command::ShowBible { reference, version, preview } if version.trim().is_empty() => {
+                Command::ShowBible { reference, version: self.default_bible_version(), preview }
+            }
+            Command::AddBible { reference, version } if version.trim().is_empty() => {
+                Command::AddBible { reference, version: self.default_bible_version() }
+            }
+            c => c,
+        };
         // Itens que precisam do banco são montados antes de travar o estado.
         // `at`: slide que vai ao ar quando o item é montado aqui (Bíblia).
         let mut at = 0;
         let new_item = match &cmd {
-            Command::AddSong { song_id } | Command::RefreshSong { song_id } => Some(self.song_item(*song_id)?),
+            Command::AddSong { song_id, .. } | Command::RefreshSong { song_id } => Some(self.song_item(*song_id)?),
             Command::SetSongKey { item, key } => {
                 if !key.trim().is_empty() && crate::chords::key_root(key).is_none() {
                     return Err(Error::Invalid(format!("tom “{}” não existe (use C, D, F#, Bb, Em…)", key.trim())));
@@ -304,10 +475,10 @@ impl Engine {
                     let end = if forward { c.slide + 1 >= it.slides.len() } else { c.slide == 0 };
                     (it.kind == ItemKind::Bible && end).then_some(it)
                 });
-                match edge.map(|it| (it.id, self.bible_continue(it, forward))) {
-                    Some((id, Ok(Some((item, slide))))) => {
+                match edge.map(|it| (it.id, it.adhoc, self.bible_continue(it, forward))) {
+                    Some((id, adhoc, Ok(Some((item, slide))))) => {
                         at = slide;
-                        Some(ServiceItem { id, ..item })
+                        Some(ServiceItem { id, adhoc, ..item })
                     }
                     _ => None,
                 }
@@ -320,6 +491,7 @@ impl Engine {
                 at = (*slide).min(p.slides.len() - 1);
                 Some(ServiceItem {
                     id: Uuid::new_v4(),
+                    adhoc: false,
                     kind: ItemKind::Presentation,
                     title: p.title,
                     subtitle: format!("{} slides", p.slides.len()),
@@ -331,6 +503,7 @@ impl Engine {
             }
             Command::AddPresentation { title, slides } => Some(ServiceItem {
                 id: Uuid::new_v4(),
+                adhoc: false,
                 kind: ItemKind::Presentation,
                 title: title.trim().to_string(),
                 subtitle: format!("{} slides", slides.len()),
@@ -341,6 +514,7 @@ impl Engine {
             }),
             Command::AddText { title, text } => Some(ServiceItem {
                 id: Uuid::new_v4(),
+                adhoc: false,
                 kind: ItemKind::Text,
                 title: title.clone(),
                 subtitle: String::new(),
@@ -349,7 +523,7 @@ impl Engine {
                 media: None,
                 song: None,
             }),
-            Command::AddMedia { media_id } | Command::SetMediaLayer { media_id, .. } => Some(self.media_item(*media_id)?),
+            Command::AddMedia { media_id, .. } | Command::SetMediaLayer { media_id, .. } => Some(self.media_item(*media_id)?),
             _ => None,
         };
 
@@ -361,9 +535,11 @@ impl Engine {
         let mut result = Ok(());
         let mut service_changed = false;
         let mut scenes_changed = false;
+        let mut version_changed = false;
         let raise = raise_of(&cmd);
         self.tx.send_modify(|s| {
             let before = s.clone();
+            let raise = visual_air(&before, &cmd, raise);
             result = apply_to_state(s, cmd, new_item, at);
             if result.is_ok() {
                 if let Some(r) = raise {
@@ -375,6 +551,7 @@ impl Engine {
                 s.revision += 1;
                 service_changed = s.service != before.service;
                 scenes_changed = s.scene_set != before.scene_set;
+                version_changed = s.bible_version != before.bible_version;
             } else {
                 // Comando recusado não deixa nada pela metade.
                 *s = before;
@@ -385,6 +562,19 @@ impl Engine {
         }
         if scenes_changed {
             self.persist_scenes();
+        }
+        if result.is_ok() {
+            // Pôs outra coisa no ar: a câmera de antes da queda não volta mais sozinha.
+            if raise.is_some() {
+                *self.camera_back.lock().unwrap_or_else(|e| e.into_inner()) = None;
+            }
+            self.save_on_air();
+        }
+        if version_changed {
+            let v = self.tx.borrow().bible_version.clone();
+            if let Err(e) = self.db().set_setting(BIBLE_VERSION_KEY, &v) {
+                tracing::warn!("não consegui salvar a versão da Bíblia: {e}");
+            }
         }
         if let (Ok(()), Some(wallpaper)) = (&result, &wallpaper_to_save) {
             if let Ok(json) = serde_json::to_string(wallpaper) {
@@ -399,9 +589,17 @@ impl Engine {
     /// Câmeras conectadas agora (chamado pelo servidor de rede). Se a câmera
     /// no ar desconectar, ela sai do ar.
     pub fn set_cameras(&self, cameras: Vec<Camera>) {
+        // Câmera que estava no telão antes da queda: volta ao ar quando reconecta.
+        let back = {
+            let mut b = self.camera_back.lock().unwrap_or_else(|e| e.into_inner());
+            if b.as_ref().is_some_and(|id| cameras.iter().any(|c| &c.id == id)) { b.take() } else { None }
+        };
         self.tx.send_modify(|s| {
             if s.live_camera.as_ref().is_some_and(|id| !cameras.iter().any(|c| &c.id == id)) {
                 s.live_camera = None;
+            }
+            if let Some(id) = back {
+                s.live_camera = Some(id);
             }
             // Câmera nova entra na primeira vaga livre (as cenas já a usam).
             for c in &cameras {
@@ -415,6 +613,14 @@ impl Engine {
             s.cameras = cameras;
             s.revision += 1;
         });
+        self.save_on_air();
+    }
+
+    /// A última versão da Bíblia escolhida, se ainda está instalada; senão a primeira instalada.
+    fn default_bible_version(&self) -> String {
+        let last = self.tx.borrow().bible_version.clone();
+        let list = self.db().bible_versions().unwrap_or_default();
+        list.iter().find(|v| v.abbrev.eq_ignore_ascii_case(&last)).or(list.first()).map(|v| v.abbrev.clone()).unwrap_or(last)
     }
 
     fn persist_scenes(&self) {
@@ -474,6 +680,7 @@ impl Engine {
         };
         Ok(ServiceItem {
             id: Uuid::new_v4(),
+            adhoc: false,
             kind: ItemKind::Song,
             title: s.title,
             subtitle,
@@ -499,6 +706,7 @@ impl Engine {
         };
         Ok(ServiceItem {
             id: Uuid::new_v4(),
+            adhoc: false,
             kind,
             title: m.name.clone(),
             subtitle,
@@ -536,6 +744,7 @@ impl Engine {
         let shown = Reference { verse_start: Some(verses[0].verse), verse_end: Some(verses.last().unwrap().verse), ..r };
         Ok(ServiceItem {
             id: Uuid::new_v4(),
+            adhoc: false,
             kind: ItemKind::Bible,
             title: shown.display(),
             subtitle: format!("{version} · {} versículos", slides.len()),
@@ -657,8 +866,8 @@ fn go_live(s: &mut LiveState, idx: usize, slide: usize) {
     };
     let next_item = s.service.items.get(idx + 1).map(|n| Cursor { item: n.id, slide: 0 });
     match (media, kind) {
-        // Nível 1: foto/vídeo. Tira o texto anterior (senão a letra da música
-        // de antes ficaria por cima do vídeo de avisos).
+        // Foto/vídeo: entra por cima (pilha dinâmica, `restack`). O texto que estava no ar fica
+        // embaixo, esperando: volta quando o vídeo acaba ou a foto sai. Próximo segue o texto.
         (Some(m), ItemKind::Image | ItemKind::Video) => {
             // Vídeo com som e música não tocam juntos: o mais novo vale.
             if m.kind == MediaKind::Video {
@@ -669,8 +878,9 @@ fn go_live(s: &mut LiveState, idx: usize, slide: usize) {
             s.live_media = Some(m);
             s.live_media_item = Some(id);
             s.live_camera = None;
-            s.live = None;
-            s.preview = next_item;
+            if s.live.is_none() {
+                s.preview = next_item;
+            }
         }
         // Música: só som, o telão não muda.
         (Some(m), ItemKind::Audio) => {
@@ -721,6 +931,21 @@ fn raise_of(cmd: &Command) -> Option<Raise> {
         // Votos do quiz chegam o tempo todo: não puxam o quiz para cima.
         _ => return None,
     })
+}
+
+/// Foto/vídeo do culto indo ao ar (GoLive, prévia → ar) sobe a mídia, não o texto: o texto
+/// que estava no ar fica embaixo, esperando o vídeo acabar ou a foto sair.
+fn visual_air(s: &LiveState, cmd: &Command, r: Option<Raise>) -> Option<Raise> {
+    let target = match cmd {
+        Command::GoLive { item, .. } => Some(*item),
+        Command::PreviewToLive => s.preview.map(|c| c.item),
+        _ => None,
+    };
+    let kind = target.and_then(|id| s.service.items.iter().find(|i| i.id == id)).map(|i| i.kind);
+    match (r, kind) {
+        (Some(Raise::Air), Some(ItemKind::Image | ItemKind::Video)) => Some(Raise::Media),
+        _ => r,
+    }
 }
 
 /// Pilha dinâmica: o que acabou de entrar no ar cobre o que já estava (o
@@ -897,15 +1122,29 @@ fn pb(s: &mut LiveState, audio: bool) -> &mut Playback {
 
 fn apply_to_state(s: &mut LiveState, cmd: Command, new_item: Option<ServiceItem>, at: usize) -> Result<()> {
     match cmd {
-        Command::AddSong { .. }
-        | Command::AddBible { .. }
-        | Command::AddText { .. }
-        | Command::AddMedia { .. }
-        | Command::AddPresentation { .. } => {
+        Command::AddSong { adhoc, .. } | Command::AddMedia { adhoc, .. } => {
+            let fresh = new_item.expect("item montado antes");
+            let same = |i: &ServiceItem| i.kind == fresh.kind && i.source == fresh.source;
+            match s.service.items.iter_mut().find(|i| same(i) && (adhoc || i.adhoc)) {
+                // Na hora: reaproveita o que já está no culto (não duplica). "Adicionar ao culto"
+                // de um que entrou na hora: ele passa a ficar.
+                Some(it) => it.adhoc &= adhoc,
+                None => s.service.items.push(ServiceItem { adhoc, ..fresh }),
+            }
+        }
+        Command::AddBible { .. } | Command::AddText { .. } | Command::AddPresentation { .. } => {
             s.service.items.push(new_item.expect("item montado antes"));
         }
-        Command::ShowBible { preview, .. } | Command::ShowPresentation { preview, .. } => {
+        Command::ShowBible { preview, version, .. } => {
             show_now(s, new_item.expect("item montado antes"), at, preview);
+            // Projetou nesta versão: ela vira a escolhida em todo lugar.
+            s.bible_version = version.trim().to_uppercase();
+        }
+        Command::ShowPresentation { preview, .. } => {
+            show_now(s, new_item.expect("item montado antes"), at, preview);
+        }
+        Command::SetBibleVersion { version } => {
+            s.bible_version = version.trim().to_uppercase();
         }
         Command::RefreshSong { song_id } => {
             let fresh = new_item.expect("item montado antes");
@@ -1098,6 +1337,9 @@ fn apply_to_state(s: &mut LiveState, cmd: Command, new_item: Option<ServiceItem>
             s.live_media = None;
             s.live_media_item = None;
             s.live_camera = None;
+            // "Tirar tudo" é tudo: sorteio, contagem, quiz e aviso também saem.
+            s.interactive.showing = None;
+            s.alert = None;
             if s.mode != OutputMode::Black {
                 s.mode = OutputMode::Normal;
             }
@@ -1196,12 +1438,13 @@ fn apply_to_state(s: &mut LiveState, cmd: Command, new_item: Option<ServiceItem>
 fn show_now(s: &mut LiveState, fresh: ServiceItem, at: usize, preview: bool) {
     let idx = match s.service.items.iter().position(|i| i.kind == fresh.kind && i.source == fresh.source) {
         Some(i) => {
-            let id = s.service.items[i].id;
-            s.service.items[i] = ServiceItem { id, ..fresh };
+            let (id, adhoc) = (s.service.items[i].id, s.service.items[i].adhoc);
+            s.service.items[i] = ServiceItem { id, adhoc, ..fresh };
             i
         }
+        // Entrou na hora (Bíblia, apresentação): sai do culto num dia novo (`Engine::new_day`).
         None => {
-            s.service.items.push(fresh);
+            s.service.items.push(ServiceItem { adhoc: true, ..fresh });
             s.service.items.len() - 1
         }
     };
@@ -1360,7 +1603,7 @@ mod tests {
             .save_song(&Song { title: "Exemplo".into(), lyrics: "[V1]\na\n\nb\n\nc".into(), ..Default::default() })
             .unwrap();
         let e = Engine::new(db);
-        e.apply(Command::AddSong { song_id: id }).unwrap();
+        e.apply(Command::AddSong { song_id: id, adhoc: false }).unwrap();
         let item = e.snapshot().service.items[0].id;
         (e, item)
     }
@@ -1372,6 +1615,32 @@ mod tests {
         let verses: Vec<_> = v(1, 1, 3).chain(v(1, 2, 2)).chain(v(2, 1, 2)).collect();
         db.import_verses("TST", "Teste", "", false, &verses).unwrap();
         Engine::new(db)
+    }
+
+    #[test]
+    fn last_bible_version_is_used_everywhere() {
+        let e = engine_with_bible();
+        {
+            let mut db = e.db();
+            db.import_verses("OUT", "Outra", "", false, &[(1, 1, 1, "outra 1.1.1".into())]).unwrap();
+        }
+        let show = |v: &str| Command::ShowBible { reference: "gn 1 1".into(), version: v.into(), preview: false };
+        let text = |e: &Engine| e.snapshot().live_slide.map(|s| s.text).unwrap_or_default();
+        // Nunca escolheu: a primeira instalada.
+        e.apply(show("")).unwrap();
+        assert_eq!(text(&e), "outra 1.1.1");
+        // Projetou na TST: o pedido sem versão (celular) vai na TST.
+        e.apply(show("tst")).unwrap();
+        assert_eq!(e.snapshot().bible_version, "TST");
+        e.apply(Command::ClearLive).unwrap();
+        e.apply(show("")).unwrap();
+        assert_eq!(text(&e), "1.1.1");
+        // Trocou a versão na lista sem projetar: vale também; e fica gravada para a próxima vez.
+        e.apply(Command::SetBibleVersion { version: "out".into() }).unwrap();
+        e.apply(show("")).unwrap();
+        assert_eq!(text(&e), "outra 1.1.1");
+        let db = std::mem::replace(&mut *e.db(), Db::open_in_memory().unwrap());
+        assert_eq!(Engine::new(db).snapshot().bible_version, "OUT");
     }
 
     #[test]
@@ -1505,7 +1774,7 @@ mod tests {
             let db = Db::open(&path).unwrap();
             db.save_song(&Song { title: "X".into(), lyrics: "a".into(), ..Default::default() }).unwrap();
             let e = Engine::new(db);
-            e.apply(Command::AddSong { song_id: 1 }).unwrap();
+            e.apply(Command::AddSong { song_id: 1, adhoc: false }).unwrap();
         }
         let e = Engine::new(Db::open(&path).unwrap());
         assert_eq!(e.snapshot().service.items.len(), 1);
@@ -1528,7 +1797,7 @@ mod tests {
                 db.add_media(MediaKind::Video, "Ondas", "o.mp4", 1, true).unwrap().id,
             )
         };
-        e.apply(Command::AddMedia { media_id: vid }).unwrap();
+        e.apply(Command::AddMedia { media_id: vid, adhoc: false }).unwrap();
         let v_item = e.snapshot().service.items.iter().find(|i| i.kind == ItemKind::Video).unwrap().id;
         assert_eq!(e.snapshot().layers(), Layer::ALL);
         let pick = || Command::RafflePick { pool: vec!["7".into(), "12".into()], remove: true };
@@ -1564,6 +1833,46 @@ mod tests {
     }
 
     #[test]
+    fn verse_waits_under_a_video_and_comes_back() {
+        let e = engine_with_bible();
+        let (vid, pic) = {
+            let db = e.db();
+            (
+                db.add_media(MediaKind::Video, "Avisos", "v.mp4", 1, false).unwrap().id,
+                db.add_media(MediaKind::Image, "Foto", "f.jpg", 0, false).unwrap().id,
+            )
+        };
+        e.apply(Command::ShowBible { reference: "gn 1 1".into(), version: "tst".into(), preview: false }).unwrap();
+        let verse = e.snapshot().live;
+        let preview = e.snapshot().preview;
+        e.apply(Command::AddMedia { media_id: vid, adhoc: false }).unwrap();
+        e.apply(Command::AddMedia { media_id: pic, adhoc: false }).unwrap();
+        let item = |k: ItemKind| e.snapshot().service.items.iter().find(|i| i.kind == k).unwrap().id;
+        let (v_item, p_item) = (item(ItemKind::Video), item(ItemKind::Image));
+
+        // O vídeo entra por cima; o versículo fica embaixo, com a prévia do seguinte.
+        e.apply(Command::GoLive { item: v_item, slide: 0 }).unwrap();
+        let s = e.snapshot();
+        assert_eq!(s.live, verse);
+        assert_eq!(s.preview, preview);
+        assert!(s.live_media.is_some() && s.above(Layer::Media, Layer::Text));
+        // Vídeo do culto que sai (ou acaba): o versículo aparece de novo.
+        e.apply(Command::ClearMedia).unwrap();
+        assert_eq!(e.snapshot().live, verse);
+        // Foto por cima; tocar o mesmo vídeo de novo também fica por cima.
+        e.apply(Command::GoLive { item: p_item, slide: 0 }).unwrap();
+        assert!(e.snapshot().above(Layer::Media, Layer::Text));
+        e.apply(Command::GoLive { item: v_item, slide: 0 }).unwrap();
+        e.apply(Command::GoLive { item: v_item, slide: 0 }).unwrap();
+        assert!(e.snapshot().above(Layer::Media, Layer::Text));
+        // Próximo segue a leitura: o versículo seguinte entra e o vídeo do culto sai.
+        e.apply(Command::Next).unwrap();
+        let s = e.snapshot();
+        assert_eq!(s.live_slide.as_ref().map(|x| x.label.as_str()), Some("1:2"));
+        assert!(s.live_media.is_none() && s.layers()[2] == Layer::Text);
+    }
+
+    #[test]
     fn old_state_without_stack_uses_the_old_order() {
         let mut v = serde_json::to_value(LiveState::default()).unwrap();
         v.as_object_mut().unwrap().remove("stack");
@@ -1582,7 +1891,7 @@ mod tests {
             db.set_media_info(m.id, &crate::media::MediaInfo { width: 1920, height: 1080, duration_ms: 75_000 }).unwrap();
             m.id
         };
-        e.apply(Command::AddMedia { media_id: id }).unwrap();
+        e.apply(Command::AddMedia { media_id: id, adhoc: false }).unwrap();
         let item = e.snapshot().service.items[1].clone();
         assert_eq!(item.kind, ItemKind::Video);
         assert_eq!(item.subtitle, "Vídeo · 1:15");
@@ -1609,9 +1918,9 @@ mod tests {
         assert!(s.live_media.is_some() && s.playback.playing);
         assert_eq!(s.live_slide.unwrap().text, "a");
 
-        // Foto/vídeo entrando tira o texto anterior.
+        // Vídeo em loop é fundo: entra de novo e continua atrás do texto, que fica no ar.
         e.apply(Command::GoLive { item: item.id, slide: 0 }).unwrap();
-        assert!(e.snapshot().live.is_none());
+        assert!(e.snapshot().live.is_some() && e.snapshot().above(Layer::Text, Layer::Media));
 
         e.apply(Command::ClearMedia).unwrap();
         let s = e.snapshot();
@@ -1635,7 +1944,7 @@ mod tests {
         assert_eq!(s.live_slide.as_ref().unwrap().text, "b");
 
         // Música: toca, e o telão continua igual.
-        e.apply(Command::AddMedia { media_id: audio }).unwrap();
+        e.apply(Command::AddMedia { media_id: audio, adhoc: false }).unwrap();
         let a_item = e.snapshot().service.items[1].id;
         e.apply(Command::GoLive { item: a_item, slide: 0 }).unwrap();
         let s2 = e.snapshot();
@@ -1658,6 +1967,118 @@ mod tests {
     }
 
     #[test]
+    fn finished_countdown_leaves_the_screen_by_itself() {
+        let (e, _) = engine_with_song();
+        e.apply(Command::CountdownStart { seconds: 1, title: "O culto começa em".into(), subtitle: String::new() }).unwrap();
+        let ends = e.snapshot().interactive.countdown.unwrap().ends_ms;
+        assert!(!e.tick(ends + COUNTDOWN_OFF_MS - 1), "zerou há pouco: fica");
+        assert_eq!(e.snapshot().interactive.showing, Some(crate::interactive::Showing::Countdown));
+        assert!(e.tick(ends + COUNTDOWN_OFF_MS));
+        assert_eq!(e.snapshot().interactive.showing, None);
+        // Pausada nunca sai sozinha.
+        e.apply(Command::CountdownStart { seconds: 1, title: String::new(), subtitle: String::new() }).unwrap();
+        e.apply(Command::CountdownPause { paused: true }).unwrap();
+        assert!(!e.tick(u64::MAX / 2));
+        // Desligado em Configurações › Geral: fica até o operador tirar.
+        e.apply(Command::CountdownPause { paused: false }).unwrap();
+        let g = crate::GeneralSettings { countdown_auto_off: false, ..Default::default() };
+        g.save(&e.db()).unwrap();
+        assert!(!e.tick(u64::MAX / 2));
+    }
+
+    #[test]
+    fn after_a_crash_what_was_on_air_comes_back() {
+        let e = engine_with_bible();
+        let song = e.db().add_media(MediaKind::Audio, "Hino", "h.mp3", 200_000, false).unwrap().id;
+        e.set_cameras(vec![Camera { id: "pc-cam".into(), name: "Webcam".into() }]);
+        e.apply(Command::ShowBible { reference: "gn 1 2".into(), version: "tst".into(), preview: false }).unwrap();
+        e.apply(Command::AddMedia { media_id: song, adhoc: false }).unwrap();
+        let a_item = e.snapshot().service.items.iter().find(|i| i.kind == ItemKind::Audio).unwrap().id;
+        e.apply(Command::GoLive { item: a_item, slide: 0 }).unwrap();
+        e.apply(Command::SceneProgram { output: "main".into(), scene: "projecao-canto".into() }).unwrap();
+        e.apply(Command::ShowAlert { text: "Carro na porta".into() }).unwrap();
+        let before = e.snapshot();
+        let crashed = before.audio_playback.at_ms + 30_000;
+
+        // Caiu: o banco fica, o programa abre de novo vazio e o launcher pede para voltar.
+        let db = std::mem::replace(&mut *e.db(), Db::open_in_memory().unwrap());
+        let e2 = Engine::new(db);
+        assert!(e2.snapshot().live.is_none());
+        assert!(e2.recover(crashed));
+        let s = e2.snapshot();
+        assert_eq!(s.live, before.live);
+        assert_eq!(s.live_slide.as_ref().map(|x| x.label.as_str()), Some("1:2"));
+        assert_eq!(s.live_audio, before.live_audio);
+        assert!(s.audio_playback.playing);
+        assert_eq!(s.audio_playback.position_ms, before.audio_playback.position_at(crashed), "música do ponto em que caiu");
+        assert_eq!(s.buses.iter().find(|b| b.output == "main").map(|b| b.program.as_str()), Some("projecao-canto"));
+        assert_eq!(s.alert.as_ref().map(|a| a.text.as_str()), Some("Carro na porta"));
+        assert_eq!(s.stack, before.stack);
+
+        // Câmera no telão quando caiu: volta quando reconectar.
+        let cam = || vec![Camera { id: "pc-cam".into(), name: "Webcam".into() }];
+        e2.set_cameras(cam());
+        e2.apply(Command::ShowCamera { id: "pc-cam".into() }).unwrap();
+        let db = std::mem::replace(&mut *e2.db(), Db::open_in_memory().unwrap());
+        let e2 = Engine::new(db);
+        e2.recover(now_ms());
+        assert!(e2.snapshot().live_camera.is_none());
+        e2.set_cameras(cam());
+        assert_eq!(e2.snapshot().live_camera.as_deref(), Some("pc-cam"));
+
+        // Abrir normalmente começa limpo: uma queda logo depois não traz a reunião de antes.
+        let db = std::mem::replace(&mut *e2.db(), Db::open_in_memory().unwrap());
+        let e3 = Engine::new(db);
+        e3.save_on_air();
+        let db = std::mem::replace(&mut *e3.db(), Db::open_in_memory().unwrap());
+        let e4 = Engine::new(db);
+        e4.recover(now_ms());
+        assert!(e4.snapshot().live.is_none() && e4.snapshot().live_audio.is_none() && e4.snapshot().alert.is_none());
+    }
+
+    #[test]
+    fn items_projected_on_the_fly_leave_the_service_on_a_new_day() {
+        let e = engine_with_bible();
+        let (hino, video) = {
+            let db = e.db();
+            let hino = db.save_song(&Song { title: "Hino".into(), lyrics: "a\n\nb".into(), ..Default::default() }).unwrap();
+            (hino, db.add_media(MediaKind::Video, "Avisos", "v.mp4", 1, false).unwrap().id)
+        };
+        assert_eq!(e.new_day("2026-12-24"), 0);
+        // Montado antes: fica.
+        e.apply(Command::AddSong { song_id: hino, adhoc: false }).unwrap();
+        // Na hora: Bíblia, vídeo da Mídia (projetado duas vezes: um item só).
+        e.apply(Command::ShowBible { reference: "gn 1 1".into(), version: "tst".into(), preview: false }).unwrap();
+        e.apply(Command::AddMedia { media_id: video, adhoc: true }).unwrap();
+        e.apply(Command::AddMedia { media_id: video, adhoc: true }).unwrap();
+        let adhoc = |e: &Engine| e.snapshot().service.items.iter().map(|i| i.adhoc).collect::<Vec<_>>();
+        assert_eq!(adhoc(&e), [false, true, true]);
+        // "Adicionar ao culto" do vídeo que entrou na hora: passa a ficar, sem duplicar.
+        e.apply(Command::AddMedia { media_id: video, adhoc: false }).unwrap();
+        assert_eq!(adhoc(&e), [false, true, false]);
+        // Mesmo dia (abriu de novo, ou voltou de uma queda): nada sai.
+        assert_eq!(e.new_day("2026-12-24"), 0);
+        // Dia novo: a Bíblia projetada na hora sai; o que foi montado fica.
+        assert_eq!(e.new_day("2026-12-25"), 1);
+        let s = e.snapshot();
+        assert_eq!(s.service.items.iter().map(|i| i.kind).collect::<Vec<_>>(), [ItemKind::Song, ItemKind::Video]);
+        assert!(s.live.is_none());
+    }
+
+    #[test]
+    fn clear_live_takes_off_interactive_and_alert_too() {
+        let (e, song) = engine_with_song();
+        e.apply(Command::GoLive { item: song, slide: 0 }).unwrap();
+        e.apply(Command::RafflePick { pool: vec!["Maria".into()], remove: false }).unwrap();
+        e.apply(Command::ShowAlert { text: "Mãe do Pedro".into() }).unwrap();
+        e.apply(Command::ClearLive).unwrap();
+        let s = e.snapshot();
+        assert!(s.live.is_none() && s.interactive.showing.is_none() && s.alert.is_none());
+        // O sorteio continua guardado: dá para mostrar de novo.
+        assert!(s.interactive.raffle.is_some());
+    }
+
+    #[test]
     fn text_drops_service_video_and_video_and_music_never_play_together() {
         let (e, song) = engine_with_song();
         let (vid, aud) = {
@@ -1666,8 +2087,8 @@ mod tests {
             let a = db.add_media(MediaKind::Audio, "Hino", "h.mp3", 1, false).unwrap();
             (v.id, a.id)
         };
-        e.apply(Command::AddMedia { media_id: vid }).unwrap();
-        e.apply(Command::AddMedia { media_id: aud }).unwrap();
+        e.apply(Command::AddMedia { media_id: vid, adhoc: false }).unwrap();
+        e.apply(Command::AddMedia { media_id: aud, adhoc: false }).unwrap();
         let items = e.snapshot().service.items;
         let (v_item, a_item) = (items[1].id, items[2].id);
 
@@ -1716,7 +2137,7 @@ mod tests {
         e.apply(Command::SetWallpaper { wallpaper: wp.clone() }).unwrap();
         assert_eq!(e.db().setting(WALLPAPER_KEY).unwrap().as_deref(), Some(r#"{"type":"image","file":"logo.png"}"#));
 
-        e.apply(Command::AddSong { song_id: id }).unwrap();
+        e.apply(Command::AddSong { song_id: id, adhoc: false }).unwrap();
         let item = e.snapshot().service.items[0].id;
         e.apply(Command::GoLive { item, slide: 0 }).unwrap();
         e.apply(Command::ClearLive).unwrap();
@@ -1858,7 +2279,7 @@ mod tests {
         g.song_blank_end = true;
         g.save(&db).unwrap();
         let e = Engine::new(db);
-        e.apply(Command::AddSong { song_id: id }).unwrap();
+        e.apply(Command::AddSong { song_id: id, adhoc: false }).unwrap();
         let item = &e.snapshot().service.items[0];
         let texts: Vec<_> = item.slides.iter().map(|s| s.text.as_str()).collect();
         assert_eq!(texts, vec!["a\nb", "c\nd", "e", "f", ""]);
@@ -1882,9 +2303,9 @@ mod tests {
         let id = db.save_song(&crate::model::Song { title: "T".into(), lyrics: cifra.into(), bpm: 72, ..Default::default() }).unwrap();
         let plain = db.save_song(&crate::model::Song { title: "Sem cifra".into(), lyrics: "a".into(), ..Default::default() }).unwrap();
         let e = Engine::new(db);
-        e.apply(Command::AddSong { song_id: id }).unwrap();
-        e.apply(Command::AddSong { song_id: id }).unwrap();
-        e.apply(Command::AddSong { song_id: plain }).unwrap();
+        e.apply(Command::AddSong { song_id: id, adhoc: false }).unwrap();
+        e.apply(Command::AddSong { song_id: id, adhoc: false }).unwrap();
+        e.apply(Command::AddSong { song_id: plain, adhoc: false }).unwrap();
         let st = e.snapshot();
         let (a, b, p) = (&st.service.items[0], &st.service.items[1], &st.service.items[2]);
         assert_eq!(a.slides[0].text, "Te louvarei", "acordes não vão para o telão");

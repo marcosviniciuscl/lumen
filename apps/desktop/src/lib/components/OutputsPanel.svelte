@@ -13,6 +13,7 @@
   import { sound } from "../sound.svelte";
   import { keyLabel, keysFor, type ActionId } from "../controls.svelte";
   import type { OutputMode } from "../api";
+  import { busOf } from "../scenes";
 
   let { onopen }: { onopen?: () => void } = $props();
 
@@ -31,6 +32,25 @@
     loadLibrary();
     onMedia(loadLibrary);
   });
+
+  // Telão aberto que segue as cenas, com uma cena no ar sem a camada de projeção: o que foi
+  // projetado não aparece lá. Avisa e oferece a cena "Só projeção". Só com algo no ar.
+  const sceneOff = $derived.by(() => {
+    if (!s || !(s.live_slide || s.live_media || s.interactive.showing)) return null;
+    for (const o of screens.list) {
+      if (o.role !== "presentation" || !o.scenes || o.network || !screens.open.includes(o.id)) continue;
+      const sc = s.scene_set.scenes.find((x) => x.id === busOf(s, o.id).program);
+      const shows = (t: string) => !!sc?.layers.some((l) => l.visible && l.type === t);
+      // Só texto no ar: a legenda também mostra.
+      const ok = shows("projection") || (!s.live_media && !s.interactive.showing && shows("caption"));
+      if (sc && !ok) return { output: o.id, scene: sc.name };
+    }
+    return null;
+  });
+  const onlyProjection = $derived(
+    s?.scene_set.scenes.find((x) => x.template === "projecao") ??
+      s?.scene_set.scenes.find((x) => x.layers.some((l) => l.visible && l.type === "projection" && l.w >= 99 && l.h >= 99)),
+  );
 
   const modeLabel: Record<string, string> = {
     clear: "Texto oculto",
@@ -78,7 +98,7 @@
       {#if s.mode !== "normal"}<span class="mode">{modeLabel[s.mode]}</span>{/if}
       <span class="spacer"></span>
       {#if s.live || s.live_media || s.live_camera}
-        <button class="ghost off" title="Tira texto e mídia: volta ao papel de parede" onclick={() => live.send({ type: "clear_live" })}>
+        <button class="ghost off" title="Tira texto, mídia, câmera, interativo e aviso: volta ao papel de parede" onclick={() => live.send({ type: "clear_live" })}>
           <Icon name="x" size={14} /> Tirar tudo
         </button>
       {/if}
@@ -91,6 +111,18 @@
         media={s.live_media} camera={s.live_camera} playback={s.playback}
         motion={live.perf.live_thumbnails || monitorSound} videoBackground={live.perf.video_backgrounds} />
     </div>
+
+    {#if sceneOff}
+      <div class="sc-warn" role="status">
+        <Icon name="alert" size={15} />
+        <span>A cena no ar ({sceneOff.scene}) não mostra a projeção</span>
+        {#if onlyProjection}
+          <button onclick={() => live.send({ type: "scene_program", output: sceneOff!.output, scene: onlyProjection!.id })}>
+            Trocar para {onlyProjection.name}
+          </button>
+        {/if}
+      </div>
+    {/if}
 
     {#if s.live_media?.kind === "video" || s.live_audio}<Player nameOf={(f) => library.find((m) => m.file === f)?.name ?? ""} />{/if}
 
@@ -151,6 +183,11 @@
   .monitor { border-radius: 12px; overflow: hidden; }
   .live-m { box-shadow: 0 0 0 2px var(--live); cursor: pointer; }
   .prev-m { box-shadow: 0 0 0 2px var(--pr); width: 70%; }
+  .sc-warn { display: flex; align-items: center; flex-wrap: wrap; gap: 6px 8px; padding: 8px 10px; border-radius: 10px; font-size: 12.5px;
+    line-height: 1.35; background: color-mix(in srgb, var(--warn) 14%, transparent); color: var(--tx); }
+  .sc-warn > :global(svg) { color: var(--warn); flex-shrink: 0; }
+  .sc-warn span { flex: 1; min-width: 140px; }
+  .sc-warn button { height: 28px; padding: 0 10px; font-size: 12px; }
   .off { height: 26px; padding: 0 8px; font-size: 12px; gap: 4px; }
   .nav { display: grid; grid-template-columns: repeat(3, minmax(0, 1fr)) 40px; gap: 8px; }
   .nav > button { height: 40px; min-width: 0; padding: 0 8px; overflow: hidden; white-space: nowrap; }

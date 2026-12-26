@@ -49,8 +49,12 @@ fn save(name: &str, img: &[u8], w: u32, h: u32) {
 
 #[test]
 fn slide_text_over_gradient() {
+    use lumen_core::style::TextStyle;
     let Some(g) = gpu() else { return };
-    let mut o = output(g);
+    // Fundo das letras desligado: a letra fica sobre o papel de parede.
+    let set = Settings { text: TextStyle { text_background_on: false, ..TextStyle::default() }, ..Default::default() };
+    let mut o = Output::new(g, set, Box::new(|_| None));
+    o.resize(960, 540);
     o.set_state(state());
     let img = o.render_rgba();
     save("slide", &img, 960, 540);
@@ -75,9 +79,11 @@ fn black_hides_everything_and_logo_shows_church() {
     o.set_state(st);
     let img = o.render_rgba();
     save("logo", &img, 960, 540);
-    // A marca roxa no centro.
-    let c = px(&img, 960, 480, 220);
-    assert!(c[2] > 150 && c[0] > 70, "marca roxa: {c:?}");
+    // Só o nome da igreja, branco, no meio da tela; nada de cor (o quadrado roxo saiu).
+    let row = |y: u32| (0..960).map(|x| px(&img, 960, x, y)).collect::<Vec<_>>();
+    assert!(row(270).iter().any(|c| c[0] > 200 && c[1] > 200 && c[2] > 200), "nome da igreja no meio");
+    let purple = img.chunks(4).position(|p| u16::from(p[2]) > u16::from(p[0]) + 20);
+    assert!(purple.is_none(), "sem roxo: {:?}", purple.map(|i| (i % 960, i / 960, &img[i * 4..i * 4 + 4])));
 }
 
 #[test]
@@ -210,7 +216,7 @@ fn text_style_moves_text_to_the_bottom_with_band() {
 }
 
 #[test]
-fn bible_background_replaces_the_wallpaper_only_for_verses() {
+fn own_background_replaces_the_wallpaper_behind_verses_and_songs() {
     use lumen_core::model::FooterKind;
     use lumen_core::style::TextStyle;
     let Some(g) = gpu() else { return };
@@ -231,10 +237,16 @@ fn bible_background_replaces_the_wallpaper_only_for_verses() {
     let c = px(&img, 960, 2, 2);
     assert!(c[0] < 8 && c[1] < 8 && c[2] < 8, "preto liso: {c:?}");
 
-    // Música continua com o papel de parede.
+    // Música: o fundo das letras vem ligado (preto liso); desligado, volta o papel de parede.
     o.set_state(state());
     let c = px(&o.render_rgba(), 960, 2, 2);
-    assert!((c[2] as i32 - 0x3a).abs() < 12, "degradê na música: {c:?}");
+    assert!(c[0] < 8 && c[1] < 8 && c[2] < 8, "preto liso na música: {c:?}");
+    let off = Settings { text: TextStyle { text_background_on: false, ..TextStyle::default() }, ..Default::default() };
+    let mut o2 = Output::new(g.clone(), off, Box::new(|_| None));
+    o2.resize(960, 540);
+    o2.set_state(state());
+    let c = px(&o2.render_rgba(), 960, 2, 2);
+    assert!((c[2] as i32 - 0x3a).abs() < 12, "degradê na música sem fundo próprio: {c:?}");
 
     // Imagem escolhida em Configurações › Bíblia.
     // Pasta própria: tempdir() é a mesma para os testes que rodam juntos.
@@ -342,4 +354,59 @@ fn sound_track_lists_devices_and_plays_the_test_tone() {
         }
     }
     assert!(pos.is_some(), "o bipe não tocou");
+}
+
+/// Abrir já no ponto (queda, "Continuar projeção"): a posição certa vem logo no começo, sem
+/// esperar a conferência de 5 s. E o arquivo seguinte, aberto do zero, começa do começo.
+#[test]
+fn player_opens_at_the_given_position() {
+    use lumen_render::mpv::{Player, PlayerOptions};
+    let Some(api) = lumen_render::mpv::api() else {
+        eprintln!("sem libmpv, pulando");
+        return;
+    };
+    // 20 s de silêncio em WAV (8 kHz, mono, 16 bits): arquivo de verdade, que dá para procurar.
+    let dir = std::env::temp_dir().join(format!("lumen-render-start-{}", std::process::id()));
+    std::fs::create_dir_all(&dir).unwrap();
+    let wav = |name: &str| {
+        let data = 8_000u32 * 2 * 20;
+        let mut b = Vec::with_capacity(44 + data as usize);
+        b.extend_from_slice(b"RIFF");
+        b.extend_from_slice(&(36 + data).to_le_bytes());
+        b.extend_from_slice(b"WAVEfmt ");
+        b.extend_from_slice(&16u32.to_le_bytes());
+        b.extend_from_slice(&1u16.to_le_bytes()); // PCM
+        b.extend_from_slice(&1u16.to_le_bytes()); // mono
+        b.extend_from_slice(&8_000u32.to_le_bytes());
+        b.extend_from_slice(&16_000u32.to_le_bytes());
+        b.extend_from_slice(&2u16.to_le_bytes());
+        b.extend_from_slice(&16u16.to_le_bytes());
+        b.extend_from_slice(b"data");
+        b.extend_from_slice(&data.to_le_bytes());
+        b.resize(44 + data as usize, 0);
+        let path = dir.join(name);
+        std::fs::write(&path, b).unwrap();
+        path.to_string_lossy().into_owned()
+    };
+    let (a, b) = (wav("a.wav"), wav("b.wav"));
+    let mut p = Player::new(api, &PlayerOptions { audio: true, hwdec: false, video: false, device: Some("null".into()) }).unwrap();
+    p.set("ao", "null");
+    let first_pos = |p: &mut Player| {
+        for _ in 0..80 {
+            std::thread::sleep(std::time::Duration::from_millis(25));
+            p.drain_events();
+            if let Some(ms) = p.position_ms() {
+                return ms;
+            }
+        }
+        panic!("não abriu");
+    };
+    p.load_at(&a, false, 12_000).unwrap();
+    p.set_paused(false);
+    let at = first_pos(&mut p);
+    assert!((12_000..12_600).contains(&at), "abriu em {at} ms");
+    p.load(&b, false).unwrap();
+    let at = first_pos(&mut p);
+    assert!(at < 600, "o seguinte abriu em {at} ms");
+    let _ = std::fs::remove_dir_all(&dir);
 }

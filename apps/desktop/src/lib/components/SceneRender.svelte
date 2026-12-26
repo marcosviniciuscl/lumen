@@ -32,6 +32,9 @@
 
   const s = $derived(live.state!);
   const black = $derived(s.mode === "black" && !sample);
+  // Logo (F3) e só o papel de parede (F2) tomam o telão inteiro, como a tela preta: câmeras,
+  // nome e legenda da cena saem.
+  const takeover = $derived(!sample && (s.mode === "logo" || s.mode === "background"));
   const slide = $derived(sample ?? (s.mode === "normal" ? s.live_slide : null));
   const speaker = $derived(s.scene_set.speaker || (placeholders ? "Nome do pregador" : ""));
 
@@ -67,6 +70,29 @@
 <div class={["frame", { transparent: !!cfg?.transparent }]} bind:clientWidth={width}>
   <div class="stage" style:transform={`scale(${scale})`}>
     {#if scene && !black}
+      {#if takeover}
+        <div class="proj" style:width="1920px">
+          <SlideView
+            slide={null}
+            wallpaper={s.wallpaper}
+            mode={s.mode}
+            alert={null}
+            interactive={s.interactive}
+            stack={s.stack}
+            {animate}
+            durationMs={s.transition_ms}
+            effects={live.perf.text_effects}
+            logoText={live.general?.church_name}
+            media={null}
+            camera={null}
+            playback={s.playback}
+            {motion}
+            audible={false}
+            layers={cfg?.layers}
+            textScale={cfg?.text_scale}
+            videoBackground={live.perf.video_backgrounds} />
+        </div>
+      {:else}
       {#key scene.id}
         {#each scene.layers.filter((l) => l.visible) as l (l.id)}
           <div class={["layer", l.type, animate && l.enter !== "none" && `in-${l.enter}`, { cropped: hasCrop(l.crop) }]} style={box(l)}>
@@ -115,18 +141,17 @@
             {:else if l.type === "name"}
               {#if speaker}<div class="nametag"><span>{speaker}</span></div>{/if}
             {:else if l.type === "logo"}
-              {#if l.w < 50}
-                <div class="logobox corner"><i></i></div>
-              {:else}
-                <div class="logobox"><i></i><span>{live.general?.church_name || "Igreja"}</span></div>
-              {/if}
+              <!-- Sem imagem de logo: o nome da igreja (no canto, menor). -->
+              <div class={["logobox", { corner: l.w < 50 }]}><span>{live.general?.church_name || "Igreja"}</span></div>
             {/if}
             </div>
           </div>
         {/each}
       {/key}
+      {/if}
       {#if s.alert && !sample && (cfg?.layers.alerts ?? true)}
-        <div class="alert"><b>AVISO</b> {s.alert.text}</div>
+        <!-- Igual ao aviso do SlideView e da prancha 03: faixa escura embaixo. -->
+        <div class="alert"><span class="tag">AVISO</span><span>{s.alert.text}</span></div>
       {/if}
     {/if}
   </div>
@@ -158,13 +183,12 @@
   /* Nome de quem fala. */
   .nametag { position: absolute; inset: 0; display: flex; align-items: center; padding: 0 36px; box-sizing: border-box;
     background: rgba(8, 9, 14, 0.78); border-left: 14px solid #7c5cff; font-size: 52px; font-weight: 800; white-space: nowrap; }
-  .logobox { position: absolute; inset: 0; background: #000; display: flex; flex-direction: column; align-items: center; justify-content: center;
-    gap: 22px; font-size: 40px; font-weight: 700; }
-  .logobox.corner { background: none; }
-  .logobox.corner i { width: 70%; height: auto; aspect-ratio: 1; border-radius: 22%; }
-  .logobox i { width: 170px; height: 170px; border-radius: 40px; background: linear-gradient(135deg, #9b7bff, #6a45f0); }
-  .alert { position: absolute; left: 0; right: 0; top: 0; padding: 18px 48px; background: rgba(255, 92, 92, 0.92); font-size: 40px; font-weight: 600; }
-  .alert b { margin-right: 16px; font-weight: 900; }
+  .logobox { position: absolute; inset: 0; background: #000; display: flex; align-items: center; justify-content: center;
+    padding: 0 6%; font-size: 96px; font-weight: 800; text-align: center; line-height: 1.2; }
+  .logobox.corner { background: none; padding: 0; font-size: 34px; text-shadow: 0 2px 10px rgba(0, 0, 0, 0.7); }
+  .alert { position: absolute; left: 0; right: 0; bottom: 0; height: 96px; display: flex; align-items: center; gap: 28px; padding: 0 48px;
+    background: rgba(0, 0, 0, 0.6); font-size: 36px; font-weight: 600; }
+  .alert .tag { background: #ffb547; color: #1a1200; font-weight: 800; font-size: 24px; padding: 8px 26px; border-radius: 999px; }
   /* Animações de entrada. */
   .in-fade { animation-name: in-fade; }
   .in-slide_left { animation-name: in-left; }

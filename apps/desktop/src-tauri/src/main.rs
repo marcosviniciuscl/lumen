@@ -2,6 +2,7 @@
 #![cfg_attr(not(debug_assertions), windows_subsystem = "windows")]
 
 mod autostart;
+mod awake;
 mod browser;
 mod debug;
 mod sound;
@@ -13,6 +14,7 @@ mod launcher_link;
 mod main_window;
 mod media;
 mod midi;
+mod monitors;
 mod native;
 mod notices;
 mod present;
@@ -20,6 +22,7 @@ mod stream;
 mod screens;
 mod screencap;
 mod tray;
+mod webview_guard;
 
 use lumen_core::perf::{self, PerfSettings, Recommendation};
 use lumen_core::{
@@ -284,6 +287,7 @@ async fn set_general(app: AppHandle, settings: GeneralSettings) -> CmdResult<()>
     settings.save(&st.engine.db()).map_err(err)?;
     config::apply_log(&settings);
     config::set_interface(settings.network.interface.clone());
+    awake::apply(&app, &settings);
     sound::set_device(&app, settings.audio_device.clone());
     if before.audio_device != settings.audio_device {
         browser::audio_changed(&app);
@@ -534,6 +538,152 @@ fn gst_feature_rank(current: Option<String>) -> String {
     }
 }
 
+/// AppImage: o AppRun manda o GStreamer (vídeo e som dentro da tela) procurar
+/// plugins só dentro do pacote. Pacote sem eles: sem plugin nenhum, o WebKit
+/// cai ao tocar um vídeo (aconteceu). Aí ficam os do sistema, com a pasta dita
+/// com todas as letras (o GStreamer calcula a pasta a partir de onde a própria
+/// biblioteca está, que no AppImage é outra). E o cache dos plugins fica numa
+/// pasta do Lumen, para um não apagar o do outro.
+///
+/// Pacote com os plugins: o testador de plugins (`gst-plugin-scanner`) tem que
+/// ser o de dentro. Sem ele o GStreamer abre cada plugin dentro do processo da
+/// tela, e um plugin que não se dá com o WebKit derruba a tela (aconteceu com o
+/// Lumen instalado, cujo AppRun, sem `APPDIR`, apontava para `/usr/lib`).
+#[cfg(target_os = "linux")]
+fn gst_appimage_paths() {
+    use std::path::{Path, PathBuf};
+    let Ok(appdir) = std::env::var("APPDIR") else { return };
+    for var in stray_vars(&appdir, |v| std::env::var(v).ok()) {
+        std::env::remove_var(var);
+    }
+    let own = |rel: &str| {
+        let p = Path::new(&appdir).join(rel);
+        p.is_file().then(|| p.to_string_lossy().into_owned())
+    };
+    let helpers = [
+        ("GST_PLUGIN_SCANNER_1_0", own("usr/lib/gstreamer1.0/gstreamer-1.0/gst-plugin-scanner")),
+        ("GST_PTP_HELPER_1_0", own("usr/lib/gstreamer1.0/gstreamer-1.0/gst-ptp-helper")),
+    ];
+    let plugins = Path::new(&appdir).join("usr/lib/gstreamer-1.0");
+    let bundled = std::fs::read_dir(&plugins)
+        .is_ok_and(|d| d.flatten().any(|e| e.file_name().to_string_lossy().starts_with("libgst")));
+    let cache = std::env::var_os("XDG_CACHE_HOME")
+        .map(PathBuf::from)
+        .or_else(|| std::env::var_os("HOME").map(|h| PathBuf::from(h).join(".cache")))
+        .map(|c| c.join("lumen/gstreamer-registry.bin"));
+    // Debian e Ubuntu, Fedora, Arch.
+    let triple = format!("{}-linux-gnu", std::env::consts::ARCH);
+    let exists = |p: &String| Path::new(p).exists();
+    let system: Vec<String> = [format!("/usr/lib/{triple}/gstreamer-1.0"), "/usr/lib64/gstreamer-1.0".into(), "/usr/lib/gstreamer-1.0".into()]
+        .into_iter()
+        .filter(exists)
+        .collect();
+    let scanner = [
+        format!("/usr/lib/{triple}/gstreamer1.0/gstreamer-1.0/gst-plugin-scanner"),
+        "/usr/libexec/gstreamer-1.0/gst-plugin-scanner".into(),
+        "/usr/lib/gstreamer-1.0/gst-plugin-scanner".into(),
+    ]
+    .into_iter()
+    .find(exists);
+    let system = SystemGst { plugins: system, scanner };
+    let bundled = bundled.then_some(&helpers[..]);
+    for (var, value) in gst_env(&appdir, bundled, |v| std::env::var(v).ok(), cache, &system) {
+        match value {
+            Some(v) => std::env::set_var(var, v),
+            None => std::env::remove_var(var),
+        }
+    }
+}
+
+/// Os plugins do GStreamer do sistema (pastas que existem).
+#[cfg(any(target_os = "linux", test))]
+struct SystemGst {
+    plugins: Vec<String>,
+    scanner: Option<String>,
+}
+
+/// O caminho fica dentro da pasta do pacote (`/x/programa.anterior` não fica
+/// dentro de `/x/programa`).
+#[cfg(any(target_os = "linux", test))]
+fn inside(path: &str, appdir: &str) -> bool {
+    std::path::Path::new(path).starts_with(appdir)
+}
+
+/// Variáveis que o AppRun põe para coisas que o pacote não leva (Python, Perl,
+/// Qt). Elas passariam aos programas que o Lumen abre (o LibreOffice usa o
+/// Python do sistema) e a qualquer biblioteca que carregue um Python embutido.
+#[cfg(any(target_os = "linux", test))]
+fn stray_vars(appdir: &str, get: impl Fn(&str) -> Option<String>) -> Vec<&'static str> {
+    ["PYTHONHOME", "PYTHONPATH", "PERLLIB", "QT_PLUGIN_PATH"]
+        .into_iter()
+        .filter(|v| get(v).is_some_and(|value| value.split(':').filter(|p| !p.is_empty()).all(|p| inside(p, appdir))))
+        .collect()
+}
+
+/// O que mudar nas variáveis do GStreamer (`None` = tirar a variável).
+/// `bundled`: o pacote leva os plugins; vem com os programas de apoio de dentro
+/// (variável, caminho se existir).
+#[cfg(any(target_os = "linux", test))]
+fn gst_env(
+    appdir: &str,
+    bundled: Option<&[(&'static str, Option<String>)]>,
+    get: impl Fn(&str) -> Option<String>,
+    cache: Option<std::path::PathBuf>,
+    system: &SystemGst,
+) -> Vec<(&'static str, Option<String>)> {
+    let mut out = Vec::new();
+    let split = |var: &str, keep_inside: bool| -> Vec<String> {
+        get(var)
+            .unwrap_or_default()
+            .split(':')
+            .filter(|p| !p.is_empty() && inside(p, appdir) == keep_inside)
+            .map(str::to_string)
+            .collect()
+    };
+    if let Some(helpers) = bundled {
+        // Só os plugins de dentro: os do sistema são de outra versão do GStreamer.
+        for var in ["GST_PLUGIN_SYSTEM_PATH", "GST_PLUGIN_SYSTEM_PATH_1_0", "GST_PLUGIN_PATH", "GST_PLUGIN_PATH_1_0"] {
+            if split(var, false).is_empty() {
+                continue;
+            }
+            let ours = split(var, true);
+            out.push((var, (!ours.is_empty()).then(|| ours.join(":"))));
+        }
+        for (var, path) in helpers {
+            if get(var) != *path {
+                out.push((var, path.clone()));
+            }
+        }
+    } else {
+        let outside = |var: &str| split(var, false);
+        // O da pessoa (fora do pacote) primeiro, depois o do sistema.
+        let mut paths = outside("GST_PLUGIN_SYSTEM_PATH_1_0");
+        paths.extend(system.plugins.iter().filter(|p| !paths.contains(p)).cloned().collect::<Vec<_>>());
+        out.push(("GST_PLUGIN_SYSTEM_PATH_1_0", (!paths.is_empty()).then(|| paths.join(":"))));
+        for var in ["GST_PLUGIN_SYSTEM_PATH", "GST_PLUGIN_PATH", "GST_PLUGIN_PATH_1_0"] {
+            if get(var).is_some() {
+                let rest = outside(var);
+                out.push((var, (!rest.is_empty()).then(|| rest.join(":"))));
+            }
+        }
+        if get("GST_PLUGIN_SCANNER_1_0").is_none_or(|p| p.starts_with(appdir)) {
+            out.push(("GST_PLUGIN_SCANNER_1_0", system.scanner.clone()));
+        }
+        if get("GST_PLUGIN_SCANNER").is_some_and(|p| p.starts_with(appdir)) {
+            out.push(("GST_PLUGIN_SCANNER", None));
+        }
+    }
+    if get("GST_REGISTRY").is_none() && get("GST_REGISTRY_1_0").is_none() {
+        if let Some(c) = cache {
+            if let Some(dir) = c.parent() {
+                let _ = std::fs::create_dir_all(dir);
+            }
+            out.push(("GST_REGISTRY_1_0", Some(c.to_string_lossy().into_owned())));
+        }
+    }
+    out
+}
+
 fn main() {
     // O launcher (se veio junto) abre o Lumen e reabre se ele cair.
     #[cfg(target_os = "linux")]
@@ -547,6 +697,8 @@ fn main() {
     }
     #[cfg(target_os = "linux")]
     std::env::set_var("GST_PLUGIN_FEATURE_RANK", gst_feature_rank(std::env::var("GST_PLUGIN_FEATURE_RANK").ok()));
+    #[cfg(target_os = "linux")]
+    gst_appimage_paths();
 
     config::init_logging();
 
@@ -561,22 +713,41 @@ fn main() {
             config::apply_pending_restore(&dir);
             app.manage(notices::Notices::default());
             notices::init(app.handle(), &dir);
+            app.manage(webview_guard::Guard::default());
+            webview_guard::start(app.handle());
             app.manage(launcher_link::Link::default());
             launcher_link::connect(app.handle());
             let db = Db::open(&dir.join("lumen.db"))?;
             seed(&db);
-            let theme = {
-                let g = GeneralSettings::load(&db).unwrap_or_default();
-                config::apply_log(&g);
-                config::set_interface(g.network.interface.clone());
-                g.theme
-            };
+            let general = GeneralSettings::load(&db).unwrap_or_default();
+            config::apply_log(&general);
+            config::set_interface(general.network.interface.clone());
+            let theme = general.theme;
             // A janela do operador começa escondida, já com o tamanho da última
             // vez; aparece quando a interface carregar (janelinha de abertura
             // enquanto isso).
             app.manage(main_window::MainWindow::default());
             main_window::restore(app.handle(), theme);
+            awake::apply(app.handle(), &general);
             let engine = Engine::new(db);
+            // Dia novo: o que entrou na hora sai da ordem do culto (o montado fica).
+            engine.new_day(&chrono::Local::now().format("%Y-%m-%d").to_string());
+            // Reaberto pelo launcher depois de uma queda: volta o que estava no ar (texto, mídia e
+            // música no ponto em que estavam, cenas, interativo, aviso). Aberto normalmente: limpo.
+            match std::env::var(launch::ENV_RECOVER).ok().and_then(|v| v.parse::<u64>().ok()) {
+                Some(ms) if engine.recover(ms) => {
+                    tracing::info!("depois da queda, voltou o que estava no ar");
+                    notices::add(
+                        app.handle(),
+                        notices::Level::Ok,
+                        "crash",
+                        "O que estava no ar voltou",
+                        "Texto, vídeo e música voltaram do ponto em que estavam. A câmera volta quando reconectar.",
+                        false,
+                    );
+                }
+                _ => engine.save_on_air(),
+            }
             app.manage(AppState { engine: engine.clone(), server: Mutex::new(None) });
             app.manage(screens::SysState::default());
             app.manage(capture::Captures::default());
@@ -600,6 +771,22 @@ fn main() {
                     }
                 }
             });
+
+            // Automações do relógio (contagem que zerou sai sozinha): Engine::tick.
+            let ticker = engine.clone();
+            std::thread::Builder::new()
+                .name("relogio".into())
+                .spawn(move || loop {
+                    std::thread::sleep(std::time::Duration::from_secs(1));
+                    if ticker.tick(lumen_core::engine::now_ms()) {
+                        tracing::debug!(target: "lumen::comando", "a contagem zerou e saiu do telão sozinha");
+                    }
+                })
+                .ok();
+
+            // Vigia de monitores: abre os telões ao iniciar e quando o projetor é ligado; fecha
+            // quando ele sai (monitors.rs).
+            monitors::start(app.handle());
 
             // Telas para abrir ao iniciar, pelos ids (computador dedicado ao
             // telão, testes): LUMEN_OPEN_SCREENS=main,retorno
@@ -638,7 +825,12 @@ fn main() {
             });
             Ok(())
         })
+        // Página que cai ou trava abre de novo sozinha (webview_guard.rs).
+        .on_page_load(|webview, _| webview_guard::attach(webview))
         .on_window_event(|window, event| {
+            if let tauri::WindowEvent::Destroyed = event {
+                webview_guard::forget(window.app_handle(), window.label());
+            }
             // Fechar a janela do operador fecha o programa inteiro, ou só a
             // esconde se a pessoa escolheu continuar na bandeja (Configurações ›
             // Geral) e o ícone da bandeja apareceu.
@@ -667,6 +859,8 @@ fn main() {
             }
         })
         .invoke_handler(tauri::generate_handler![
+            webview_guard::ui_recovery,
+            webview_guard::ui_alive,
             get_state,
             apply,
             search_songs,
@@ -788,5 +982,77 @@ mod tests {
         let r = super::gst_feature_rank(Some("nvh265dec:MAX".into()));
         assert!(r.ends_with(",nvh265dec:MAX"), "o da pessoa vem por último e vale mais");
         assert_eq!(super::gst_feature_rank(Some(" ".into())), super::gst_feature_rank(None));
+    }
+
+    #[test]
+    fn appimage_without_gstreamer_plugins_uses_the_system_ones() {
+        // Como o AppRun deixa as variáveis (visto no Lumen que caiu ao tocar um vídeo).
+        let vars = |v: &str| match v {
+            "GST_PLUGIN_SYSTEM_PATH" => Some("/tmp/.mount_Lumen.X/usr/lib/gstreamer:".to_string()),
+            "GST_PLUGIN_SYSTEM_PATH_1_0" => Some("/tmp/.mount_Lumen.X/usr/lib/gstreamer-1.0:/opt/gst".to_string()),
+            "GST_PLUGIN_SCANNER_1_0" => Some("/tmp/.mount_Lumen.X/usr/lib/gst-plugin-scanner".to_string()),
+            _ => None,
+        };
+        let dir = tempfile::tempdir().unwrap();
+        let cache = dir.path().join("lumen/gstreamer-registry.bin");
+        let system = super::SystemGst {
+            plugins: vec!["/usr/lib/x86_64-linux-gnu/gstreamer-1.0".into()],
+            scanner: Some("/usr/lib/x86_64-linux-gnu/gstreamer1.0/gstreamer-1.0/gst-plugin-scanner".into()),
+        };
+        let out = super::gst_env("/tmp/.mount_Lumen.X", None, vars, Some(cache.clone()), &system);
+        assert!(out.contains(&("GST_PLUGIN_SYSTEM_PATH", None)), "sem nada além do pacote: a variável sai");
+        assert!(out.contains(&("GST_PLUGIN_SYSTEM_PATH_1_0", Some("/opt/gst:/usr/lib/x86_64-linux-gnu/gstreamer-1.0".into()))));
+        assert!(out.contains(&("GST_PLUGIN_SCANNER_1_0", system.scanner.clone())));
+        assert!(out.contains(&("GST_REGISTRY_1_0", Some(cache.to_string_lossy().into_owned()))));
+        assert!(cache.parent().unwrap().is_dir());
+
+        // Cache escolhido pela pessoa: fica o dela.
+        let theirs = |v: &str| (v == "GST_REGISTRY").then(|| "/x".to_string());
+        assert!(super::gst_env("/a", Some(&[]), theirs, Some(cache), &system).is_empty());
+    }
+
+    #[test]
+    fn installed_package_uses_its_own_plugin_scanner() {
+        // Como o Lumen instalado abriu (AppRun sem APPDIR na hora dos ganchos):
+        // o vídeo derrubava o telão.
+        let app = "/home/m/.local/share/lumen/programa";
+        let vars = |v: &str| match v {
+            "GST_PLUGIN_SYSTEM_PATH_1_0" => Some(format!("{app}/usr/lib/gstreamer-1.0:")),
+            "GST_PLUGIN_PATH_1_0" => Some("/usr/lib/gstreamer-1.0".to_string()),
+            "GST_PLUGIN_SCANNER_1_0" => Some("/usr/lib/gstreamer1.0/gstreamer-1.0/gst-plugin-scanner".to_string()),
+            "GST_PTP_HELPER_1_0" => Some("/usr/lib/gstreamer1.0/gstreamer-1.0/gst-ptp-helper".to_string()),
+            "GST_REGISTRY_1_0" => Some("/r".to_string()),
+            _ => None,
+        };
+        let scanner = format!("{app}/usr/lib/gstreamer1.0/gstreamer-1.0/gst-plugin-scanner");
+        let helpers = [("GST_PLUGIN_SCANNER_1_0", Some(scanner.clone())), ("GST_PTP_HELPER_1_0", None)];
+        let system = super::SystemGst { plugins: vec![], scanner: None };
+        let mut out = super::gst_env(app, Some(&helpers), vars, None, &system);
+        out.sort();
+        assert_eq!(
+            out,
+            vec![("GST_PLUGIN_PATH_1_0", None), ("GST_PLUGIN_SCANNER_1_0", Some(scanner)), ("GST_PTP_HELPER_1_0", None)]
+        );
+        // Tudo certo (AppImage aberto direto): nada muda.
+        let fine = |v: &str| match v {
+            "GST_PLUGIN_SYSTEM_PATH_1_0" | "GST_PLUGIN_PATH_1_0" => Some(format!("{app}/usr/lib/gstreamer-1.0")),
+            "GST_REGISTRY_1_0" => Some("/r".to_string()),
+            v => helpers.iter().find(|(h, _)| *h == v).and_then(|(_, p)| p.clone()),
+        };
+        assert!(super::gst_env(app, Some(&helpers), fine, None, &system).is_empty());
+    }
+
+    #[test]
+    fn python_vars_of_the_package_do_not_leak() {
+        let app = "/p/programa";
+        let vars = |v: &str| match v {
+            "PYTHONHOME" => Some(format!("{app}/usr/")),
+            "PYTHONPATH" => Some(format!("{app}/usr/share/pyshared/:")),
+            "PERLLIB" => Some(format!("{app}/usr/share/perl5/:/home/m/perl")),
+            "QT_PLUGIN_PATH" => Some("/p/programa.anterior/usr/lib/qt5/plugins".to_string()),
+            _ => None,
+        };
+        // O da pessoa (fora do pacote) fica.
+        assert_eq!(super::stray_vars(app, vars), vec!["PYTHONHOME", "PYTHONPATH"]);
     }
 }

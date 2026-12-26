@@ -1,6 +1,8 @@
 package app.lumen.remote
 
 import android.Manifest
+import android.app.Activity
+import android.content.pm.ActivityInfo
 import android.content.pm.PackageManager
 import android.os.Build
 import android.util.Size
@@ -15,13 +17,13 @@ import androidx.camera.core.resolutionselector.ResolutionStrategy
 import androidx.camera.lifecycle.ProcessCameraProvider
 import androidx.camera.view.PreviewView
 import androidx.compose.foundation.background
+import androidx.compose.foundation.border
 import androidx.compose.foundation.layout.Arrangement
 import androidx.compose.foundation.layout.Box
 import androidx.compose.foundation.layout.Column
 import androidx.compose.foundation.layout.Row
 import androidx.compose.foundation.layout.fillMaxSize
 import androidx.compose.foundation.layout.fillMaxWidth
-import androidx.compose.foundation.layout.height
 import androidx.compose.foundation.layout.padding
 import androidx.compose.foundation.layout.safeDrawingPadding
 import androidx.compose.foundation.layout.size
@@ -31,7 +33,6 @@ import androidx.compose.material.icons.Icons
 import androidx.compose.material.icons.automirrored.filled.ArrowBack
 import androidx.compose.material.icons.filled.Cameraswitch
 import androidx.compose.material3.Button
-import androidx.compose.material3.ButtonDefaults
 import androidx.compose.material3.FilterChip
 import androidx.compose.material3.Icon
 import androidx.compose.material3.IconButton
@@ -68,13 +69,21 @@ private enum class Quality(val label: String, val size: Size, val fps: Int, val 
 
 /**
  * O celular vira uma câmera do Lumen: transmite pelo Wi-Fi e o operador põe
- * no telão (ou o próprio celular, no botão Projetar). Funciona melhor com o
- * celular deitado e num tripé.
+ * no telão. A tela fica deitada (a imagem do telão é deitada) e não tem botão
+ * de projetar: quem filma não mexe no que o operador está fazendo; só vê se a
+ * câmera está no ar (selo e borda vermelha, prancha 11k). Funciona melhor num tripé.
  */
 @Composable
 fun CameraMode(client: LumenClient, onExit: () -> Unit) {
     val ctx = LocalContext.current
     BackHandler(onBack = onExit)
+    // Deitada enquanto a câmera está aberta; ao sair, volta como estava.
+    DisposableEffect(Unit) {
+        val activity = ctx as? Activity
+        val old = activity?.requestedOrientation
+        activity?.requestedOrientation = ActivityInfo.SCREEN_ORIENTATION_SENSOR_LANDSCAPE
+        onDispose { if (activity != null && old != null) activity.requestedOrientation = old }
+    }
     var granted by remember {
         mutableStateOf(ContextCompat.checkSelfPermission(ctx, Manifest.permission.CAMERA) == PackageManager.PERMISSION_GRANTED)
     }
@@ -153,11 +162,12 @@ private fun CameraLive(client: LumenClient, onExit: () -> Unit) {
         onDispose { provider?.unbindAll() }
     }
 
-    val onAir = state?.liveCamera == camId
-    val known = state?.cameras?.any { it.id == camId } == true
+    val onAir = state?.cameraOnAir(camId) == true
 
     Box(Modifier.fillMaxSize()) {
         AndroidView({ preview }, Modifier.fillMaxSize())
+        // Borda vermelha = a câmera está no ar (prancha 11k).
+        if (onAir) Box(Modifier.fillMaxSize().border(5.dp, C.live))
 
         Row(
             Modifier.fillMaxWidth().safeDrawingPadding().padding(8.dp),
@@ -201,15 +211,10 @@ private fun CameraLive(client: LumenClient, onExit: () -> Unit) {
                     )
                 }
             }
-            Button(
-                onClick = { client.send(if (onAir) cmd("hide_camera") else cmd("show_camera", "id" to camId)) },
-                enabled = known,
-                colors = if (onAir) ButtonDefaults.buttonColors(containerColor = C.live) else ButtonDefaults.buttonColors(),
-                modifier = Modifier.fillMaxWidth().height(46.dp),
-            ) { Text(if (onAir) "Tirar do telão" else "Projetar no telão", fontSize = 15.sp) }
-            if (orientation != android.content.res.Configuration.ORIENTATION_LANDSCAPE) {
-                Text("Dica: deite o celular para a imagem ocupar o telão inteiro.", color = Color.White.copy(alpha = 0.7f), fontSize = 12.sp)
-            }
+            Text(
+                if (onAir) "Borda vermelha = sua câmera está no ar" else "O operador põe a câmera no telão pelo computador",
+                color = Color.White.copy(alpha = 0.75f), fontSize = 12.sp,
+            )
         }
     }
 }

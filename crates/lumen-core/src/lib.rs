@@ -24,6 +24,7 @@ pub mod song;
 pub mod style;
 pub mod stage;
 pub mod text;
+pub mod tools;
 
 pub use db::Db;
 pub use media::{MediaFilter, MediaInfo, MediaItem, MediaKind};

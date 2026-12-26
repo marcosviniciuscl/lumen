@@ -25,16 +25,34 @@
 
   const id = $derived(rowId(label));
   const visible = $derived(!advanced || sui.advanced || sui.flash === id);
+
+  // O controle (interruptor, campo, lista) ganha o nome e a explicação da linha: sem isso o
+  // leitor de tela (e a automação) só via "caixa de seleção" sem nome.
+  function nameControls(el: HTMLElement) {
+    const apply = () => {
+      for (const c of el.querySelectorAll<HTMLElement>("input, textarea, [role=combobox]")) {
+        // Já tem nome próprio (a lista Select usa o title como nome: o da linha é melhor).
+        const named = c.hasAttribute("aria-labelledby") || (c.tagName !== "BUTTON" && !!c.getAttribute("aria-label"));
+        if (named) continue;
+        c.setAttribute("aria-labelledby", `${id}-n`);
+        if (hint) c.setAttribute("aria-describedby", `${id}-h`);
+      }
+    };
+    apply();
+    const mo = new MutationObserver(apply);
+    mo.observe(el, { childList: true, subtree: true });
+    return () => mo.disconnect();
+  }
 </script>
 
 {#if visible}
   <div {id} class={["row", { stack, flash: sui.flash === id }]}>
     {#if changed}<span class="bar" title="Alterado do padrão"></span>{/if}
     <div class="txt">
-      <span class="name">{label}{#if advanced}<span class="adv">avançado</span>{/if}</span>
-      {#if hint}<span class="hint">{hint}</span>{/if}
+      <span class="name"><span id={`${id}-n`}>{label}</span>{#if advanced}<span class="adv">avançado</span>{/if}</span>
+      {#if hint}<span class="hint" id={`${id}-h`}>{hint}</span>{/if}
     </div>
-    {#if children}<div class="ctl">{@render children()}</div>{/if}
+    {#if children}<div class="ctl" {@attach nameControls}>{@render children()}</div>{/if}
   </div>
 {/if}
 

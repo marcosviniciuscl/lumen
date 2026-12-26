@@ -56,13 +56,12 @@
 
   onMount(() => screens.init());
 
-  // Versão da Bíblia: a última usada na tela da Bíblia, ou a primeira instalada.
+  // Versão da Bíblia: a última escolhida em qualquer lugar (LiveState.bible_version), ou a primeira instalada.
   let version = "";
   async function bibleVersion() {
-    if (version) return version;
-    const saved = localStorage.getItem("lumen-bible-version");
+    const saved = live.state?.bible_version ?? "";
     const list = await api.bibleVersions().catch(() => []);
-    version = list.find((v) => v.abbrev === saved)?.abbrev ?? list[0]?.abbrev ?? "";
+    version = list.find((v) => v.abbrev.toUpperCase() === saved.toUpperCase())?.abbrev ?? list[0]?.abbrev ?? "";
     return version;
   }
 
@@ -89,7 +88,8 @@
     const find = (items: ServiceItem[]) => items.find((i) => i.kind === "song" && i.source === String(id));
     let it = find(live.state?.service.items ?? []);
     if (!it) {
-      await live.send({ type: "add_song", song_id: id });
+      // Na hora: sai do culto num dia novo.
+      await live.send({ type: "add_song", song_id: id, adhoc: true });
       const s = await api.getState();
       it = find(s.service.items) ?? s.service.items[s.service.items.length - 1];
     }
@@ -99,9 +99,10 @@
   }
 
   async function showMedia(m: MediaItem, preview: boolean) {
-    await live.send({ type: "add_media", media_id: m.id });
+    await live.send({ type: "add_media", media_id: m.id, adhoc: true });
     const s = await api.getState();
-    const it = s.service.items[s.service.items.length - 1];
+    const it = s.service.items.find((i) => i.kind === m.kind && i.source === String(m.id) && i.adhoc) ??
+      s.service.items.find((i) => i.kind === m.kind && i.source === String(m.id));
     if (it) await live.send({ type: preview ? "preview" : "go_live", item: it.id, slide: 0 });
   }
 

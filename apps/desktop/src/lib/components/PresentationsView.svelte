@@ -140,9 +140,12 @@
 {:else}
   <div class="pgrid scroll">
     {#each list as p (p.id)}
+      <!-- Grupo, não botão: dentro de um botão, "Projetar" e "⋮" somem para a acessibilidade. -->
+      <!-- svelte-ignore a11y_no_noninteractive_tabindex, a11y_no_noninteractive_element_interactions -->
       <div
         class={["pcard", { sel: picked === p.id, cur: onAir(p) }]}
-        role="button"
+        role="group"
+        aria-label={p.title}
         tabindex="0"
         onclick={() => (picked = p.id)}
         ondblclick={() => project(p)}
@@ -175,14 +178,14 @@
           </button>
           <span class="spacer"></span>
           <div class="pmenu-wrap">
-            <button class="ghost sm icon" title="Mais opções" onclick={(e) => { e.stopPropagation(); menuFor = menuFor === p.id ? null : p.id; }}>
+            <button class="ghost sm icon" title="Mais opções" aria-label="Mais opções" onclick={(e) => { e.stopPropagation(); menuFor = menuFor === p.id ? null : p.id; }}>
               <Icon name="more" size={16} />
             </button>
             {#if menuFor === p.id}
               <div class="pmenu" role="menu" tabindex="-1" onclick={(e) => e.stopPropagation()} onkeydown={() => {}}>
-                <button class="ghost" onclick={() => addToService(p)}><Icon name="plus" size={14} /> Adicionar ao culto</button>
-                <button class="ghost" onclick={() => { menuFor = null; renaming = { id: p.id, title: p.title }; }}><Icon name="edit" size={14} /> Renomear</button>
-                <button class="ghost danger" onclick={() => remove(p)}><Icon name="trash" size={14} /> Apagar</button>
+                <button role="menuitem" class="ghost" onclick={() => addToService(p)}><Icon name="plus" size={14} /> Adicionar ao culto</button>
+                <button role="menuitem" class="ghost" onclick={() => { menuFor = null; renaming = { id: p.id, title: p.title }; }}><Icon name="edit" size={14} /> Renomear</button>
+                <button role="menuitem" class="ghost danger" onclick={() => remove(p)}><Icon name="trash" size={14} /> Apagar</button>
               </div>
             {/if}
           </div>

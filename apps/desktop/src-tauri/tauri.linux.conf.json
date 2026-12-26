@@ -2,20 +2,14 @@
   "bundle": {
     "linux": {
       "appimage": {
+        "bundleMediaFramework": true,
         "files": {
           "/usr/lib/libmpv.so": "vendor/linux/libmpv.so",
+          "/usr/bin/ffmpeg": "/usr/bin/ffmpeg",
+          "/usr/bin/pdftoppm": "/usr/bin/pdftoppm",
+          "/usr/bin/pdftotext": "/usr/bin/pdftotext",
           "/usr/share/doc/lumen/COPYRIGHT-libmpv.txt": "vendor/linux/COPYRIGHT-libmpv.txt"
         }
-      },
-      "deb": {
-        "depends": [
-          "libmpv2 | libmpv1",
-          "libayatana-appindicator3-1 | libappindicator3-1",
-          "libnss3",
-          "libgbm1",
-          "libasound2t64 | libasound2",
-          "libcups2t64 | libcups2"
-        ]
       }
     },
     "resources": {

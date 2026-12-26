@@ -38,7 +38,7 @@ import androidx.compose.material3.SwitchDefaults
 import androidx.compose.material3.Text
 import androidx.compose.material3.rememberModalBottomSheetState
 import androidx.compose.runtime.Composable
-import androidx.compose.runtime.DisposableEffect
+import androidx.compose.runtime.LaunchedEffect
 import androidx.compose.runtime.getValue
 import androidx.compose.runtime.mutableStateOf
 import androidx.compose.runtime.remember
@@ -69,6 +69,10 @@ import okhttp3.Response
 import okhttp3.WebSocket
 import okhttp3.WebSocketListener
 import okio.ByteString
+import kotlinx.coroutines.delay
+import kotlinx.coroutines.suspendCancellableCoroutine
+import kotlinx.coroutines.withTimeoutOrNull
+import kotlin.coroutines.resume
 import java.util.concurrent.TimeUnit
 
 /** Aba Cenas (prancha 11l): No ar e Prévia de cada telão, câmeras e cenas. */
@@ -280,30 +284,48 @@ fun SceneThumb(client: LumenClient, s: LiveState, sc: SceneDef?, modifier: Modif
 
 private val camHttp by lazy { OkHttpClient.Builder().readTimeout(0, TimeUnit.MILLISECONDS).build() }
 
-/** Imagem ao vivo de uma câmera (quadros JPEG do computador). */
+/** De quanto em quanto tempo a foto de cada câmera é trocada. */
+private const val CAMERA_PHOTO_MS = 5_000L
+
+/**
+ * Foto de uma câmera (um quadro JPEG do computador), trocada a cada 5 s. Antes era vídeo:
+ * 10 quadros por segundo em cada miniatura, pesado para o celular e para o Wi-Fi. Para ver
+ * a câmera de verdade, o operador olha o computador; aqui basta saber o que está em cada uma.
+ */
 @Composable
 fun CameraThumb(client: LumenClient, id: String, modifier: Modifier = Modifier) {
     var frame by remember(id) { mutableStateOf<ImageBitmap?>(null) }
-    DisposableEffect(id, client.host) {
-        val url = "ws://${client.host.address}:${client.host.port}/camera/watch?id=" + java.net.URLEncoder.encode(id, "UTF-8")
-        var last = 0L
-        val ws = camHttp.newWebSocket(Request.Builder().url(url).build(), object : WebSocketListener() {
-            override fun onMessage(webSocket: WebSocket, bytes: ByteString) {
-                val now = System.currentTimeMillis()
-                if (now - last < 100) return // até 10 quadros por segundo
-                last = now
-                val opts = BitmapFactory.Options().apply { inSampleSize = 2 }
-                BitmapFactory.decodeByteArray(bytes.toByteArray(), 0, bytes.size, opts)?.let { frame = it.asImageBitmap() }
-            }
-            override fun onFailure(webSocket: WebSocket, t: Throwable, response: Response?) {}
-        })
-        onDispose { ws.close(1000, null) }
+    LaunchedEffect(id, client.host) {
+        while (true) {
+            withTimeoutOrNull(4_000) { cameraPhoto(client.host, id) }?.let { frame = it }
+            delay(CAMERA_PHOTO_MS)
+        }
     }
     Box(modifier.background(Color(0xFF14161D)), contentAlignment = Alignment.Center) {
         val f = frame
         if (f != null) Image(f, null, Modifier.fillMaxSize(), contentScale = ContentScale.Crop)
         else Icon(Icons.Outlined.Videocam, null, tint = C.dim)
     }
+}
+
+/** Um quadro da câmera: conecta, pega o primeiro (o computador manda o mais novo na hora) e fecha. */
+private suspend fun cameraPhoto(host: Host, id: String): ImageBitmap? = suspendCancellableCoroutine { cont ->
+    val url = "ws://${host.address}:${host.port}/camera/watch?id=" + java.net.URLEncoder.encode(id, "UTF-8")
+    val ws = camHttp.newWebSocket(Request.Builder().url(url).build(), object : WebSocketListener() {
+        override fun onMessage(webSocket: WebSocket, bytes: ByteString) {
+            webSocket.close(1000, null)
+            val opts = BitmapFactory.Options().apply { inSampleSize = 2 }
+            val bmp = BitmapFactory.decodeByteArray(bytes.toByteArray(), 0, bytes.size, opts)?.asImageBitmap()
+            if (cont.isActive) cont.resume(bmp)
+        }
+        override fun onFailure(webSocket: WebSocket, t: Throwable, response: Response?) {
+            if (cont.isActive) cont.resume(null)
+        }
+        override fun onClosed(webSocket: WebSocket, code: Int, reason: String) {
+            if (cont.isActive) cont.resume(null)
+        }
+    })
+    cont.invokeOnCancellation { ws.cancel() }
 }
 
 // ---------- Ajuste rápido (prancha 11m) ----------

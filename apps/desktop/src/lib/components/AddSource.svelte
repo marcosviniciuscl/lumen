@@ -37,7 +37,16 @@
 
   // ---- Webcam ----
   let locals = $state<LocalCamera[] | null>(null);
-  const loadLocals = () => api.localCameras().then((l) => (locals = l)).catch(() => (locals = []));
+  const loadLocals = () =>
+    api
+      .localCameras()
+      .then((l) => {
+        locals = l;
+        // Uma câmera só (e ainda desligada): já vem escolhida.
+        const free = l.filter((c) => !c.on);
+        if (l.length === 1 && free.length === 1 && !picked) choose(free[0].device);
+      })
+      .catch(() => (locals = []));
 
   // ---- Tela e janela (com miniaturas) ----
   let found = $state<ScreenSource[] | null>(null);
@@ -80,13 +89,20 @@
     else if (kind === "browser") void browsers.load();
   });
 
+  // Nome sugerido pela fonte escolhida. O que a pessoa digitou fica (antes, escolher a câmera
+  // depois de digitar apagava o nome).
+  let suggested = "";
   function choose(key: string) {
     picked = key;
-    if (kind === "camera") name = locals?.find((c) => c.device === key)?.name ?? "";
+    let n: string | null = null;
+    if (kind === "camera") n = locals?.find((c) => c.device === key)?.name ?? "";
     else {
       const f = found?.find((x) => x.key === key);
-      if (f) name = kind === "window" ? `Janela: ${f.name}` : f.name;
+      if (f) n = kind === "window" ? `Janela: ${f.name}` : f.name;
     }
+    if (n === null) return;
+    if (!name.trim() || name === suggested) name = n;
+    suggested = n;
   }
 
   const ready = $derived(kind === "browser" ? !!url.trim() : kind === "phone" ? true : !!picked);
@@ -222,6 +238,7 @@
         <button class="primary">Entendi</button>
       {:else}
         <button type="button" onclick={close}>Cancelar</button>
+        {#if !ready && kind !== "browser"}<span class="as-hint">{kind === "camera" ? "Clique numa câmera" : "Clique numa tela ou janela"}</span>{/if}
         <button class="primary" disabled={!ready || busy}>{busy ? "Abrindo…" : "Adicionar"}</button>
       {/if}
     </footer>
@@ -229,6 +246,7 @@
 </dialog>
 
 <style>
+  .as-hint { font-size: 12px; color: var(--mu); align-self: center; }
   .as { width: min(760px, 94vw); max-height: 88vh; padding: 0; background: var(--s1); color: var(--tx); border: 1px solid var(--bd); border-radius: 16px; }
   .as::backdrop { background: rgba(0, 0, 0, 0.6); }
   .as-in { display: flex; flex-direction: column; max-height: 88vh; }

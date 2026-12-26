@@ -81,10 +81,17 @@ fun BibleTab(client: LumenClient) {
     val listState = rememberLazyListState()
 
     LaunchedEffect(Unit) {
-        runCatching { client.query<List<BibleVersion>>("bible_versions") }.onSuccess {
-            versions = it
-            if (version.isBlank()) version = it.firstOrNull()?.abbrev ?: ""
-        }
+        runCatching { client.query<List<BibleVersion>>("bible_versions") }.onSuccess { versions = it }
+    }
+    // Versão: a escolhida por último em qualquer lugar (computador, Ctrl+K, outro celular), guardada
+    // no computador (LiveState.bible_version). Escolheram lá: aqui acompanha.
+    val chosen = live?.bibleVersion.orEmpty()
+    val role by client.role.collectAsStateWithLifecycle()
+    // Músico e pregador não mudam nada no computador (o porteiro negaria com um erro).
+    val canChoose = role == null || role == "admin" || role == "operator"
+    LaunchedEffect(chosen, versions) {
+        val v = (live ?: LiveState()).bibleVersionIn(versions) ?: return@LaunchedEffect
+        if (version.isBlank() || versions.any { it.abbrev.equals(chosen, ignoreCase = true) }) version = v
     }
     // Busca enquanto digita ("jo 3 16" → João 3:16).
     LaunchedEffect(ref, version) {
@@ -142,7 +149,11 @@ fun BibleTab(client: LumenClient) {
             Modifier.fillMaxWidth().horizontalScroll(rememberScrollState()).padding(16.dp, 14.dp, 16.dp, 6.dp),
             horizontalArrangement = Arrangement.spacedBy(10.dp),
         ) {
-            versions.forEach { v -> Pill(v.abbrev, on = v.abbrev == version, modifier = Modifier.width(64.dp)) { version = v.abbrev } }
+            versions.forEach { v -> Pill(v.abbrev, on = v.abbrev == version, modifier = Modifier.width(64.dp)) {
+                version = v.abbrev
+                // Escolher aqui vale para todos (o computador guarda).
+                if (canChoose && !v.abbrev.equals(chosen, ignoreCase = true)) client.send(cmd("set_bible_version", "version" to v.abbrev))
+            } }
         }
 
         val r = result

@@ -128,7 +128,7 @@
     </Row>
   </Card>
 
-  <Card title="Ao usar" onrestore={() => { g.show_service = DEFAULT_GENERAL.show_service; g.auto_open_output = DEFAULT_GENERAL.auto_open_output; g.close_to_tray = DEFAULT_GENERAL.close_to_tray; }}>
+  <Card title="Ao usar" onrestore={() => { g.show_service = DEFAULT_GENERAL.show_service; g.auto_open_output = DEFAULT_GENERAL.auto_open_output; g.close_to_tray = DEFAULT_GENERAL.close_to_tray; g.keep_screen_on = DEFAULT_GENERAL.keep_screen_on; g.keep_awake = DEFAULT_GENERAL.keep_awake; g.countdown_auto_off = DEFAULT_GENERAL.countdown_auto_off; }}>
     <Row label="Mostrar a ordem do culto" changed={g.show_service !== DEFAULT_GENERAL.show_service}
       hint="Coluna com a lista do culto montada antes. Desligada, você projeta direto das músicas, da Bíblia e da mídia.">
       <input type="checkbox" class="switch" bind:checked={g.show_service} />
@@ -153,6 +153,18 @@
         extensão: <code>sudo apt install gnome-shell-extension-appindicator</code> e entre de novo na sessão.
       </p>
     {/if}
+    <Row label="Não deixar a tela apagar" changed={g.keep_screen_on !== DEFAULT_GENERAL.keep_screen_on}
+      hint="Com o Lumen aberto, a tela deste computador não escurece sozinha quando ninguém mexe.">
+      <input type="checkbox" class="switch" bind:checked={g.keep_screen_on} />
+    </Row>
+    <Row label="Não deixar o computador suspender ou hibernar" changed={g.keep_awake !== DEFAULT_GENERAL.keep_awake}
+      hint="Com o Lumen aberto, o computador não dorme sozinho. Fechar a tampa do notebook continua suspendendo.">
+      <input type="checkbox" class="switch" bind:checked={g.keep_awake} />
+    </Row>
+    <Row label="Tirar a contagem do telão quando zerar" changed={g.countdown_auto_off !== DEFAULT_GENERAL.countdown_auto_off}
+      hint="10 segundos depois de chegar a 00:00, a contagem sai sozinha e o telão volta ao que estava embaixo.">
+      <input type="checkbox" class="switch" bind:checked={g.countdown_auto_off} />
+    </Row>
     <Row label="Refazer o assistente inicial" hint="Escolhe de novo o telão, o desempenho e o celular, passo a passo." advanced>
       <button onclick={onwizard}>Abrir assistente</button>
     </Row>

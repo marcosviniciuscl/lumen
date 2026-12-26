@@ -44,6 +44,14 @@ export function raiseOf(cmd: Command): Raise | null {
   }
 }
 
+/** Igual ao `visual_air` do núcleo: foto/vídeo do culto indo ao ar sobe a mídia, não o texto que fica embaixo. */
+export function visualAir(s: LiveState, cmd: Command, r: Raise | null): Raise | null {
+  const c = cmd as { type: string; item?: string };
+  const target = c.type === "go_live" ? c.item : c.type === "preview_to_live" ? s.preview?.item : undefined;
+  const kind = target ? s.service.items.find((i) => i.id === target)?.kind : undefined;
+  return r === "air" && (kind === "image" || kind === "video") ? "media" : r;
+}
+
 const same = (a: unknown, b: unknown) => JSON.stringify(a ?? null) === JSON.stringify(b ?? null);
 
 /** Igual ao `restack` do núcleo. Fundo em loop vai para baixo de tudo. */

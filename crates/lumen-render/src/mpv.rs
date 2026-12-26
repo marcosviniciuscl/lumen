@@ -365,11 +365,20 @@ impl Player {
 
     /// Abre um arquivo (se já não for o aberto).
     pub fn load(&mut self, path: &str, looped: bool) -> Result<()> {
+        self.load_at(path, looped, 0)
+    }
+
+    /// Abre já em `start_ms`. A libmpv recusa `seek` enquanto o arquivo carrega: o `seek` logo
+    /// depois do `loadfile` se perdia, e a música (depois de uma queda, ou em "Continuar projeção")
+    /// tocava do começo até a conferência seguinte.
+    pub fn load_at(&mut self, path: &str, looped: bool, start_ms: u64) -> Result<()> {
         if self.loaded.as_deref() == Some(path) {
             return Ok(());
         }
-        tracing::debug!(target: "lumen::video", "abrindo {path} (repetir: {looped})");
+        let start = if start_ms == 0 { "none".to_string() } else { format!("{:.3}", start_ms as f64 / 1000.0) };
+        tracing::debug!(target: "lumen::video", "abrindo {path} (repetir: {looped}, a partir de {start} s)");
         self.set("loop-file", if looped { "inf" } else { "no" });
+        self.set("start", &start);
         self.command(&["loadfile", path, "replace"]).inspect_err(|e| tracing::debug!(target: "lumen::video", "loadfile falhou: {e}"))?;
         self.loaded = Some(path.to_string());
         self.frame_w = 0;

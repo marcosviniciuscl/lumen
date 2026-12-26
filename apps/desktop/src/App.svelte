@@ -10,6 +10,7 @@
   import Overlay from "./lib/components/Overlay.svelte";
   import { api, inNet, inTauri } from "./lib/api";
   import { installDebug, setDebug } from "./lib/debug";
+  import { initRecovery } from "./lib/recovery.svelte";
 
   // A mesma aplicação web serve a janela do operador e as de saída:
   // #/output (telão principal), #/output/<id> (outras telas), #/identify/<n>.
@@ -40,8 +41,8 @@
     if (identify || picker) return;
     // A janela do operador aparece quando a tela estiver desenhada (se travar,
     // o Rust a mostra depois de um tempo).
-    live
-      .init()
+    initRecovery()
+      .then(() => live.init())
       .then(() => tick())
       .catch((e) => live.showError(String(e)))
       .finally(appReady);

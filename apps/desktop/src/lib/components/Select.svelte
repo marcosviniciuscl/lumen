@@ -197,7 +197,7 @@
   aria-expanded={open}
   aria-controls={`${uid}-list`}
   aria-activedescendant={open && active >= 0 ? `${uid}-${active}` : undefined}
-  aria-label={label}
+  aria-label={label ?? title}
   {title}
   {disabled}
   onclick={() => (open ? hide() : show())}

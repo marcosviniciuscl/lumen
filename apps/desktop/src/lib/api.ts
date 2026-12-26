@@ -50,6 +50,12 @@ export type GeneralSettings = {
   video_end_hold: boolean;
   /** Fechar a janela deixa o Lumen na bandeja (perto do relógio) em vez de sair. */
   close_to_tray: boolean;
+  /** Com o Lumen aberto, a tela do computador não apaga sozinha. */
+  keep_screen_on: boolean;
+  /** Com o Lumen aberto, o computador não suspende nem hiberna sozinho. */
+  keep_awake: boolean;
+  /** A contagem que zerou sai do telão sozinha 10 s depois. */
+  countdown_auto_off: boolean;
   remote: RemoteSettings;
   network: NetworkSettings;
   backup: BackupSettings;
@@ -82,6 +88,10 @@ export type TextStyle = {
   contrast: boolean;
   /** Imagem atrás dos versículos (arquivo da mídia); null = fundo preto liso. */
   bible_background: string | null;
+  /** Músicas e textos com fundo próprio (ligado por padrão); desligado, a letra fica sobre o papel de parede. */
+  text_background_on: boolean;
+  /** Imagem atrás das músicas e textos (arquivo da mídia); null = fundo preto liso. */
+  text_background: string | null;
 };
 export type Role = "admin" | "operator" | "musician" | "preacher" | "display";
 export type RemoteSettings = {
@@ -151,6 +161,8 @@ export type ServiceItem = {
   slides: Slide[];
   media?: MediaRef;
   song?: SongMeta;
+  /** Entrou na hora (projetado direto), não com "Adicionar ao culto": sai da lista num dia novo. */
+  adhoc?: boolean;
 };
 export type MediaKind = "image" | "video" | "audio";
 export type MediaRef = { id: number; kind: MediaKind; file: string; thumb: string | null; looped: boolean; duration_ms: number; name?: string };
@@ -230,6 +242,8 @@ export type LiveState = {
   mode: OutputMode;
   /** Nível 0. */
   wallpaper: Background;
+  /** Última versão da Bíblia escolhida (sigla); vazio = a primeira instalada. */
+  bible_version?: string;
   transition: Transition;
   transition_ms: number;
   alert: { text: string } | null;
@@ -319,7 +333,8 @@ export type BibleLookup = {
 export type MonitorInfo = { index: number; name: string; width: number; height: number; primary: boolean };
 
 export type Command =
-  | { type: "add_song"; song_id: number }
+  /** `adhoc`: projetado na hora (sai do culto num dia novo); sem ele, "Adicionar ao culto". */
+  | { type: "add_song"; song_id: number; adhoc?: boolean }
   | { type: "add_bible"; reference: string; version: string }
   /** Apresentação da mídia no telão (entra no culto ou reaproveita a que já está lá). */
   | { type: "show_presentation"; id: number; slide?: number; preview?: boolean }
@@ -350,7 +365,8 @@ export type Command =
   | { type: "set_transition"; transition: Transition; ms: number }
   | { type: "show_alert"; text: string }
   | { type: "hide_alert" }
-  | { type: "add_media"; media_id: number }
+  | { type: "set_bible_version"; version: string }
+  | { type: "add_media"; media_id: number; adhoc?: boolean }
   | { type: "media_play"; audio?: boolean }
   | { type: "media_pause"; audio?: boolean }
   | { type: "media_seek"; ms: number; audio?: boolean }
@@ -467,6 +483,8 @@ export const api = {
   trayVisible: () => invoke<boolean>("tray_visible"),
   /** Anotação da tela no lumen.log (debug.ts). */
   uiLog: (level: string, message: string) => invoke<void>("ui_log", { level, message }),
+  uiRecovery: () => invoke<{ safe: boolean }>("ui_recovery"),
+  uiAlive: () => invoke<void>("ui_alive"),
   /** Relatório de erro: grava um .txt na pasta de registro e devolve o texto. */
   bugReport: (note: string) => invoke<{ path: string; text: string }>("bug_report", { note }),
   openReportsFolder: () => invoke<void>("open_reports_folder"),

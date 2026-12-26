@@ -272,9 +272,10 @@ impl Video {
         }
     }
 
-    fn open(&mut self, path: &str, looped: bool) {
+    /// Abre em `start_ms` (`sound::start_ms`: onde o vídeo deveria estar agora).
+    fn open(&mut self, path: &str, looped: bool, start_ms: u64) {
         if self.file != path {
-            if let Err(e) = self.player.load(path, looped) {
+            if let Err(e) = self.player.load_at(path, looped, start_ms) {
                 tracing::warn!("{e}");
             }
             self.file = path.to_string();
@@ -491,8 +492,8 @@ impl Output {
         let phys = self.phys();
         let mut used_images = std::collections::HashSet::new();
 
-        // Texto no ar e, se for versículo, o fundo da Bíblia (imagem ou preto
-        // liso) no lugar do papel de parede e da foto/vídeo. Igual ao SlideView.
+        // Texto no ar e o fundo próprio dele (versículo: o da Bíblia; música e texto: o das letras,
+        // se ligado) no lugar do papel de parede, da foto/vídeo e do interativo. Igual ao SlideView.
         let slide = st.live_slide.clone();
         let show_text = l.text && mode == OutputMode::Normal && slide.as_ref().is_some_and(|s| !s.text.trim().is_empty());
 
@@ -505,12 +506,14 @@ impl Output {
         });
         // Foto, vídeo ou câmera colocados depois do versículo ficam por cima dele.
         let media_on_air = l.media && normalish && (st.live_camera.is_some() || (visual.is_some() && !ended));
-        let bible_mode = show_text
+        let verse = slide.as_ref().is_some_and(|s| s.footer_kind == FooterKind::Reference);
+        let own_bg = show_text
             && !cfg.transparent
-            && slide.as_ref().is_some_and(|s| s.footer_kind == FooterKind::Reference)
+            && slide.as_ref().is_some_and(|s| s.image.is_none())
+            && (verse || self.set.text.text_background_on)
             && !(media_on_air && st.above(Layer::Media, Layer::Text));
-        let camera = st.live_camera.clone().filter(|_| l.media && normalish && !bible_mode);
-        let show_media = l.media && normalish && visual.is_some() && !ended && !bible_mode;
+        let camera = st.live_camera.clone().filter(|_| l.media && normalish && !own_bg);
+        let show_media = l.media && normalish && visual.is_some() && !ended && !own_bg;
         let is_loop_bg = visual.as_ref().is_some_and(|v| v.kind == MediaKind::Video && v.looped && pb.muted);
         let play_video = visual.as_ref().is_some_and(|v| v.kind == MediaKind::Video) && !(is_loop_bg && !self.set.video_backgrounds);
 
@@ -519,7 +522,7 @@ impl Output {
         if mode != OutputMode::Black {
             // papel de parede
             if l.media && !cfg.transparent {
-                let bg = if bible_mode { bible_background(&self.set.text) } else { st.wallpaper.clone() };
+                let bg = if own_bg { text_background(&self.set.text, verse) } else { st.wallpaper.clone() };
                 self.wallpaper(&bg, &mut draws, &mut used_images, &mut wake, phys);
             }
             wall_end = draws.len();
@@ -567,7 +570,7 @@ impl Output {
                         self.video_failed = self.video.is_none().then(Instant::now);
                     }
                     if let Some(vid) = &mut self.video {
-                        vid.open(&path.to_string_lossy(), v.looped);
+                        vid.open(&path.to_string_lossy(), v.looped, crate::sound::start_ms(&pb, v.looped, v.duration_ms, now_ms));
                         vid.sync(&pb, v.looped, v.duration_ms, self.set.audible, now_ms);
                         vid.frame(&gpu, phys);
                         if let Some(t) = &vid.tex {
@@ -637,7 +640,10 @@ impl Output {
         }
 
         // ----- texto: véu escuro se houver algo embaixo dele -----
-        let it_on_air = st.interactive.showing.is_some() && mode != OutputMode::Black;
+        // Interativo embaixo de um texto com fundo próprio fica escondido (volta quando o texto sai).
+        let it_on_air = st.interactive.showing.is_some()
+            && mode != OutputMode::Black
+            && !(own_bg && st.above(Layer::Text, Layer::Interactive));
         let scrim = ((show_media || (camera.is_some() && mode != OutputMode::Black)) && st.above(Layer::Text, Layer::Media))
             || (it_on_air && st.above(Layer::Text, Layer::Interactive));
         let text_key = slide.as_ref().filter(|_| show_text).map(|s| self.text_key(s, scrim));
@@ -666,7 +672,7 @@ impl Output {
 
         // ----- interativos -----
         let it = st.interactive.clone();
-        let it_key = it.showing.filter(|_| mode != OutputMode::Black).map(|s| format!("it:{s:?}"));
+        let it_key = it.showing.filter(|_| it_on_air).map(|s| format!("it:{s:?}"));
         self.f_it.set(it_key, now, dur);
         let items = self.f_it.items(now);
         if !items.is_empty() {
@@ -746,7 +752,7 @@ impl Output {
                         self.video_failed = self.bg_video.is_none().then(Instant::now);
                     }
                     if let Some(v) = &mut self.bg_video {
-                        v.open(&path.to_string_lossy(), true);
+                        v.open(&path.to_string_lossy(), true, 0);
                         v.player.set_paused(false);
                         v.frame(&self.comp.gpu().clone(), phys_cover(phys));
                         if let Some(t) = v.tex.clone() {
@@ -872,16 +878,17 @@ fn phys_cover(p: (u32, u32)) -> (u32, u32) {
 
 /// Texto do slide, igual ao `.content` do SlideView: caixa com margens,
 /// tamanho automático (112 px até caber), rodapé (referência) embaixo.
-/// Mesmas medidas do `SlideView.svelte` (o telão web).
-#[allow(clippy::too_many_arguments)]
-/// Fundo atrás dos versículos (Configurações › Bíblia): imagem ou preto liso.
-fn bible_background(ts: &TextStyle) -> Background {
-    match &ts.bible_background {
+/// Fundo próprio do texto no ar: versículo, o da Bíblia (Configurações › Bíblia); música e texto,
+/// o das letras (Configurações › Texto e slides). Imagem ou preto liso.
+fn text_background(ts: &TextStyle, verse: bool) -> Background {
+    match if verse { &ts.bible_background } else { &ts.text_background } {
         Some(file) => Background::Image { file: file.clone() },
         None => Background::Color { color: "#000000".into() },
     }
 }
 
+/// Mesmas medidas do `SlideView.svelte` (o telão web).
+#[allow(clippy::too_many_arguments)]
 fn draw_text(c: &mut Canvas, slide: &Slide, scrim: bool, sm: f32, scale: f32, effects: bool, ts: &TextStyle) {
     if scrim && !ts.contrast {
         c.rect(0.0, 0.0, W as f32, H as f32, rgba(0, 0, 0, 0.38));
@@ -927,16 +934,14 @@ fn draw_text(c: &mut Canvas, slide: &Slide, scrim: bool, sm: f32, scale: f32, ef
     }
 }
 
+/// Tela de logo: o nome da igreja, grande, no meio da tela preta (igual ao `.logo` do `SlideView`).
 fn draw_logo(c: &mut Canvas, church: &str) {
     c.rect(0.0, 0.0, W as f32, H as f32, [0, 0, 0, 255]);
     let name = if church.trim().is_empty() { "Lumen" } else { church };
-    let st = Style::new(64.0, 800).center();
-    let laid = c.layout(name, &st, Some(W as f32 - 160.0));
-    let total = 220.0 + 36.0 + laid.height;
-    let y = (H as f32 - total) / 2.0;
-    c.linear((W as f32 - 220.0) / 2.0, y, 220.0, 220.0, 56.0, 135.0, &[(0.0, hex("#9b7bff")), (1.0, hex("#5b3fe0"))]);
-    let mut laid = laid;
-    c.draw(&mut laid, 80.0, y + 256.0, W as f32 - 160.0, 1.0);
+    let st = Style::new(96.0, 800).center();
+    let mut laid = c.layout(name, &st, Some(W as f32 - 240.0));
+    let y = (H as f32 - laid.height) / 2.0;
+    c.draw(&mut laid, 120.0, y, W as f32 - 240.0, 1.0);
 }
 
 fn draw_alert(c: &mut Canvas, text: &str, sm: f32) {

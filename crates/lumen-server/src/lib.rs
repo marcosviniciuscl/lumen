@@ -1712,7 +1712,7 @@ mod tests {
         assert!(engine.db().list_presentations("").unwrap().is_empty());
 
         // PDF de verdade (precisa do pdftoppm, que vem no poppler-utils).
-        if std::process::Command::new("pdftoppm").arg("-v").output().is_err() {
+        if std::process::Command::new(lumen_core::tools::program("pdftoppm")).arg("-v").output().is_err() {
             return;
         }
         let pdf = b"%PDF-1.4\n1 0 obj<</Type/Catalog/Pages 2 0 R>>endobj\n2 0 obj<</Type/Pages/Kids[3 0 R]/Count 1>>endobj\n\

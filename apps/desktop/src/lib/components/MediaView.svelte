@@ -131,10 +131,13 @@
   }
 
   // ----- Ações -----
+  // Projetar = na hora (sai do culto num dia novo; reaproveita o que já está lá);
+  // "+" = Adicionar ao culto (fica).
   async function addToService(m: MediaItem, goLive: boolean) {
-    await live.send({ type: "add_media", media_id: m.id });
+    await live.send({ type: "add_media", media_id: m.id, adhoc: goLive });
     const s = await api.getState();
-    const it = s.service.items[s.service.items.length - 1];
+    const mine = s.service.items.filter((i) => i.kind === m.kind && i.source === String(m.id));
+    const it = goLive ? mine.find((i) => i.adhoc) ?? mine[0] : mine[mine.length - 1];
     if (!it) return;
     selectedId = it.id;
     if (goLive) await live.send({ type: "go_live", item: it.id, slide: 0 });
@@ -154,6 +157,11 @@
   function setBibleBackground(file: string) {
     live.patchGeneral({ text: { ...live.general!.text, bible_background: file } });
     live.showInfo("Fundo da Bíblia trocado. Para tirar: Configurações › Bíblia.");
+  }
+  // Configurações › Texto e slides: imagem atrás das músicas e textos.
+  function setTextBackground(file: string) {
+    live.patchGeneral({ text: { ...live.general!.text, text_background_on: true, text_background: file } });
+    live.showInfo("Fundo das letras trocado. Para tirar: Configurações › Texto e slides.");
   }
 
   async function toggleLoop(m: MediaItem) {
@@ -290,9 +298,12 @@
   {:else}
     <div class="grid scroll">
       {#each items as m (m.id)}
+        <!-- Grupo, não botão: dentro de um botão, "Projetar", "+" e "⋮" somem para a acessibilidade. -->
+        <!-- svelte-ignore a11y_no_noninteractive_tabindex, a11y_no_noninteractive_element_interactions -->
         <div
           class={["card", { sel: picked === m.id }]}
-          role="button"
+          role="group"
+          aria-label={m.name}
           tabindex="0"
           onclick={() => (picked = m.id)}
           ondblclick={() => primary(m)}
@@ -332,28 +343,31 @@
               </button>
             <span class="spacer"></span>
             <div class="menu-wrap">
-              <button class="ghost sm icon" title="Mais opções" onclick={(e) => { e.stopPropagation(); menuFor = menuFor === m.id ? null : m.id; }}>
+              <button class="ghost sm icon" title="Mais opções" aria-label="Mais opções" onclick={(e) => { e.stopPropagation(); menuFor = menuFor === m.id ? null : m.id; }}>
                 <Icon name="more" size={16} />
               </button>
               {#if menuFor === m.id}
                 <div class="menu" role="menu" tabindex="-1" onclick={(e) => e.stopPropagation()} onkeydown={() => {}}>
-                  <button class="ghost" onclick={() => { menuFor = null; renaming = { id: m.id, name: m.name }; }}><Icon name="edit" size={14} /> Renomear</button>
+                  <button role="menuitem" class="ghost" onclick={() => { menuFor = null; renaming = { id: m.id, name: m.name }; }}><Icon name="edit" size={14} /> Renomear</button>
                   {#if m.kind !== "audio"}
-                    <button class="ghost" onclick={() => { menuFor = null; live.send({ type: "set_wallpaper", wallpaper: asBackground(m) }); }}>
+                    <button role="menuitem" class="ghost" onclick={() => { menuFor = null; live.send({ type: "set_wallpaper", wallpaper: asBackground(m) }); }}>
                       <Icon name="monitor" size={14} /> Usar como papel de parede
                     </button>
                   {/if}
                   {#if m.kind === "image"}
-                    <button class="ghost" onclick={() => { menuFor = null; setBibleBackground(m.file); }}>
+                    <button role="menuitem" class="ghost" onclick={() => { menuFor = null; setBibleBackground(m.file); }}>
                       <Icon name="book" size={14} /> Usar como fundo da Bíblia
+                    </button>
+                    <button role="menuitem" class="ghost" onclick={() => { menuFor = null; setTextBackground(m.file); }}>
+                      <Icon name="music" size={14} /> Usar como fundo das letras
                     </button>
                   {/if}
                   {#if m.kind !== "image"}
-                    <button class="ghost" onclick={() => toggleLoop(m)}>
+                    <button role="menuitem" class="ghost" onclick={() => toggleLoop(m)}>
                       <Icon name="repeat" size={14} /> {m.looped ? "Não repetir" : "Repetir ao terminar"}
                     </button>
                   {/if}
-                  <button class="ghost danger" onclick={() => remove(m)}><Icon name="trash" size={14} /> Apagar</button>
+                  <button role="menuitem" class="ghost danger" onclick={() => remove(m)}><Icon name="trash" size={14} /> Apagar</button>
                 </div>
               {/if}
             </div>

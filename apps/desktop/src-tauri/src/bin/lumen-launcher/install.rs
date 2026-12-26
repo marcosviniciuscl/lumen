@@ -2,10 +2,17 @@
 //!
 //! - aberto de um arquivo solto, o Lumen pergunta se instala (na janelinha de
 //!   abertura); instalado, fecha e abre o programa instalado;
+//! - instalar **extrai** o AppImage em `~/.local/share/lumen/programa/` (o
+//!   próprio runtime do AppImage extrai, `extract`): abre mais rápido, sem
+//!   montar nada (FUSE) e sem descomprimir a cada abertura. Abre por
+//!   `programa/AppRun`;
 //! - arquivo mais novo que o instalado: pergunta se atualiza; igual ou mais
 //!   antigo: abre direto o instalado e avisa;
-//! - a versão de antes fica guardada (`Lumen.anterior.AppImage`) e o banco é
+//! - a versão de antes fica guardada (`programa.anterior/`) e o banco é
 //!   copiado antes de trocar: se a nova não abrir, `update.rs` volta atrás.
+//!
+//! Instalação antiga (o AppImage inteiro em `Lumen.AppImage`): vale como
+//! instalada e vira pasta na próxima troca.
 //!
 //! Também guarda as escolhas (`launcher.json` na pasta de dados) e abre o
 //! próximo programa limpo do ambiente deste AppImage.
@@ -24,6 +31,7 @@ use crate::launch::{self, newer, InboxItem, Install, InstallState, Level};
 pub const ICON: &[u8] = include_bytes!("../../../icons/icon.png");
 /// Quantas cópias do banco (antes de cada atualização) ficam guardadas.
 const KEEP_BACKUPS: usize = 3;
+pub const NO_HOME: &str = "Não achei a pasta pessoal.";
 
 /// O que o launcher guarda (`launcher.json`).
 #[derive(Clone, Debug, Default, PartialEq, Serialize, Deserialize)]
@@ -34,6 +42,10 @@ pub struct Prefs {
     /// Versão do programa instalado.
     #[serde(default, skip_serializing_if = "Option::is_none")]
     pub installed_version: Option<String>,
+    /// De que AppImage veio o programa instalado (`fingerprint`): outro arquivo
+    /// da mesma versão (outro build) pergunta se troca.
+    #[serde(default, skip_serializing_if = "Option::is_none")]
+    pub installed_build: Option<String>,
     /// Não procurar atualizações sozinho.
     #[serde(default)]
     pub manual_updates: bool,
@@ -54,10 +66,13 @@ pub struct Prefs {
 #[derive(Clone, Debug, PartialEq, Serialize, Deserialize)]
 pub struct Staged {
     pub version: String,
+    /// A pasta com a versão já extraída (launcher antigo: o AppImage baixado).
     pub file: String,
     pub size: u64,
     #[serde(default)]
     pub notes: String,
+    #[serde(default, skip_serializing_if = "Option::is_none")]
+    pub build: Option<String>,
 }
 
 #[derive(Clone, Debug, PartialEq, Serialize, Deserialize)]
@@ -70,6 +85,9 @@ pub struct Pending {
     pub backup: String,
     #[serde(default)]
     pub notes: String,
+    /// O `installed_build` de antes (volta junto se a nova não abrir).
+    #[serde(default, skip_serializing_if = "Option::is_none")]
+    pub from_build: Option<String>,
 }
 
 /// O que fazer ao abrir, antes de abrir o Lumen.
@@ -82,8 +100,10 @@ pub enum Start {
 
 /// AppImage → pasta pessoal, com atalho no menu de aplicativos.
 pub struct Installer {
-    /// O AppImage que está rodando.
+    /// O AppImage que está rodando (arquivo solto).
     pub appimage: Option<PathBuf>,
+    /// Este launcher: dentro de `programa/`, é o Lumen instalado.
+    pub exe: Option<PathBuf>,
     /// `~/.local/share/lumen`: o programa instalado e o ícone.
     pub home: Option<PathBuf>,
     /// `~/.local/share/applications`.
@@ -97,9 +117,10 @@ pub struct Installer {
 }
 
 impl Installer {
-    pub fn new(appimage: Option<PathBuf>, user: Option<PathBuf>, data: Option<PathBuf>, version: &str) -> Self {
+    pub fn new(appimage: Option<PathBuf>, exe: Option<PathBuf>, user: Option<PathBuf>, data: Option<PathBuf>, version: &str) -> Self {
         Self {
             appimage,
+            exe,
             home: user.as_ref().map(|u| u.join("lumen")),
             menu: user.as_ref().map(|u| u.join("applications")),
             prefs: data.as_ref().map(|d| d.join("launcher.json")),
@@ -115,22 +136,49 @@ impl Installer {
         } else {
             None
         };
-        Self::new(appimage, launch::user_data(), launch::data_dir(), env!("CARGO_PKG_VERSION"))
+        Self::new(appimage, std::env::current_exe().ok(), launch::user_data(), launch::data_dir(), env!("CARGO_PKG_VERSION"))
     }
 
-    pub fn program(&self) -> Option<PathBuf> {
-        self.home.as_ref().map(|h| h.join("Lumen.AppImage"))
+    /// A pasta do programa instalado (o AppImage extraído).
+    pub fn program_dir(&self) -> Option<PathBuf> {
+        self.home.as_ref().map(|h| h.join("programa"))
     }
 
     /// A versão de antes da última troca (para voltar se a nova não abrir).
-    pub fn previous(&self) -> Option<PathBuf> {
+    pub fn previous_dir(&self) -> Option<PathBuf> {
+        self.home.as_ref().map(|h| h.join("programa.anterior"))
+    }
+
+    /// Instalação antiga: o AppImage inteiro.
+    fn legacy(&self) -> Option<PathBuf> {
+        self.home.as_ref().map(|h| h.join("Lumen.AppImage"))
+    }
+
+    fn legacy_previous(&self) -> Option<PathBuf> {
         self.home.as_ref().map(|h| h.join("Lumen.anterior.AppImage"))
     }
 
-    /// Onde a versão nova fica enquanto espera para entrar.
+    /// O que abrir para rodar o programa instalado.
+    pub fn program(&self) -> Option<PathBuf> {
+        let app = self.program_dir()?.join("AppRun");
+        match self.legacy() {
+            Some(old) if !app.exists() && old.is_file() => Some(old),
+            _ => Some(app),
+        }
+    }
+
+    fn has_installed(&self) -> bool {
+        self.program().is_some_and(|p| p.is_file())
+    }
+
+    /// Onde a versão nova é baixada (o AppImage)…
     pub fn staged_file(&self, version: &str) -> Option<PathBuf> {
-        let safe: String = version.chars().filter(|c| c.is_ascii_alphanumeric() || ".-_".contains(*c)).collect();
-        self.home.as_ref().map(|h| h.join(format!("Lumen-{safe}.AppImage")))
+        self.home.as_ref().map(|h| h.join(format!("Lumen-{}.AppImage", safe(version))))
+    }
+
+    /// …e onde ela fica extraída, esperando para entrar.
+    pub fn staged_dir(&self, version: &str) -> Option<PathBuf> {
+        self.home.as_ref().map(|h| h.join(format!("Lumen-{}", safe(version))))
     }
 
     fn icon(&self) -> Option<PathBuf> {
@@ -145,7 +193,14 @@ impl Installer {
 
     /// Rodando o programa instalado (não um arquivo solto).
     pub fn is_installed_copy(&self) -> bool {
-        matches!((&self.appimage, self.program()), (Some(a), Some(p)) if same_file(a, &p))
+        let inside = match (&self.exe, self.program_dir()) {
+            (Some(exe), Some(dir)) => match (exe.canonicalize(), dir.canonicalize()) {
+                (Ok(exe), Ok(dir)) => exe.starts_with(dir),
+                _ => false,
+            },
+            _ => false,
+        };
+        inside || matches!((&self.appimage, self.legacy()), (Some(a), Some(l)) if same_file(a, &l))
     }
 
     pub fn load_prefs(&self) -> Prefs {
@@ -173,19 +228,20 @@ impl Installer {
     }
 
     pub fn info(&self) -> Install {
-        let (Some(src), Some(dst)) = (&self.appimage, self.program()) else { return Install::default() };
-        let path = dst.to_string_lossy().into_owned();
-        if same_file(src, &dst) {
+        let Some(dir) = self.program_dir() else { return Install::default() };
+        let path = dir.to_string_lossy().into_owned();
+        if self.is_installed_copy() {
             return Install { state: InstallState::Installed, path, installed: self.version.clone() };
         }
+        let Some(src) = &self.appimage else { return Install::default() };
         let prefs = self.load_prefs();
         let declined = prefs.declined.iter().any(|d| Path::new(d) == src);
-        if !dst.is_file() {
+        if !self.has_installed() {
             let state = if declined { InstallState::Declined } else { InstallState::Offer };
             return Install { state, path, installed: String::new() };
         }
-        let installed = prefs.installed_version.unwrap_or_default();
-        let state = if !installed.is_empty() && !newer(&self.version, &installed) && !self.other_build(src, &dst, &installed) {
+        let installed = prefs.installed_version.clone().unwrap_or_default();
+        let state = if !installed.is_empty() && !newer(&self.version, &installed) && !self.other_build(src, &prefs) {
             InstallState::Installed
         } else if declined {
             InstallState::Declined
@@ -198,13 +254,14 @@ impl Installer {
     /// Arquivo baixado igual ou mais antigo que o instalado: não tem o que
     /// perguntar, abre o instalado (e avisa por quê).
     pub fn startup(&self) -> Start {
-        let (Some(src), Some(dst)) = (&self.appimage, self.program()) else { return Start::Run };
-        if same_file(src, &dst) || !dst.is_file() {
+        let Some(src) = &self.appimage else { return Start::Run };
+        if self.is_installed_copy() || !self.has_installed() {
             return Start::Run;
         }
         // Instalado de um jeito que não sabemos a versão: pergunta (atualizar).
-        let Some(installed) = self.load_prefs().installed_version else { return Start::Run };
-        if newer(&self.version, &installed) || self.other_build(src, &dst, &installed) {
+        let prefs = self.load_prefs();
+        let Some(installed) = prefs.installed_version.clone() else { return Start::Run };
+        if newer(&self.version, &installed) || self.other_build(src, &prefs) {
             return Start::Run;
         }
         let v = &self.version;
@@ -220,52 +277,91 @@ impl Installer {
     }
 
     /// Mesma versão, mas outro arquivo (outro build): pergunta se troca.
-    fn other_build(&self, src: &Path, dst: &Path, installed: &str) -> bool {
-        !newer(installed, &self.version) && !newer(&self.version, installed) && !same_content(src, dst)
+    fn other_build(&self, src: &Path, prefs: &Prefs) -> bool {
+        let installed = prefs.installed_version.as_deref().unwrap_or_default();
+        if newer(installed, &self.version) || newer(&self.version, installed) {
+            return false;
+        }
+        let known = match &prefs.installed_build {
+            Some(b) => Some(b.clone()),
+            // Instalação antiga: compara com o AppImage instalado.
+            None => self.legacy().filter(|l| l.is_file()).and_then(|l| fingerprint(&l)),
+        };
+        known.is_none() || fingerprint(src) != known
     }
 
     /// Instala este AppImage (ou troca o instalado por ele). Trocando, a versão
     /// de antes e o banco ficam guardados até a nova abrir.
     pub fn install(&self) -> Result<Install, String> {
-        let src = self.appimage.as_ref().ok_or("Só o AppImage se instala por aqui.")?;
-        let dst = self.program().ok_or("Não achei a pasta pessoal.")?;
-        let before = self.info();
         let mut pending = None;
-        if !same_file(src, &dst) {
-            fs::create_dir_all(dst.parent().unwrap_or(Path::new("."))).map_err(|e| format!("Não consegui criar a pasta do programa: {e}"))?;
-            let tmp = dst.with_extension("AppImage.novo");
-            fs::copy(src, &tmp).map_err(|e| format!("Não consegui copiar o programa: {e}"))?;
-            make_executable(&tmp)?;
-            if dst.is_file() {
-                let prev = self.previous().ok_or("Não achei a pasta pessoal.")?;
-                let backup = backup_data(self.data.as_deref(), &self.version)?;
-                fs::rename(&dst, &prev).map_err(|e| format!("Não consegui guardar a versão de antes: {e}"))?;
-                pending = Some(Pending { from: before.installed.clone(), to: self.version.clone(), backup, notes: String::new() });
+        let mut build = self.load_prefs().installed_build;
+        if !self.is_installed_copy() {
+            let src = self.appimage.as_ref().ok_or("Só o AppImage se instala por aqui.")?;
+            let home = self.home.as_ref().ok_or(NO_HOME)?;
+            let before = self.info();
+            let fresh = home.join("programa.novo");
+            extract(src, &fresh)?;
+            let had = self.has_installed();
+            let undo = |e: String| {
+                let _ = remove_tree(&fresh);
+                e
+            };
+            let backup = if had { backup_data(self.data.as_deref(), &self.version).map_err(undo)? } else { String::new() };
+            self.swap_in(&fresh).map_err(undo)?;
+            if had {
+                pending = Some(Pending { from: before.installed.clone(), to: self.version.clone(), backup, notes: String::new(), from_build: build });
             }
-            if let Err(e) = fs::rename(&tmp, &dst) {
-                if let Some(prev) = self.previous().filter(|_| pending.is_some()) {
-                    let _ = fs::rename(prev, &dst);
-                }
-                return Err(format!("Não consegui pôr o programa no lugar: {e}"));
-            }
+            build = fingerprint(src);
         }
-        self.write_shortcut(&dst)?;
+        let program = self.program().ok_or(NO_HOME)?;
+        self.write_shortcut(&program)?;
         let version = self.version.clone();
         self.edit(|p| {
             p.installed_version = Some(version.clone());
+            p.installed_build = build;
             p.pending = pending;
             // Uma versão baixada que não é mais nova que esta não serve mais.
             if p.staged.as_ref().is_some_and(|s| !newer(&s.version, &version)) {
                 if let Some(s) = p.staged.take() {
-                    let _ = fs::remove_file(s.file);
+                    let _ = remove_tree(Path::new(&s.file));
                 }
             }
         })?;
         Ok(self.info())
     }
 
+    /// Põe `fresh` (uma versão extraída) no lugar do programa instalado. O de
+    /// agora vira `programa.anterior/` (a instalação antiga, um AppImage
+    /// inteiro, é extraída para lá). Se algo falhar, o de agora fica.
+    pub fn swap_in(&self, fresh: &Path) -> Result<(), String> {
+        let (dir, prev) = (self.program_dir().ok_or(NO_HOME)?, self.previous_dir().ok_or(NO_HOME)?);
+        let had = dir.join("AppRun").is_file();
+        if had {
+            remove_tree(&prev)
+                .and_then(|()| fs::rename(&dir, &prev))
+                .map_err(|e| format!("Não consegui guardar a versão de antes: {e}"))?;
+        } else {
+            if let Some(old) = self.legacy().filter(|l| l.is_file()) {
+                extract(&old, &prev)?;
+            }
+            // Pasta sem o programa (sobra de alguma tentativa): sai.
+            remove_tree(&dir).map_err(|e| format!("Não consegui limpar a pasta do programa: {e}"))?;
+        }
+        if let Err(e) = fs::rename(fresh, &dir) {
+            if had {
+                let _ = fs::rename(&prev, &dir);
+            }
+            return Err(format!("Não consegui pôr o programa no lugar: {e}"));
+        }
+        // A instalação antiga já virou pasta.
+        for old in [self.legacy(), self.legacy_previous()].into_iter().flatten() {
+            let _ = fs::remove_file(old);
+        }
+        Ok(())
+    }
+
     fn write_shortcut(&self, program: &Path) -> Result<(), String> {
-        let (Some(icon), Some(entry)) = (self.icon(), self.entry()) else { return Err("Não achei a pasta pessoal.".into()) };
+        let (Some(icon), Some(entry)) = (self.icon(), self.entry()) else { return Err(NO_HOME.into()) };
         fs::create_dir_all(icon.parent().unwrap_or(Path::new("."))).map_err(|e| e.to_string())?;
         fs::write(&icon, ICON).map_err(|e| format!("Não consegui gravar o ícone: {e}"))?;
         // Atalho que a pessoa mesma fez: fica como está.
@@ -279,14 +375,14 @@ impl Installer {
     /// Rodando do programa instalado: refaz o atalho ou o ícone que sumiram e
     /// anota a versão instalada.
     pub fn heal(&self) {
-        let (Some(dst), Some(icon), Some(entry)) = (self.program(), self.icon(), self.entry()) else { return };
         if !self.is_installed_copy() {
             return;
         }
-        let want = desktop_entry(&dst, &icon);
+        let (Some(program), Some(icon), Some(entry)) = (self.program(), self.icon(), self.entry()) else { return };
+        let want = desktop_entry(&program, &icon);
         let stale = !icon.is_file() || (ours(&entry) && fs::read_to_string(&entry).ok().as_deref() != Some(want.as_str())) || !entry.exists();
         if stale {
-            let _ = self.write_shortcut(&dst);
+            let _ = self.write_shortcut(&program);
         }
         if self.load_prefs().installed_version.as_deref() != Some(self.version.as_str()) {
             let v = self.version.clone();
@@ -310,32 +406,36 @@ impl Installer {
         if let Some(entry) = self.entry().filter(|e| ours(e)) {
             fs::remove_file(&entry).map_err(|e| format!("Não consegui tirar o atalho: {e}"))?;
         }
-        let mut files: Vec<PathBuf> = [self.icon(), self.program(), self.previous()].into_iter().flatten().collect();
+        let mut gone: Vec<PathBuf> =
+            [self.icon(), self.program_dir(), self.previous_dir(), self.legacy(), self.legacy_previous()].into_iter().flatten().collect();
         if let Some(home) = &self.home {
-            // Versões baixadas, cópias pela metade.
+            // Versões baixadas, extrações pela metade.
             for e in fs::read_dir(home).into_iter().flatten().flatten() {
                 let name = e.file_name().to_string_lossy().into_owned();
-                if name.starts_with("Lumen") && (name.contains(".AppImage")) {
-                    files.push(e.path());
+                if name.starts_with("Lumen") || name.starts_with("programa") || name.starts_with(".extraindo-") {
+                    gone.push(e.path());
                 }
             }
         }
-        for f in files {
-            match fs::remove_file(&f) {
-                Err(e) if e.kind() != std::io::ErrorKind::NotFound => return Err(format!("Não consegui apagar {}: {e}", f.display())),
-                _ => {}
-            }
+        for p in gone {
+            remove_tree(&p).map_err(|e| format!("Não consegui apagar {}: {e}", p.display()))?;
         }
         if let Some(home) = &self.home {
             let _ = fs::remove_dir(home);
         }
         let _ = self.edit(|p| {
             p.installed_version = None;
+            p.installed_build = None;
             p.staged = None;
             p.pending = None;
         });
         Ok(self.info())
     }
+}
+
+/// Versão só com caracteres seguros para nome de arquivo.
+fn safe(version: &str) -> String {
+    version.chars().filter(|c| c.is_ascii_alphanumeric() || ".-_".contains(*c)).collect()
 }
 
 pub fn same_file(a: &Path, b: &Path) -> bool {
@@ -345,30 +445,94 @@ pub fn same_file(a: &Path, b: &Path) -> bool {
     }
 }
 
-/// Mesmo arquivo: mesmo tamanho e os mesmos bytes no começo, no meio e no fim
+/// Identidade de um AppImage: o tamanho e os bytes do começo, do meio e do fim
 /// (ler 300 MB inteiros a cada abertura seria lento; builds diferentes já
-/// diferem no índice do squashfs, no começo e no fim).
-fn same_content(a: &Path, b: &Path) -> bool {
+/// diferem no índice do squashfs, no começo e no fim). Não é segurança (essa é
+/// a assinatura da atualização): só diz se é outro build.
+pub fn fingerprint(file: &Path) -> Option<String> {
     use std::io::{Read, Seek, SeekFrom};
     const CHUNK: u64 = 1 << 20;
-    let (Ok(mut fa), Ok(mut fb)) = (fs::File::open(a), fs::File::open(b)) else { return false };
-    let (Ok(ma), Ok(mb)) = (fa.metadata(), fb.metadata()) else { return false };
-    if ma.len() != mb.len() {
-        return false;
-    }
-    let len = ma.len();
+    let mut f = fs::File::open(file).ok()?;
+    let len = f.metadata().ok()?.len();
     let mut offsets = vec![0, len.saturating_sub(CHUNK) / 2, len.saturating_sub(CHUNK)];
     offsets.dedup();
-    let (mut ba, mut bb) = (Vec::new(), Vec::new());
-    offsets.into_iter().all(|at| {
-        ba.clear();
-        bb.clear();
-        fa.seek(SeekFrom::Start(at)).is_ok()
-            && fb.seek(SeekFrom::Start(at)).is_ok()
-            && (&mut fa).take(CHUNK).read_to_end(&mut ba).is_ok()
-            && (&mut fb).take(CHUNK).read_to_end(&mut bb).is_ok()
-            && ba == bb
-    })
+    // FNV-1a de 64 bits: simples e igual em qualquer versão do programa.
+    let mut hash: u64 = 0xcbf2_9ce4_8422_2325;
+    let mut buf = Vec::new();
+    for at in offsets {
+        buf.clear();
+        f.seek(SeekFrom::Start(at)).ok()?;
+        (&mut f).take(CHUNK).read_to_end(&mut buf).ok()?;
+        for b in &buf {
+            hash ^= u64::from(*b);
+            hash = hash.wrapping_mul(0x0000_0100_0000_01b3);
+        }
+    }
+    Some(format!("{len:x}-{hash:016x}"))
+}
+
+/// Extrai um AppImage em `dest` (trocando o que houver lá). Quem extrai é o
+/// runtime do próprio AppImage (`--appimage-extract`, sem precisar de FUSE),
+/// numa pasta ao lado: só no fim o programa vai para o lugar, para nunca
+/// sobrar programa pela metade.
+pub fn extract(appimage: &Path, dest: &Path) -> Result<(), String> {
+    let parent = dest.parent().ok_or("Pasta do programa inválida.")?;
+    let work = parent.join(format!(".extraindo-{}", uuid::Uuid::new_v4().simple()));
+    fs::create_dir_all(&work).map_err(|e| format!("Não consegui criar a pasta do programa: {e}"))?;
+    let result = run_extract(appimage, &work).and_then(|root| {
+        remove_tree(dest).map_err(|e| format!("Não consegui apagar {}: {e}", dest.display()))?;
+        fs::rename(&root, dest).map_err(|e| format!("Não consegui pôr o programa no lugar: {e}"))
+    });
+    let _ = remove_tree(&work);
+    result
+}
+
+fn run_extract(appimage: &Path, work: &Path) -> Result<PathBuf, String> {
+    let mut cmd = Command::new(appimage);
+    cmd.arg("--appimage-extract")
+        .current_dir(work)
+        .env_remove("APPIMAGE_EXTRACT_AND_RUN")
+        .stdin(Stdio::null())
+        .stdout(Stdio::null())
+        .stderr(Stdio::piped());
+    let out = retry_busy(|| cmd.output()).map_err(|e| format!("Não consegui abrir o pacote para extrair: {e}"))?;
+    let root = work.join("squashfs-root");
+    if !out.status.success() || !root.join("AppRun").is_file() {
+        let err = String::from_utf8_lossy(&out.stderr);
+        let why = err.lines().rev().map(str::trim).find(|l| !l.is_empty()).unwrap_or("o pacote não tem o programa");
+        return Err(format!("Não consegui extrair o programa ({why})."));
+    }
+    fix_apprun(&root.join("AppRun"));
+    Ok(root)
+}
+
+/// O AppRun do linuxdeploy roda os ganchos (GStreamer, GTK) contando com o
+/// `APPDIR` que o runtime do AppImage define. Extraído, ninguém define: o
+/// gancho do GStreamer mandava procurar plugins em `/usr/lib` (o do GTK se
+/// vira sozinho, mas roda depois). O AppRun passa a definir pela própria pasta.
+/// `scripts/finalizar-appimage.sh` faz o mesmo no pacote.
+fn fix_apprun(app: &Path) {
+    const LINE: &str = "this_dir=\"$(readlink -f \"$(dirname \"$0\")\")\"\n";
+    const FIX: &str = "export APPDIR=\"$this_dir\"\n";
+    // AppRun binário (outro empacotador): não mexe.
+    let Ok(text) = fs::read_to_string(app) else { return };
+    if text.contains(FIX) || !text.contains(LINE) {
+        return;
+    }
+    let _ = fs::write(app, text.replacen(LINE, &format!("{LINE}{FIX}"), 1));
+}
+
+/// Apaga uma pasta inteira ou um arquivo (o que não existe já está apagado).
+pub fn remove_tree(p: &Path) -> std::io::Result<()> {
+    let r = match fs::symlink_metadata(p) {
+        Ok(m) if m.is_dir() => fs::remove_dir_all(p),
+        Ok(_) => fs::remove_file(p),
+        Err(e) => Err(e),
+    };
+    match r {
+        Err(e) if e.kind() == std::io::ErrorKind::NotFound => Ok(()),
+        r => r,
+    }
 }
 
 /// Atalho criado pelo launcher (ele pode trocar ou apagar).
@@ -464,7 +628,23 @@ pub fn spawn(program: &Path) -> std::io::Result<Child> {
         use std::os::unix::process::CommandExt;
         cmd.process_group(0);
     }
-    cmd.spawn()
+    retry_busy(|| cmd.spawn())
+}
+
+/// Abre um programa e tenta de novo se o sistema disser que ele está ocupado
+/// (ETXTBSY): acabou de ser gravado e outro processo, no meio de abrir outro
+/// programa, ainda o segura aberto por um instante.
+pub fn retry_busy<T>(mut f: impl FnMut() -> std::io::Result<T>) -> std::io::Result<T> {
+    let mut tries = 0;
+    loop {
+        match f() {
+            Err(e) if cfg!(target_os = "linux") && e.raw_os_error() == Some(26) && tries < 20 => {
+                tries += 1;
+                std::thread::sleep(std::time::Duration::from_millis(50));
+            }
+            r => return r,
+        }
+    }
 }
 
 /// O que mudar no ambiente para abrir outro AppImage. O daqui (montado em
@@ -509,47 +689,87 @@ pub fn take_lock(data: &Path) -> Option<fs::File> {
 }
 
 #[cfg(test)]
-mod tests {
+pub mod tests {
     use super::*;
 
     pub fn installer(root: &Path, appimage: &Path, version: &str) -> Installer {
-        Installer::new(Some(appimage.to_path_buf()), Some(root.join("share")), Some(root.join("data")), version)
+        Installer::new(Some(appimage.to_path_buf()), None, Some(root.join("share")), Some(root.join("data")), version)
     }
 
-    fn file(path: &Path, bytes: &[u8]) -> PathBuf {
+    /// O Lumen instalado rodando (o launcher dentro de `programa/`).
+    pub fn running_installed(root: &Path, version: &str) -> Installer {
+        let exe = root.join("share/lumen/programa/usr/bin/lumen-launcher");
+        file(&exe, b"");
+        Installer::new(None, Some(exe), Some(root.join("share")), Some(root.join("data")), version)
+    }
+
+    pub fn file(path: &Path, bytes: &[u8]) -> PathBuf {
         fs::create_dir_all(path.parent().unwrap()).unwrap();
         fs::write(path, bytes).unwrap();
         path.to_path_buf()
     }
 
+    /// Um "AppImage" de mentira: com `--appimage-extract`, cria
+    /// `squashfs-root/AppRun` e anota `tag` em `squashfs-root/versao`.
+    pub fn appimage(path: &Path, tag: &str) -> PathBuf {
+        let script = format!(
+            "#!/bin/sh\n[ \"$1\" = --appimage-extract ] || exit 1\nmkdir -p squashfs-root/usr/bin\n\
+             printf '#!/bin/sh\\nexit 0\\n' > squashfs-root/AppRun\nchmod 755 squashfs-root/AppRun\necho {tag} > squashfs-root/versao\n"
+        );
+        file(path, script.as_bytes());
+        make_executable(path).unwrap();
+        path.to_path_buf()
+    }
+
+    pub fn tag(dir: &Path) -> String {
+        fs::read_to_string(dir.join("versao")).unwrap_or_default().trim().to_string()
+    }
+
+    #[cfg(unix)]
     #[test]
-    fn installs_shortcut_and_removes_everything() {
+    fn installs_extracted_with_shortcut_and_removes_everything() {
         let root = tempfile::tempdir().unwrap();
-        let src = file(&root.path().join("Downloads/Lumen_0.1.0_amd64.AppImage"), b"programa");
+        let src = appimage(&root.path().join("Downloads/Lumen_0.1.0_amd64.AppImage"), "v1");
         let i = installer(root.path(), &src, "0.1.0");
         assert_eq!(i.info().state, InstallState::Offer);
 
         let got = i.install().unwrap();
-        let dst = root.path().join("share/lumen/Lumen.AppImage");
-        assert_eq!(got, Install { state: InstallState::Installed, path: dst.to_string_lossy().into(), installed: "0.1.0".into() });
-        assert_eq!(fs::read(&dst).unwrap(), b"programa");
-        #[cfg(unix)]
-        {
-            use std::os::unix::fs::PermissionsExt;
-            assert_eq!(fs::metadata(&dst).unwrap().permissions().mode() & 0o777, 0o755);
-        }
+        let dir = root.path().join("share/lumen/programa");
+        assert_eq!(got, Install { state: InstallState::Installed, path: dir.to_string_lossy().into(), installed: "0.1.0".into() });
+        assert_eq!(tag(&dir), "v1", "extraído na pasta do programa");
+        assert_eq!(i.program().unwrap(), dir.join("AppRun"));
         let entry = fs::read_to_string(root.path().join("share/applications/lumen-desktop.desktop")).unwrap();
-        assert!(entry.contains(&format!("Exec=\"{}\"\n", dst.display())), "{entry}");
+        assert!(entry.contains(&format!("Exec=\"{}\"\n", dir.join("AppRun").display())), "{entry}");
         assert!(entry.contains("StartupWMClass=lumen-desktop\n"));
         assert_eq!(fs::read(root.path().join("share/lumen/lumen.png")).unwrap(), ICON);
-        assert_eq!(i.load_prefs().pending, None, "instalação nova não tem o que voltar");
+        let prefs = i.load_prefs();
+        assert_eq!(prefs.pending, None, "instalação nova não tem o que voltar");
+        assert_eq!(prefs.installed_build, fingerprint(&src));
+        let left: Vec<_> = fs::read_dir(root.path().join("share/lumen")).unwrap().flatten().map(|e| e.file_name()).collect();
+        assert_eq!(left.len(), 2, "só o programa e o ícone: {left:?}");
 
-        file(&root.path().join("share/lumen/Lumen-0.2.0.AppImage"), b"baixada");
+        fs::create_dir_all(root.path().join("share/lumen/Lumen-0.2.0/usr")).unwrap();
+        file(&root.path().join("share/lumen/Lumen-0.3.0.AppImage"), b"baixando");
         i.uninstall().unwrap();
-        assert!(!dst.exists() && !root.path().join("share/applications/lumen-desktop.desktop").exists());
+        assert!(!dir.exists() && !root.path().join("share/applications/lumen-desktop.desktop").exists());
         assert!(!root.path().join("share/lumen").exists(), "a pasta some, com as versões baixadas");
         assert_eq!(i.info().state, InstallState::Offer);
         assert_eq!(i.load_prefs().installed_version, None);
+    }
+
+    #[cfg(unix)]
+    #[test]
+    fn a_file_that_does_not_extract_changes_nothing() {
+        let root = tempfile::tempdir().unwrap();
+        installer(root.path(), &appimage(&root.path().join("v1.AppImage"), "v1"), "0.1.0").install().unwrap();
+        let broken = file(&root.path().join("v2.AppImage"), b"#!/bin/sh\necho 'disco cheio' >&2\nexit 1\n");
+        make_executable(&broken).unwrap();
+        let e = installer(root.path(), &broken, "0.2.0").install().unwrap_err();
+        assert!(e.contains("disco cheio"), "{e}");
+        let home = root.path().join("share/lumen");
+        assert_eq!(tag(&home.join("programa")), "v1", "a instalada fica");
+        let left: Vec<_> = fs::read_dir(&home).unwrap().flatten().map(|e| e.file_name().to_string_lossy().into_owned()).collect();
+        assert!(left.iter().all(|n| n == "programa" || n == "lumen.png"), "nada pela metade: {left:?}");
     }
 
     #[test]
@@ -562,29 +782,30 @@ mod tests {
         assert_eq!(other.info().state, InstallState::Offer, "outro arquivo (versão nova baixada) pergunta de novo");
     }
 
+    #[cfg(unix)]
     #[test]
     fn downloaded_file_compared_with_the_installed_version() {
         let root = tempfile::tempdir().unwrap();
-        installer(root.path(), &file(&root.path().join("Lumen_0.2.0.AppImage"), b"v2"), "0.2.0").install().unwrap();
+        installer(root.path(), &appimage(&root.path().join("Lumen_0.2.0.AppImage"), "v2"), "0.2.0").install().unwrap();
 
-        let same = installer(root.path(), &file(&root.path().join("de-novo.AppImage"), b"v2"), "0.2.0");
+        let same = installer(root.path(), &appimage(&root.path().join("de-novo.AppImage"), "v2"), "0.2.0");
         assert_eq!(same.info().state, InstallState::Installed);
         let Start::OpenInstalled(note) = same.startup() else { panic!("igual: abre o instalado") };
         assert_eq!(note.title, "Esta versão já está instalada");
         assert!(note.toast);
 
         // Mesma versão, outro build (quem gera os pacotes testando): pergunta.
-        let rebuilt = installer(root.path(), &file(&root.path().join("rebuild.AppImage"), b"v2 de novo"), "0.2.0");
+        let rebuilt = installer(root.path(), &appimage(&root.path().join("rebuild.AppImage"), "v2-de-novo"), "0.2.0");
         assert_eq!(rebuilt.startup(), Start::Run);
         assert_eq!(rebuilt.info().state, InstallState::Upgrade);
 
-        let old = installer(root.path(), &file(&root.path().join("Lumen_0.1.0.AppImage"), b"v1"), "0.1.0");
+        let old = installer(root.path(), &appimage(&root.path().join("Lumen_0.1.0.AppImage"), "v1"), "0.1.0");
         let Start::OpenInstalled(note) = old.startup() else { panic!("mais antigo: abre o instalado") };
         assert!(note.body.contains("versão 0.1.0; a instalada é a 0.2.0"), "{}", note.body);
 
-        let new = installer(root.path(), &file(&root.path().join("Lumen_0.3.0.AppImage"), b"v3"), "0.3.0");
+        let new = installer(root.path(), &appimage(&root.path().join("Lumen_0.3.0.AppImage"), "v3"), "0.3.0");
         assert_eq!(new.startup(), Start::Run);
-        assert_eq!(new.info(), Install { state: InstallState::Upgrade, path: new.program().unwrap().to_string_lossy().into(), installed: "0.2.0".into() });
+        assert_eq!(new.info(), Install { state: InstallState::Upgrade, path: new.program_dir().unwrap().to_string_lossy().into(), installed: "0.2.0".into() });
 
         // Instalado sem a versão anotada (launcher antigo): pergunta.
         new.edit(|p| p.installed_version = None).unwrap();
@@ -592,20 +813,76 @@ mod tests {
         assert_eq!(new.info().state, InstallState::Upgrade);
     }
 
+    #[cfg(unix)]
     #[test]
     fn upgrade_keeps_the_previous_version_and_the_data() {
         let root = tempfile::tempdir().unwrap();
         let data = root.path().join("data");
-        installer(root.path(), &file(&root.path().join("v1.AppImage"), b"v1"), "0.1.0").install().unwrap();
+        let v1 = appimage(&root.path().join("v1.AppImage"), "v1");
+        installer(root.path(), &v1, "0.1.0").install().unwrap();
         file(&data.join("lumen.db"), b"banco");
-        let new = installer(root.path(), &file(&root.path().join("v2.AppImage"), b"v2"), "0.2.0");
+        let new = installer(root.path(), &appimage(&root.path().join("v2.AppImage"), "v2"), "0.2.0");
         new.install().unwrap();
-        assert_eq!(fs::read(new.program().unwrap()).unwrap(), b"v2");
-        assert_eq!(fs::read(new.previous().unwrap()).unwrap(), b"v1");
+        assert_eq!(tag(&new.program_dir().unwrap()), "v2");
+        assert_eq!(tag(&new.previous_dir().unwrap()), "v1");
         let p = new.load_prefs().pending.unwrap();
         assert_eq!((p.from.as_str(), p.to.as_str()), ("0.1.0", "0.2.0"));
+        assert_eq!(p.from_build, fingerprint(&v1), "para voltar a saber de que arquivo veio");
         assert_eq!(fs::read(Path::new(&p.backup).join("lumen.db")).unwrap(), b"banco");
         assert_eq!(new.load_prefs().installed_version.as_deref(), Some("0.2.0"));
+    }
+
+    #[cfg(unix)]
+    #[test]
+    fn old_install_becomes_a_folder() {
+        // Instalado por um launcher antigo: o AppImage inteiro.
+        let root = tempfile::tempdir().unwrap();
+        let home = root.path().join("share/lumen");
+        let legacy = appimage(&home.join("Lumen.AppImage"), "antigo");
+        file(&home.join("Lumen.anterior.AppImage"), b"bem antigo");
+        let src = appimage(&root.path().join("de-novo.AppImage"), "antigo");
+        let same = installer(root.path(), &src, "0.2.0");
+        same.edit(|p| p.installed_version = Some("0.2.0".into())).unwrap();
+        assert_eq!(same.info().state, InstallState::Installed, "o mesmo arquivo do instalado");
+        assert_eq!(same.program().unwrap(), legacy, "abre o AppImage instalado");
+        assert!(installer(root.path(), &legacy, "0.2.0").is_installed_copy());
+
+        let new = installer(root.path(), &appimage(&root.path().join("v3.AppImage"), "v3"), "0.3.0");
+        new.install().unwrap();
+        assert_eq!(tag(&home.join("programa")), "v3");
+        assert_eq!(tag(&home.join("programa.anterior")), "antigo", "a antiga extraída, para poder voltar");
+        assert!(!legacy.exists() && !home.join("Lumen.anterior.AppImage").exists());
+        assert!(new.load_prefs().pending.is_some());
+    }
+
+    #[cfg(unix)]
+    #[test]
+    fn leaves_a_shortcut_made_by_the_person_alone() {
+        let root = tempfile::tempdir().unwrap();
+        let src = appimage(&root.path().join("a.AppImage"), "v1");
+        let entry = file(&root.path().join("share/applications/lumen-desktop.desktop"), b"[Desktop Entry]\nName=Meu Lumen\n");
+        let i = installer(root.path(), &src, "0.1.0");
+        i.install().unwrap();
+        i.uninstall().unwrap();
+        assert_eq!(fs::read_to_string(&entry).unwrap(), "[Desktop Entry]\nName=Meu Lumen\n");
+    }
+
+    #[cfg(unix)]
+    #[test]
+    fn heals_a_missing_shortcut_when_running_the_installed_copy() {
+        let root = tempfile::tempdir().unwrap();
+        let src = appimage(&root.path().join("a.AppImage"), "v1");
+        installer(root.path(), &src, "0.1.0").install().unwrap();
+        let entry = root.path().join("share/applications/lumen-desktop.desktop");
+        fs::remove_file(&entry).unwrap();
+        installer(root.path(), &src, "0.1.0").heal();
+        assert!(!entry.exists(), "rodando de outro arquivo não mexe");
+        let installed = running_installed(root.path(), "0.1.1");
+        assert!(installed.is_installed_copy());
+        assert_eq!(installed.info().state, InstallState::Installed);
+        installed.heal();
+        assert!(entry.exists());
+        assert_eq!(installed.load_prefs().installed_version.as_deref(), Some("0.1.1"), "anota a versão de verdade");
     }
 
     #[test]
@@ -627,37 +904,87 @@ mod tests {
         assert_eq!(fs::read_dir(data.join("copias-antes-de-atualizar")).unwrap().count(), KEEP_BACKUPS);
     }
 
+    /// Com o AppImage de verdade (fica de fora do `cargo test` comum):
+    /// `LUMEN_TEST_APPIMAGE=$(ls target/release/bundle/appimage/*.AppImage)
+    /// cargo test -p lumen-desktop --bin lumen-launcher real_appimage -- --ignored`
+    /// (depois do `scripts/finalizar-appimage.sh`).
+    /// Usa uns 2 GB de disco em `target/teste-instalacao` (apagada no fim).
+    #[cfg(target_os = "linux")]
     #[test]
-    fn leaves_a_shortcut_made_by_the_person_alone() {
-        let root = tempfile::tempdir().unwrap();
-        let src = file(&root.path().join("a.AppImage"), b"x");
-        let entry = file(&root.path().join("share/applications/lumen-desktop.desktop"), b"[Desktop Entry]\nName=Meu Lumen\n");
-        let i = installer(root.path(), &src, "0.1.0");
+    #[ignore]
+    fn real_appimage_installs_over_an_old_install() {
+        // Caminho relativo: a partir da raiz do repositório.
+        let repo = Path::new(env!("CARGO_MANIFEST_DIR")).join("../../..");
+        let src = repo.join(std::env::var("LUMEN_TEST_APPIMAGE").expect("LUMEN_TEST_APPIMAGE")).canonicalize().unwrap();
+        let root = repo.join("target/teste-instalacao");
+        let _ = remove_tree(&root);
+        let home = root.join("share/lumen");
+        // Instalação antiga: o próprio AppImage copiado inteiro, versão 0.0.1.
+        fs::create_dir_all(&home).unwrap();
+        fs::copy(&src, home.join("Lumen.AppImage")).unwrap();
+        let i = installer(&root, &src, "9.9.9");
+        i.edit(|p| p.installed_version = Some("0.0.1".into())).unwrap();
+        assert_eq!(i.info().state, InstallState::Upgrade);
+        let t = std::time::Instant::now();
         i.install().unwrap();
-        i.uninstall().unwrap();
-        assert_eq!(fs::read_to_string(&entry).unwrap(), "[Desktop Entry]\nName=Meu Lumen\n");
+        eprintln!("instalou (com a migração) em {:.1} s", t.elapsed().as_secs_f32());
+        let dir = home.join("programa");
+        for f in ["AppRun", "usr/bin/lumen-desktop", "usr/bin/lumen-launcher", "usr/bin/ffmpeg", "usr/bin/pdftoppm", "usr/bin/pdftotext", "apprun-hooks/linuxdeploy-plugin-gstreamer.sh", "usr/lib/gstreamer-1.0/libgstapp.so", "usr/lib/libmpv.so"] {
+            assert!(dir.join(f).exists(), "falta {f}");
+        }
+        for f in ["usr/lib/gstreamer-1.0/libgstges.so", "usr/lib/gstreamer-1.0/libgstgtk4.so", "usr/lib/libpython3.13.so.1.0"] {
+            assert!(!dir.join(f).exists(), "{f} derruba a tela: scripts/finalizar-appimage.sh tira");
+        }
+        let apprun = fs::read_to_string(dir.join("AppRun")).unwrap();
+        assert!(apprun.contains("export APPDIR=\"$this_dir\"\n"), "AppRun sem APPDIR: {apprun}");
+        assert!(home.join("programa.anterior/AppRun").is_file(), "a antiga virou pasta");
+        assert!(!home.join("Lumen.AppImage").exists());
+        // Os programas de dentro rodam só com as bibliotecas do pacote.
+        for (prog, arg) in [("ffmpeg", "-version"), ("pdftoppm", "-v"), ("pdftotext", "-v")] {
+            let out = Command::new(dir.join("usr/bin").join(prog)).arg(arg).env_clear().output().unwrap();
+            assert!(out.status.success() || !out.stderr.is_empty(), "{prog} não rodou");
+            let libs = Command::new("ldd").arg(dir.join("usr/bin").join(prog)).output().unwrap();
+            let libs = String::from_utf8_lossy(&libs.stdout);
+            assert!(!libs.contains("not found"), "{prog}: {libs}");
+        }
+        let _ = remove_tree(&root);
     }
 
     #[test]
-    fn heals_a_missing_shortcut_when_running_the_installed_copy() {
+    fn extracted_apprun_sets_its_own_folder() {
         let root = tempfile::tempdir().unwrap();
-        let src = file(&root.path().join("a.AppImage"), b"x");
-        installer(root.path(), &src, "0.1.0").install().unwrap();
-        let entry = root.path().join("share/applications/lumen-desktop.desktop");
-        fs::remove_file(&entry).unwrap();
-        installer(root.path(), &src, "0.1.0").heal();
-        assert!(!entry.exists(), "rodando de outro arquivo não mexe");
-        let installed = installer(root.path(), &root.path().join("share/lumen/Lumen.AppImage"), "0.1.1");
-        installed.heal();
-        assert!(entry.exists());
-        assert_eq!(installed.load_prefs().installed_version.as_deref(), Some("0.1.1"), "anota a versão de verdade");
+        // Como o linuxdeploy gera.
+        let text = "#! /usr/bin/env bash\nset -e\n\nthis_dir=\"$(readlink -f \"$(dirname \"$0\")\")\"\n\nsource \"$this_dir\"/apprun-hooks/\"linuxdeploy-plugin-gstreamer.sh\"\nexec \"$this_dir\"/AppRun.wrapped \"$@\"\n";
+        let app = file(&root.path().join("AppRun"), text.as_bytes());
+        fix_apprun(&app);
+        let fixed = fs::read_to_string(&app).unwrap();
+        assert!(fixed.contains("\")\"\nexport APPDIR=\"$this_dir\"\n\nsource "), "antes dos ganchos: {fixed}");
+        fix_apprun(&app);
+        assert_eq!(fs::read_to_string(&app).unwrap(), fixed, "uma vez só");
+        let binary = file(&root.path().join("bin"), &[0x7f, b'E', b'L', b'F', 0xff, 0xfe]);
+        fix_apprun(&binary);
+        assert_eq!(fs::read(&binary).unwrap(), [0x7f, b'E', b'L', b'F', 0xff, 0xfe]);
+    }
+
+    #[test]
+    fn same_build_same_fingerprint() {
+        let root = tempfile::tempdir().unwrap();
+        let big: Vec<u8> = (0..3_500_000u32).map(|i| (i % 251) as u8).collect();
+        let a = file(&root.path().join("a"), &big);
+        let b = file(&root.path().join("b"), &big);
+        assert_eq!(fingerprint(&a), fingerprint(&b));
+        let mut other = big.clone();
+        other[big.len() - 10] ^= 1;
+        assert_ne!(fingerprint(&a), fingerprint(&file(&root.path().join("c"), &other)), "o fim mudou");
+        assert_ne!(fingerprint(&a), fingerprint(&file(&root.path().join("d"), &big[1..])), "o tamanho mudou");
+        assert_eq!(fingerprint(&root.path().join("nada")), None);
     }
 
     #[test]
     fn desktop_entry_quotes_the_path() {
-        let e = desktop_entry(Path::new("/home/ana/Meus $Programas/Lumen.AppImage"), Path::new("/i.png"));
-        assert!(e.contains("Exec=\"/home/ana/Meus \\$Programas/Lumen.AppImage\"\n"), "{e}");
-        assert!(e.contains("TryExec=/home/ana/Meus $Programas/Lumen.AppImage\n"));
+        let e = desktop_entry(Path::new("/home/ana/Meus $Programas/programa/AppRun"), Path::new("/i.png"));
+        assert!(e.contains("Exec=\"/home/ana/Meus \\$Programas/programa/AppRun\"\n"), "{e}");
+        assert!(e.contains("TryExec=/home/ana/Meus $Programas/programa/AppRun\n"));
         assert!(e.contains("\nX-Lumen-Launcher=true\n"));
     }
 
@@ -694,6 +1021,12 @@ mod tests {
         assert!(first.is_some());
         assert!(take_lock(dir.path()).is_none(), "outro launcher aberto");
         drop(first);
-        assert!(take_lock(dir.path()).is_some());
+        // Outro teste abrindo um programa ao mesmo tempo: a cópia do processo
+        // (fork) segura a trava por um instante, até trocar de programa.
+        let t = std::time::Instant::now();
+        while take_lock(dir.path()).is_none() {
+            assert!(t.elapsed() < std::time::Duration::from_secs(2), "a trava não foi solta");
+            std::thread::sleep(std::time::Duration::from_millis(10));
+        }
     }
 }

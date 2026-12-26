@@ -148,6 +148,11 @@ pub fn resume(app: &AppHandle) {
 }
 
 /// Mostra a janela do operador e fecha a janelinha de abertura.
+/// A janela do operador já apareceu (o vigia de monitores só começa depois).
+pub fn is_shown(app: &AppHandle) -> bool {
+    app.try_state::<MainWindow>().is_some_and(|st| st.shown.load(Ordering::Relaxed))
+}
+
 pub fn reveal(app: &AppHandle) {
     let st = app.state::<MainWindow>();
     if crate::launcher_link::asking(app) {
@@ -155,6 +160,8 @@ pub fn reveal(app: &AppHandle) {
         return;
     }
     if st.shown.swap(true, Ordering::Relaxed) {
+        // A tela caiu e abriu de novo (webview_guard.rs): o aviso aparece agora.
+        crate::notices::show_waiting(app);
         return;
     }
     crate::launcher_link::ready(app);

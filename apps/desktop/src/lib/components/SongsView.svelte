@@ -3,14 +3,20 @@
   import { live } from "../live.svelte";
   import { api, type ChordRow, type Song, type SongSummary } from "../api";
   import { keyRoot, keysLike, stepKey } from "../chords";
+  import { recent } from "../recent.svelte";
   import Icon from "./Icon.svelte";
   import SlideView from "./SlideView.svelte";
   import SongEditor from "./SongEditor.svelte";
   import Select from "./Select.svelte";
+  import { isMediaItem } from "../media";
 
   let { selectedId = $bindable(), searchFocus = 0 }: { selectedId: string | null; searchFocus?: number } = $props();
 
-  const item = $derived(live.item(selectedId));
+  // Foto, vídeo e áudio (Mídia) não são letra: não aparecem aqui (no culto, abrem na Mídia).
+  const item = $derived.by(() => {
+    const it = live.item(selectedId);
+    return it && isMediaItem(it.kind) ? null : it;
+  });
   const liveCursor = $derived(live.state?.live);
   const previewCursor = $derived(live.state?.preview);
   const isLive = (i: number) => !!item && liveCursor?.item === item.id && liveCursor.slide === i;
@@ -108,11 +114,40 @@
     }
   });
 
+  // "+" da biblioteca: Adicionar ao culto (fica; a que já entrou na hora passa a ficar).
   async function add(id: number) {
     await live.send({ type: "add_song", song_id: id });
-    const items = live.state?.service.items ?? [];
-    if (items.length) selectedId = items[items.length - 1].id;
+    const items = await api.getState().then((s) => s.service.items).catch(() => live.state?.service.items ?? []);
+    const mine = items.filter((i) => i.kind === "song" && i.source === String(id));
+    const it = mine.find((i) => !i.adhoc) ?? mine[mine.length - 1];
+    if (it) selectedId = it.id;
   }
+
+  // Um clique na biblioteca abre a música em cima (prancha 01). Se não está no culto, entra na
+  // hora (sai num dia novo). A aberta só para olhar, que nem foi ao ar, sai quando abre outra.
+  let browsed: string | null = null;
+  const songItem = (id: number, items = live.state?.service.items ?? []) => items.find((i) => i.kind === "song" && i.source === String(id));
+  async function open(id: number, project = false) {
+    picked = id;
+    let it = songItem(id);
+    if (!it) {
+      const old = browsed && live.item(browsed);
+      const s = live.state;
+      const untouched = old && old.adhoc && s?.live?.item !== old.id && s?.preview?.item !== old.id && !recent.get(old.id);
+      if (old && untouched) await live.send({ type: "remove_item", item: old.id });
+      await live.send({ type: "add_song", song_id: id, adhoc: true });
+      it = songItem(id, await api.getState().then((x) => x.service.items).catch(() => undefined));
+      browsed = it?.id ?? null;
+    }
+    if (!it) return;
+    selectedId = it.id;
+    if (project) await live.send({ type: "go_live", item: it.id, slide: 0 });
+  }
+  // A música aberta fica marcada na biblioteca.
+  $effect(() => {
+    const src = item?.kind === "song" ? Number(item.source) : NaN;
+    if (Number.isFinite(src)) picked = src;
+  });
 
   async function edit(id: number | null) {
     try {
@@ -134,7 +169,7 @@
       picked = results[Math.max(i - 1, 0)]?.id ?? picked;
     } else if (e.key === "Enter" && picked !== null) {
       e.preventDefault();
-      add(picked);
+      void open(picked);
     } else if (e.key === "Escape") {
       searchEl?.blur();
     }
@@ -259,7 +294,7 @@
     {:else}
       <div class="empty">
         <h2>Nada selecionado</h2>
-        <p class="muted">Escolha uma música abaixo (Enter ou duplo clique) para adicionar ao culto.</p>
+        <p class="muted">Clique numa música abaixo para abrir; duplo clique projeta.</p>
       </div>
     {/if}
   </div>
@@ -284,9 +319,10 @@
           class={["row", { picked: r.id === picked }]}
           role="button"
           tabindex="-1"
-          onclick={() => (picked = r.id)}
-          ondblclick={() => add(r.id)}
-          onkeydown={(e) => e.key === "Enter" && add(r.id)}>
+          title="Clique abre; duplo clique projeta"
+          onclick={() => open(r.id)}
+          ondblclick={() => open(r.id, true)}
+          onkeydown={(e) => e.key === "Enter" && open(r.id)}>
           <span class="t">{r.title}</span>
           <span class="a muted">{r.artist}</span>
           <span class="k">{r.key}</span>

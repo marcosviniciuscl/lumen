@@ -165,7 +165,7 @@
     </div>
     <div class="lvd-opt">
       <span class="lvd-k">Som sai em</span>
-      <Select value={live.general?.audio_device ?? ""} options={deviceOptions} disabled={!sound.available}
+      <Select label="Som sai em" value={live.general?.audio_device ?? ""} options={deviceOptions} disabled={!sound.available}
         title={sound.available ? "Por onde sai o som (vale para todos os vídeos e músicas)" : "O som sai pelo aparelho padrão do sistema"}
         onchange={(v) => live.patchGeneral({ audio_device: v || null })} />
     </div>

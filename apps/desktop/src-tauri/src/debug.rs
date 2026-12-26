@@ -99,10 +99,16 @@ fn build(app: &AppHandle, note: &str) -> String {
     if cfg!(target_os = "linux") {
         let env = |k: &str| std::env::var(k).unwrap_or_else(|_| "?".into());
         line(format!(
-            "Área de trabalho: {} · sessão {} · AppImage: {}",
+            "Área de trabalho: {} · sessão {} · pacote: {}",
             env("XDG_CURRENT_DESKTOP"),
             env("XDG_SESSION_TYPE"),
-            if std::env::var_os("APPIMAGE").is_some() { "sim" } else { "não" }
+            if std::env::var_os("APPIMAGE").is_some() {
+                "AppImage solto"
+            } else if std::env::var_os("APPDIR").is_some() {
+                "instalado (AppImage extraído)"
+            } else {
+                "sem AppImage"
+            }
         ));
     }
     line(format!("WebView: {}", tauri::webview_version().unwrap_or_else(|e| format!("? ({e})"))));
@@ -251,7 +257,7 @@ fn log_tail(dir: &Path, n: usize) -> String {
 }
 
 fn ffmpeg_version() -> String {
-    let prog = std::env::var("LUMEN_FFMPEG").unwrap_or_else(|_| "ffmpeg".into());
+    let prog = lumen_core::tools::program("ffmpeg");
     let mut cmd = std::process::Command::new(&prog);
     cmd.arg("-version");
     #[cfg(windows)]
@@ -265,7 +271,7 @@ fn ffmpeg_version() -> String {
             let first = out.lines().next().unwrap_or("?");
             first.split(" Copyright").next().unwrap_or(first).to_string()
         }
-        Err(_) => format!("não encontrado ({prog})"),
+        Err(_) => format!("não encontrado ({})", prog.to_string_lossy()),
     }
 }
 

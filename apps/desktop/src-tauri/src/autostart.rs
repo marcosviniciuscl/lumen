@@ -1,7 +1,8 @@
 //! Abrir o Lumen ao ligar o computador (Configurações › Geral e menu da bandeja).
 //!
 //! - Linux: `~/.config/autostart/lumen.desktop` (padrão XDG, vale para GNOME,
-//!   KDE, XFCE, Cinnamon…). No AppImage usa o caminho do arquivo `.AppImage`.
+//!   KDE, XFCE, Cinnamon…). No AppImage usa o caminho do arquivo `.AppImage`;
+//!   no instalado (o AppImage extraído), o `AppRun` da pasta dele.
 //! - Windows: valor `Lumen` na chave `Run` do usuário (pelo `reg.exe`).
 //!
 //! O estado vem sempre do sistema (não fica no banco): se a pessoa apagar a
@@ -14,6 +15,11 @@ fn exe() -> Result<String, String> {
         if !p.is_empty() {
             return Ok(p);
         }
+    }
+    // Instalado (extraído): pelo `AppRun`, que prepara o ambiente (plugins do
+    // GStreamer, GTK) antes de abrir o Lumen.
+    if let Some(app) = std::env::var_os("APPDIR").map(|d| std::path::PathBuf::from(d).join("AppRun")).filter(|p| p.is_file()) {
+        return Ok(app.to_string_lossy().into_owned());
     }
     std::env::current_exe().map(|p| p.to_string_lossy().into_owned()).map_err(|e| format!("Não achei o programa: {e}"))
 }

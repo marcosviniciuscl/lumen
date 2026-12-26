@@ -29,11 +29,11 @@
   import type { PageId } from "../settings";
   import { actionForKey, comboOf, keyIsOwned, midi, setActionHandler, worksWhileTyping, type ActionId } from "../controls.svelte";
   import { dlog } from "../debug";
-  import { api, inTauri, onMediaUploaded } from "../api";
+  import { inTauri, onMediaUploaded } from "../api";
   import NotificationBell from "./NotificationBell.svelte";
   import UpdateButton from "./UpdateButton.svelte";
   import WindowControls from "./WindowControls.svelte";
-  import { processMedia, repairVideoThumbs } from "../media";
+  import { isMediaItem, processMedia, repairVideoThumbs } from "../media";
   import { onMount, untrack } from "svelte";
 
   type View = "live" | "songs" | "bible" | "media" | "scenes" | "screens" | "interactive" | "stream" | "plugins" | "settings";
@@ -42,6 +42,16 @@
   let view = $state<View>("live");
   // Aba aberta dentro de "Mídia" (lembrada entre aberturas).
   let mediaTab = $state<MediaTab>((localStorage.getItem("lumen-media-tab") as MediaTab) || "videos");
+  // Na tela Ao vivo, clicar num item do culto abre o item: foto, vídeo e áudio na Mídia, o resto
+  // em Músicas.
+  function openPicked(id: string) {
+    if (view !== "live") return;
+    const kind = live.item(id)?.kind;
+    if (kind && isMediaItem(kind)) {
+      mediaTab = kind === "video" ? "videos" : kind === "image" ? "images" : "audios";
+      view = "media";
+    } else view = "songs";
+  }
   $effect(() => localStorage.setItem("lumen-media-tab", mediaTab));
   // Módulo de apresentações desligado (Plugins): a aba some e volta para Vídeos.
   const shownMediaTab = $derived<MediaTab>(mediaTab === "presentations" && !modules.on("import") ? "videos" : mediaTab);
@@ -53,7 +63,7 @@
     searchOpen = true;
   }
 
-  // "Projetar de novo" (tela Ao vivo): anota o que vai ao ar e onde parou.
+  // "Continuar projeção" (tela Ao vivo): anota o que vai ao ar e onde parou.
   let seen: LiveState | null = null;
   $effect(() => {
     const st = live.state;
@@ -70,23 +80,8 @@
   const showService = $derived(live.general?.show_service ?? false);
   const serviceCount = $derived(live.state?.service.items.length ?? 0);
 
-  // Abre sozinhas as telas marcadas para abrir ao iniciar (uma vez por sessão),
-  // só nos monitores que estão ligados.
-  let autoOpened = false;
-  $effect(() => {
-    const g = live.general;
-    if (autoOpened || !inTauri || !g?.setup_done) return;
-    autoOpened = true;
-    Promise.all([api.monitors(), api.getOutputs()]).then(async ([ms, outs]) => {
-      // Com uma tela só (notebook sem projetor), não abre nada sozinho.
-      if (ms.length < 2) return;
-      for (const o of outs) {
-        if (o.auto_open && o.monitor && ms.some((m) => m.name === o.monitor)) {
-          await api.openScreen(o.id).catch((e) => live.showError(String(e)));
-        }
-      }
-    });
-  });
+  // As telas marcadas para abrir ao iniciar abrem pelo vigia de monitores do Rust
+  // (src-tauri/src/monitors.rs), que também as abre quando o projetor é ligado depois.
 
   // Arquivo enviado pelo celular: gera a miniatura aqui (o celular só manda
   // o arquivo). Um por vez, como na importação.
@@ -277,8 +272,8 @@
     <section class="wide"><SettingsView onwizard={() => (forceWizard = true)} onscreens={() => (view = "screens")}
       onstream={() => (view = "stream")} onplugins={() => (view = "plugins")} /></section>
   {:else}
-  <!-- Na tela Ao vivo, clicar num item do culto abre o item em Músicas. -->
-  {#if showService}<ServicePanel bind:selectedId onpick={() => { if (view === "live") view = "songs"; }} />{/if}
+  <!-- Na tela Ao vivo, clicar num item do culto abre o item (openPicked). -->
+  {#if showService}<ServicePanel bind:selectedId onpick={openPicked} />{/if}
 
   <section class="center">
     {#if view === "live"}

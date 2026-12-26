@@ -193,6 +193,12 @@ fn random(n: usize) -> usize {
 }
 
 impl Interactive {
+    /// A contagem está no telão e zerou há `after_ms` ou mais (pausada nunca acaba).
+    pub fn countdown_expired(&self, now: u64, after_ms: u64) -> bool {
+        self.showing == Some(Showing::Countdown)
+            && self.countdown.as_ref().is_some_and(|c| c.paused_left_ms.is_none() && now >= c.ends_ms.saturating_add(after_ms))
+    }
+
     pub fn apply(&mut self, cmd: InteractiveCommand, now: u64) -> Result<(), String> {
         use InteractiveCommand::*;
         match cmd {

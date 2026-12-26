@@ -37,7 +37,7 @@
     <div class="lt-seg">
       <button class={{ on: s.transition === "cut" }} onclick={() => live.send({ type: "set_transition", transition: "cut", ms: s.transition_ms })}>Corte</button>
       <button class={{ on: s.transition === "fade" }} disabled={!live.perf.transitions} onclick={() => live.send({ type: "set_transition", transition: "fade", ms: s.transition_ms })}>Fade</button>
-      <Select value={s.transition_ms} onchange={(v) => live.send({ type: "set_transition", transition: s.transition, ms: v })}
+      <Select title="Duração da transição" value={s.transition_ms} onchange={(v) => live.send({ type: "set_transition", transition: s.transition, ms: v })}
         options={[150, 300, 500, 800, 1200].map((ms) => ({ value: ms, label: `${ms} ms` }))} />
     </div>
   </div>

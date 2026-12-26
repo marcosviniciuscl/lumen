@@ -27,6 +27,8 @@ export function textPreset(p: TextPreset): TextStyle {
     show_song_info: false,
     contrast: false,
     bible_background: null,
+    text_background_on: true,
+    text_background: null,
   };
   switch (p) {
     case "big_room":
@@ -82,6 +84,9 @@ export const DEFAULT_GENERAL: GeneralSettings = {
   song_blank_end: false,
   video_end_hold: false,
   close_to_tray: false,
+  keep_screen_on: true,
+  keep_awake: true,
+  countdown_auto_off: true,
   remote: DEFAULT_REMOTE,
   network: DEFAULT_NETWORK,
   backup: DEFAULT_BACKUP,
@@ -183,6 +188,9 @@ export const SEARCH: { page: PageId; label: string; words?: string }[] = [
   { page: "general", label: "Abrir o telão sozinho ao iniciar", words: "projetor automático" },
   { page: "general", label: "Abrir o Lumen ao ligar o computador", words: "iniciar inicialização automático windows linux boot" },
   { page: "general", label: "Ao fechar a janela", words: "bandeja segundo plano sair minimizar ícone" },
+  { page: "general", label: "Não deixar a tela apagar", words: "descanso protetor tela escura desligar monitor energia" },
+  { page: "general", label: "Não deixar o computador suspender ou hibernar", words: "dormir suspensão hibernação energia desligar" },
+  { page: "general", label: "Tirar a contagem do telão quando zerar", words: "contagem regressiva cronômetro zero acabou sair sozinha interativo" },
   { page: "media", label: "Saída de som", words: "áudio alto-falante caixa hdmi placa mesa fone volume música" },
   { page: "media", label: "Testar o som", words: "áudio bipe alto-falante" },
   { page: "general", label: "Modo de depuração", words: "debug erro bug problema log registro detalhado" },
@@ -192,6 +200,7 @@ export const SEARCH: { page: PageId; label: string; words?: string }[] = [
   { page: "appearance", label: "Animações da interface" },
   { page: "appearance", label: "Miniaturas iguais ao telão", words: "prévia" },
   { page: "text", label: "Perfil pronto", words: "acessibilidade transmissão auditório tv" },
+  { page: "text", label: "Fundo das músicas e textos", words: "fundo imagem letra música texto papel de parede preto liso" },
   { page: "text", label: "Família da fonte", words: "letra tipo" },
   { page: "text", label: "Tamanho", words: "fonte letra grande pequena" },
   { page: "text", label: "Peso", words: "negrito" },

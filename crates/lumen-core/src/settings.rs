@@ -49,6 +49,15 @@ pub struct GeneralSettings {
     /// Fechar a janela do operador deixa o Lumen na bandeja (perto do relógio),
     /// com os telões abertos, em vez de sair. Desligado por padrão.
     pub close_to_tray: bool,
+    /// Enquanto o Lumen está aberto, a tela do computador não apaga sozinha
+    /// (nem entra o descanso de tela). Ligado por padrão.
+    pub keep_screen_on: bool,
+    /// Enquanto o Lumen está aberto, o computador não suspende nem hiberna
+    /// sozinho. Ligado por padrão.
+    pub keep_awake: bool,
+    /// A contagem regressiva que zerou sai do telão sozinha 10 s depois
+    /// (`Engine::tick`). Ligado por padrão.
+    pub countdown_auto_off: bool,
     /// Por onde sai o som (música e vídeos): o `name` de um aparelho da libmpv.
     /// `None` = o padrão do sistema.
     pub audio_device: Option<String>,
@@ -204,6 +213,9 @@ impl Default for GeneralSettings {
             song_blank_end: false,
             video_end_hold: false,
             close_to_tray: false,
+            keep_screen_on: true,
+            keep_awake: true,
+            countdown_auto_off: true,
             audio_device: None,
             remote: RemoteSettings::default(),
             network: NetworkSettings::default(),
@@ -260,5 +272,8 @@ mod tests {
     fn old_json_without_theme_is_dark() {
         let g: GeneralSettings = serde_json::from_str(r#"{"church_name":"X","setup_done":true}"#).unwrap();
         assert_eq!(g.theme, Theme::Dark);
+        // Configuração de antes das opções: a tela não apaga e o computador não dorme.
+        assert!(g.keep_screen_on && g.keep_awake);
+        assert!(g.countdown_auto_off);
     }
 }

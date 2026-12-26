@@ -1,5 +1,5 @@
 <script lang="ts">
-  // Faixa "Projetar de novo" embaixo da tela Ao vivo (pranchas 16a a 16c):
+  // Faixa "Continuar projeção" embaixo da tela Ao vivo (pranchas 16a a 16c):
   // cartões com o que já foi ao ar e onde parou, mais a busca (Ctrl K).
   import { live } from "../../live.svelte";
   import { ticker } from "../../time.svelte";
@@ -15,8 +15,8 @@
 
 <section class="lr">
   <div class="lr-head">
-    <strong>Projetar de novo</strong>
-    <span class="lr-sub">continua de onde parou</span>
+    <strong>Continuar projeção</strong>
+    <span class="lr-sub">volta de onde parou</span>
     <button class="lr-search" onclick={onsearch}>
       <Icon name="search" size={16} />
       <span>Buscar versículo, música, vídeo…</span>
@@ -26,7 +26,7 @@
   {#if items.length}
     <div class="lr-row">
       {#each items as r (r.key)}
-        <button class="lr-card" style:--c={r.color} title="Projetar de novo" onclick={() => r.resume()}>
+        <button class="lr-card" style:--c={r.color} title="Continuar de onde parou" onclick={() => r.resume()}>
           <span class="lr-top"><b>{r.title}</b><small>{r.time}</small></span>
           <span class="lr-bot"><em>{r.label}</em>{#if r.stopped}<span>{r.stopped}</span>{/if}</span>
         </button>

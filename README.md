@@ -24,8 +24,8 @@ curl --proto '=https' --tlsv1.2 -sSf https://sh.rustup.rs | sh -s -- -y --compon
 source ~/.cargo/env
 ```
 
-Para usar o programa (fora da compilação), o ícone da bandeja precisa da `libayatana-appindicator3-1`
-(o `.deb` já a pede). **No GNOME** a bandeja só aparece com a extensão AppIndicator:
+Para usar o programa (fora da compilação), o ícone da bandeja precisa da `libayatana-appindicator3-1`.
+**No GNOME** a bandeja só aparece com a extensão AppIndicator:
 `sudo apt install gnome-shell-extension-appindicator` e entrar de novo na sessão. KDE, XFCE e
 Cinnamon já mostram.
 
@@ -51,7 +51,8 @@ Testes do núcleo e do servidor:
 cargo test
 ```
 
-Gerar instaladores (`.deb`, AppImage; no Windows, `.msi`/NSIS):
+Gerar o pacote (AppImage; no Windows, o instalador `.exe`). Depois, no Linux, rode
+`scripts/finalizar-appimage.sh` (ver o AGENTS.md):
 
 ```bash
 cd apps/desktop && npm run tauri build

@@ -1,8 +1,9 @@
 // Mídia na interface: endereço dos arquivos, miniaturas, importação e
 // sincronia do vídeo com o estado ao vivo.
-import { api, inNet, inTauri, type MediaImport, type MediaItem, type Playback } from "./api";
+import { api, inNet, inTauri, type ItemKind, type MediaImport, type MediaItem, type Playback } from "./api";
 import { mock } from "./mock";
 import { now } from "./clock";
+import { refuseMedia } from "./recovery.svelte";
 
 let folder: string | null = null;
 let toUrl: ((path: string) => string) | null = null;
@@ -16,6 +17,11 @@ export async function initMedia() {
 }
 
 /** Endereço que a janela consegue abrir para um arquivo da pasta de mídia. */
+/** Foto, vídeo ou áudio da Mídia (não é letra: abre na Mídia, não em Músicas). */
+export function isMediaItem(kind: ItemKind): boolean {
+  return kind === "video" || kind === "image" || kind === "audio";
+}
+
 export function mediaUrl(file: string | null | undefined): string {
   if (!file) return "";
   if (file.startsWith("blob:") || file.startsWith("http")) return file; // modo demonstração
@@ -113,6 +119,7 @@ async function processAll(items: MediaItem[]) {
  * nem abre vários vídeos só para mostrar a grade.
  */
 export async function processMedia(m: MediaItem): Promise<void> {
+  if (m.kind !== "image") refuseMedia();
   const url = mediaUrl(m.file);
   if (m.kind === "audio") {
     // Áudio: só a duração.
@@ -175,6 +182,7 @@ async function saveThumb(m: MediaItem, source: CanvasImageSource, w: number, h: 
  * desenha os quadros de um vídeo fora da página, e no canvas eles saem pretos.
  */
 function frameVideo(url: string): HTMLVideoElement {
+  refuseMedia();
   const v = document.createElement("video");
   v.muted = true;
   v.preload = "auto";

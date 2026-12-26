@@ -11,11 +11,20 @@
   import Select from "./Select.svelte";
 
   let versions = $state<BibleVersion[]>([]);
-  // Lembra a última versão usada.
-  let version = $state(localStorage.getItem("lumen-bible-version") ?? "");
+  // Versão: a última escolhida em qualquer lugar (aqui, Ctrl+K, Ao vivo, celular), guardada no
+  // núcleo (LiveState.bible_version). Escolher aqui vale para todos.
+  let version = $state(live.state?.bible_version ?? "");
   let current = $derived(versions.find((v) => v.abbrev === version));
+  const chosen = $derived(live.state?.bible_version ?? "");
+  // Escolheram em outro lugar: a lista acompanha.
   $effect(() => {
-    if (version) localStorage.setItem("lumen-bible-version", version);
+    const v = versions.find((x) => x.abbrev.toUpperCase() === chosen.toUpperCase());
+    if (v) untrack(() => version !== v.abbrev && (version = v.abbrev));
+  });
+  // Mudou aqui (lista, importação, versão no ar): avisa o núcleo.
+  $effect(() => {
+    const v = version;
+    if (v && v.toUpperCase() !== untrack(() => chosen).toUpperCase()) void live.send({ type: "set_bible_version", version: v });
   });
   let input = $state("");
   let result = $state<BibleLookup | null>(null);

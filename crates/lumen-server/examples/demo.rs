@@ -30,9 +30,17 @@ async fn main() -> anyhow::Result<()> {
         ],
     )?;
     let engine = Engine::new(db);
-    engine.apply(Command::AddSong { song_id: id })?;
+    engine.apply(Command::AddSong { song_id: id, adhoc: false })?;
     let item = engine.snapshot().service.items[0].id;
     engine.apply(Command::GoLive { item, slide: 0 })?;
+    // Automações do relógio (a contagem que zerou sai sozinha), como no programa.
+    let ticker = engine.clone();
+    tokio::spawn(async move {
+        loop {
+            tokio::time::sleep(std::time::Duration::from_secs(1)).await;
+            ticker.tick(lumen_core::engine::now_ms());
+        }
+    });
 
     let dist = PathBuf::from(env!("CARGO_MANIFEST_DIR")).join("../../apps/desktop/dist");
     let assets: AssetFn = Arc::new(move |p: &str| {

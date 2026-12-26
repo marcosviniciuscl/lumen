@@ -7,12 +7,16 @@ import androidx.activity.compose.setContent
 import androidx.compose.foundation.layout.fillMaxSize
 import androidx.compose.material3.Surface
 import androidx.compose.runtime.Composable
+import androidx.compose.runtime.DisposableEffect
 import androidx.compose.runtime.getValue
 import androidx.compose.runtime.mutableStateOf
 import androidx.compose.runtime.saveable.rememberSaveable
 import androidx.compose.runtime.setValue
 import androidx.compose.ui.Modifier
 import androidx.lifecycle.AndroidViewModel
+import androidx.lifecycle.Lifecycle
+import androidx.lifecycle.LifecycleEventObserver
+import androidx.lifecycle.compose.LocalLifecycleOwner
 import androidx.lifecycle.compose.collectAsStateWithLifecycle
 import androidx.lifecycle.viewmodel.compose.viewModel
 import kotlinx.coroutines.flow.MutableStateFlow
@@ -84,6 +88,20 @@ fun App(vm: AppModel = viewModel()) {
     var screen by rememberSaveable { mutableStateOf<String?>(null) }
     var camera by rememberSaveable { mutableStateOf(false) }
     val c = client
+    // Em segundo plano o app desconecta (menos como tela ou câmera, que seguem trabalhando).
+    val owner = LocalLifecycleOwner.current
+    val working = screen != null || camera
+    DisposableEffect(c, owner, working) {
+        val obs = LifecycleEventObserver { _, e ->
+            when (e) {
+                Lifecycle.Event.ON_STOP -> if (!working) c?.pauseSoon()
+                Lifecycle.Event.ON_START -> c?.resume()
+                else -> {}
+            }
+        }
+        owner.lifecycle.addObserver(obs)
+        onDispose { owner.lifecycle.removeObserver(obs) }
+    }
     when {
         c == null -> ConnectScreen(onConnect = vm::connect)
         screen != null -> ScreenMode(c, screen!!, onExit = { screen = null })

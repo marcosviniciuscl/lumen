@@ -61,4 +61,45 @@ class ModelTest {
         )
         assertEquals("Foto", m.name)
     }
+
+    private fun state(json: String) = LumenJson.decodeFromString(LiveState.serializer(), json)
+
+    @Test
+    fun cameraOnAirSeesTheSceneOnAir() {
+        val scenes = """"scene_set":{"slots":["cel-1"],"scenes":[
+            {"id":"so","name":"Só projeção","layers":[{"id":"p","type":"projection","x":0,"y":0,"w":100,"h":100}]},
+            {"id":"pa","name":"Pastor","layers":[{"id":"c","type":"camera","slot":0,"x":0,"y":0,"w":100,"h":100}]}]}"""
+        val off = state("""{$scenes,"buses":[{"output":"main","program":"so","preview":"pa"}]}""")
+        assertEquals(false, off.cameraOnAir("cel-1"))
+        val inScene = state("""{$scenes,"buses":[{"output":"main","program":"pa","preview":"so"}]}""")
+        assertEquals(true, inScene.cameraOnAir("cel-1"))
+        assertEquals(false, inScene.cameraOnAir("cel-2"))
+        assertEquals(true, state("""{"live_camera":"cel-2"}""").cameraOnAir("cel-2"))
+    }
+
+    @Test
+    fun bibleVersionFallsBackToTheFirstInstalled() {
+        val versions = listOf(BibleVersion("BPM", "Bíblia Pública"), BibleVersion("ARC", "Almeida"))
+        assertEquals("ARC", state("""{"bible_version":"arc"}""").bibleVersionIn(versions))
+        assertEquals("BPM", state("""{"bible_version":"NVI"}""").bibleVersionIn(versions))
+        assertEquals("BPM", state("{}").bibleVersionIn(versions))
+        assertNull(state("{}").bibleVersionIn(emptyList()))
+    }
+
+    @Test
+    fun reusedItemFollowsTheCore() {
+        val items = listOf(
+            ServiceItem("a", "song", "Fixa", source = "7"),
+            ServiceItem("b", "video", "Vídeo", source = "3", adhoc = true),
+        )
+        // Na hora: qualquer igual já no culto.
+        assertEquals("a", reusedItem(cmd("add_song", "song_id" to 7, "adhoc" to true), items)?.id)
+        assertEquals("b", reusedItem(cmd("add_media", "media_id" to 3, "adhoc" to true), items)?.id)
+        // De propósito: só o que entrou na hora (passa a ficar); o fixo ganha outro.
+        assertNull(reusedItem(cmd("add_song", "song_id" to 7), items))
+        assertEquals("b", reusedItem(cmd("add_media", "media_id" to 3), items)?.id)
+        // Música 3 não é o vídeo 3.
+        assertNull(reusedItem(cmd("add_song", "song_id" to 3, "adhoc" to true), items))
+        assertNull(reusedItem(cmd("add_text", "title" to "x"), items))
+    }
 }

@@ -1,4 +1,5 @@
 <script lang="ts">
+  import { recovery } from "../recovery.svelte";
   import { now as clockNow } from "../clock";
   // Desenha o telão exatamente como no projetor: tudo é montado num quadro
   // virtual de 1920×1080 e depois escalado (miniatura, prévia e telão iguais).
@@ -125,33 +126,39 @@
   const ended = $derived(watchEnd && !live.general?.video_end_hold && playbackPosition(playback!, now) >= media!.duration_ms);
 
   const showText = $derived(L.text && mode === "normal" && !!slide && slide.text.trim() !== "");
-  // Configurações › Bíblia: com um versículo no ar, o fundo da Bíblia (imagem ou
-  // preto liso) toma o lugar do papel de parede e da foto/vídeo. Nada se mexe
+  // Texto no ar com fundo próprio: versículo, o da Bíblia (Configurações › Bíblia); música e
+  // texto, o das letras (Configurações › Texto e slides, ligado por padrão). Imagem ou preto liso,
+  // no lugar do papel de parede, da foto/vídeo e do interativo que estão embaixo: nada se mexe
   // atrás do texto. Mesma regra no telão nativo (lumen-render, output.rs).
   // Foto, vídeo ou câmera colocados depois do versículo ficam por cima dele.
   const mediaOnAir = $derived(
     L.media && (mode === "normal" || mode === "clear") && (!!camera || (!!media && media.kind !== "audio" && !ended)),
   );
-  const bibleMode = $derived(
-    showText && slide?.footer_kind === "reference" && !transparent && !(mediaOnAir && above(stack, "media", "text")),
+  const verse = $derived(slide?.footer_kind === "reference");
+  const ownBg = $derived(
+    showText && !slide?.image && (verse || ts.text_background_on !== false) && !transparent &&
+      !(mediaOnAir && above(stack, "media", "text")),
   );
-  const bibleBg = $derived<Background>(
-    ts.bible_background ? { type: "image", file: ts.bible_background } : { type: "color", color: "#000000" },
-  );
-  const showCamera = $derived(L.media && (mode === "normal" || mode === "clear") && !!camera && !bibleMode);
+  const ownBgFile = $derived(verse ? ts.bible_background : ts.text_background);
+  const textBg = $derived<Background>(ownBgFile ? { type: "image", file: ownBgFile } : { type: "color", color: "#000000" });
+  // Interativo embaixo de um texto com fundo próprio fica escondido (volta quando o texto sai).
+  const itOnAir = $derived(!!interactive?.showing && mode !== "black" && !(ownBg && above(stack, "text", "interactive")));
+  const showCamera = $derived(L.media && (mode === "normal" || mode === "clear") && !!camera && !ownBg);
   const visual = $derived(media && media.kind !== "audio" && !camera ? media : null);
-  const showMedia = $derived(L.media && (mode === "normal" || mode === "clear") && !!visual && !ended && !bibleMode);
+  const showMedia = $derived(L.media && (mode === "normal" || mode === "clear") && !!visual && !ended && !ownBg);
   $effect(() => {
     if (interactive?.quiz) quizLink.load();
   });
   // Véu escuro atrás do texto só quando há algo embaixo dele na pilha.
   const scrim = $derived(
     ((showMedia || showCamera) && above(stack, "text", "media")) ||
-      (!!interactive?.showing && mode !== "black" && above(stack, "text", "interactive")),
+      (itOnAir && above(stack, "text", "interactive")),
   );
   // Fundo em loop sem som, no modo leve, fica parado (só a miniatura).
   const isLoopBg = $derived(!!visual && visual.kind === "video" && visual.looped && !!playback?.muted);
-  const playVideo = $derived(!!visual && visual.kind === "video" && motion && !(isLoopBg && !videoBackground));
+  const playVideo = $derived(
+    !!visual && visual.kind === "video" && motion && !(isLoopBg && !videoBackground) && !recovery.safe,
+  );
 
   let videoEl: HTMLVideoElement | undefined = $state();
   // Volume e mudo mudam sem mexer na posição.
@@ -216,7 +223,7 @@
   <div class="stage" style:transform={`scale(${scale})`}>
     {#if mode !== "black"}
       <!-- nível 0 -->
-      {#if L.media && !transparent}<BgLayer background={bibleMode ? bibleBg : wallpaper} motion={motion && videoBackground} />{/if}
+      {#if L.media && !transparent}<BgLayer background={ownBg ? textBg : wallpaper} motion={motion && videoBackground} />{/if}
 
       <!-- nível 1 -->
       {#key camera}
@@ -244,7 +251,6 @@
 
     {#if mode === "logo"}
       <div class="logo" transition:fade={{ duration: dur }}>
-        <div class="mark"></div>
         <div class="church">{logoText || "Lumen"}</div>
       </div>
     {/if}
@@ -276,7 +282,7 @@
       <div class="clock" style:top={`${32 + safeMargin * 10.8}px`} style:right={`${48 + safeMargin * 19.2}px`}>{clock}</div>
     {/if}
 
-    {#if interactive?.showing && mode !== "black"}
+    {#if itOnAir && interactive}
       <div class="layer" style:z-index={z("interactive")} transition:fade={{ duration: dur }}><InteractiveScreen it={interactive} qr={quizLink.qr} /></div>
     {/if}
 
@@ -406,11 +412,6 @@
     justify-content: center;
     gap: 36px;
   }
-  .mark {
-    width: 220px;
-    height: 220px;
-    border-radius: 56px;
-    background: linear-gradient(135deg, #9b7bff, #5b3fe0);
-  }
-  .church { font-size: 64px; font-weight: 800; }
+  /* Só o nome da igreja (igual a `draw_logo` do telão nativo). */
+  .church { font-size: 96px; font-weight: 800; text-align: center; padding: 0 120px; line-height: 1.2; }
 </style>

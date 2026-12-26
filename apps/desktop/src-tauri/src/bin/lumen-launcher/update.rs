@@ -121,7 +121,7 @@ impl Updater {
         let enabled = cfg!(target_os = "linux") && key.is_some() && installed;
         let prefs = inst.load_prefs();
         let mut u = Update { state: if enabled { UpdateState::Idle } else { UpdateState::Off }, auto: !prefs.manual_updates, ..Default::default() };
-        if let Some(s) = prefs.staged.filter(|s| enabled && newer(&s.version, &inst.version) && Path::new(&s.file).is_file()) {
+        if let Some(s) = prefs.staged.filter(|s| enabled && newer(&s.version, &inst.version) && Path::new(&s.file).exists()) {
             u = Update { state: UpdateState::Ready, version: s.version, notes: s.notes, size: s.size, done: s.size, ..u };
         }
         Self { state: Mutex::new(u), manifest: Mutex::new(None), enabled, key, url, busy: AtomicBool::new(false), announced: Mutex::new(None) }
@@ -166,7 +166,7 @@ pub fn check(ctx: &Ctx, manual: bool) {
     let prefs = ctx.installer.load_prefs();
     match result {
         Ok(m) => {
-            let staged = prefs.staged.as_ref().filter(|s| s.version == m.version && Path::new(&s.file).is_file());
+            let staged = prefs.staged.as_ref().filter(|s| s.version == m.version && Path::new(&s.file).exists());
             let skipped = prefs.failed.contains(&m.version) || (!manual && prefs.skipped.contains(&m.version));
             let size = m.asset().map(|a| a.size);
             let fresh = newer(&m.version, &ctx.installer.version) && !skipped && size.is_some();
@@ -251,7 +251,7 @@ fn fetch_file(ctx: &Ctx, m: &Manifest) -> Result<Staged, String> {
     std::fs::create_dir_all(file.parent().unwrap_or(Path::new("."))).map_err(|e| e.to_string())?;
     // Versões baixadas antes e que não entraram: o espaço volta.
     if let Some(old) = ctx.installer.load_prefs().staged.filter(|s| s.version != m.version) {
-        let _ = std::fs::remove_file(old.file);
+        let _ = install::remove_tree(Path::new(&old.file));
     }
     let mut last = Instant::now();
     let sha = net::download(&asset.url, &part, asset.size, &mut |done| {
@@ -273,7 +273,13 @@ fn fetch_file(ctx: &Ctx, m: &Manifest) -> Result<Staged, String> {
     }
     install::make_executable(&part)?;
     std::fs::rename(&part, &file).map_err(|e| format!("Não consegui guardar a versão baixada: {e}"))?;
-    Ok(Staged { version: m.version.clone(), file: file.to_string_lossy().into_owned(), size: asset.size, notes: m.notes.clone() })
+    // Já extrai agora (em segundo plano): na hora de trocar é só mudar a pasta de nome.
+    let build = install::fingerprint(&file);
+    let dir = ctx.installer.staged_dir(&m.version).ok_or(install::NO_HOME)?;
+    let extracted = install::extract(&file, &dir);
+    let _ = std::fs::remove_file(&file);
+    extracted?;
+    Ok(Staged { version: m.version.clone(), file: dir.to_string_lossy().into_owned(), size: asset.size, notes: m.notes.clone(), build })
 }
 
 /// "Pular esta versão": não avisa mais dela (a procura manual ainda mostra).
@@ -287,7 +293,7 @@ pub fn skip(ctx: &Ctx) {
             p.skipped.push(v.clone());
         }
         if let Some(s) = p.staged.take_if(|s| s.version == v) {
-            let _ = std::fs::remove_file(s.file);
+            let _ = install::remove_tree(Path::new(&s.file));
         }
     });
     ctx.updater.set(ctx, |u| {
@@ -337,28 +343,35 @@ pub fn confirm(ctx: &Ctx) {
 // ---------------------------------------------------------------- trocar de versão
 
 /// Põe no lugar a versão baixada (com o Lumen fechado): copia o banco, guarda
-/// o programa de agora como `Lumen.anterior.AppImage` e anota em `pending`.
+/// o programa de agora como `programa.anterior/` e anota em `pending`.
 pub fn apply_staged(inst: &Installer) -> Result<Pending, String> {
-    let staged = inst.load_prefs().staged.ok_or("Nenhuma versão baixada.")?;
-    let program = inst.program().ok_or("Não achei a pasta pessoal.")?;
-    let prev = inst.previous().ok_or("Não achei a pasta pessoal.")?;
-    let file = PathBuf::from(&staged.file);
-    let ok = std::fs::metadata(&file).is_ok_and(|m| m.len() == staged.size) && newer(&staged.version, &inst.version);
-    if !ok {
+    let prefs = inst.load_prefs();
+    let staged = prefs.staged.ok_or("Nenhuma versão baixada.")?;
+    let from = PathBuf::from(&staged.file);
+    let extracted = from.join("AppRun").is_file();
+    // Baixada por um launcher antigo: ainda é o AppImage, do tamanho publicado.
+    let downloaded = std::fs::metadata(&from).is_ok_and(|m| m.is_file() && m.len() == staged.size);
+    if !(extracted || downloaded) || !newer(&staged.version, &inst.version) {
         let _ = inst.edit(|p| p.staged = None);
-        let _ = std::fs::remove_file(&file);
+        let _ = install::remove_tree(&from);
         return Err("A versão baixada sumiu ou não serve mais.".into());
     }
+    let fresh = if extracted {
+        from
+    } else {
+        let dir = inst.staged_dir(&staged.version).ok_or(install::NO_HOME)?;
+        install::extract(&from, &dir)?;
+        let _ = std::fs::remove_file(&from);
+        dir
+    };
     let backup = install::backup_data(inst.data.as_deref(), &staged.version)?;
-    std::fs::rename(&program, &prev).map_err(|e| format!("Não consegui guardar a versão de agora: {e}"))?;
-    if let Err(e) = std::fs::rename(&file, &program) {
-        let _ = std::fs::rename(&prev, &program);
-        return Err(format!("Não consegui pôr a versão nova no lugar: {e}"));
-    }
-    let pending = Pending { from: inst.version.clone(), to: staged.version.clone(), backup, notes: staged.notes };
+    inst.swap_in(&fresh)?;
+    let pending =
+        Pending { from: inst.version.clone(), to: staged.version.clone(), backup, notes: staged.notes, from_build: prefs.installed_build };
     inst.edit(|p| {
         p.staged = None;
         p.installed_version = Some(pending.to.clone());
+        p.installed_build = staged.build.clone();
         p.pending = Some(pending.clone());
     })?;
     Ok(pending)
@@ -419,13 +432,23 @@ fn kill_group(child: &mut Child) {
 
 /// Volta a versão de antes e os dados de antes da troca.
 pub fn rollback(inst: &Installer, pending: &Pending, why: &str) -> Result<(), String> {
-    let program = inst.program().ok_or("Não achei a pasta pessoal.")?;
-    let prev = inst.previous().filter(|p| p.is_file()).ok_or("A versão de antes não está mais guardada.")?;
-    std::fs::rename(&prev, &program).map_err(|e| format!("Não consegui pôr a versão de antes de volta: {e}"))?;
+    let dir = inst.program_dir().ok_or(install::NO_HOME)?;
+    let prev = inst.previous_dir().filter(|p| p.join("AppRun").is_file()).ok_or("A versão de antes não está mais guardada.")?;
+    let failed = dir.with_file_name("programa.falhou");
+    let _ = install::remove_tree(&failed);
+    if dir.exists() {
+        std::fs::rename(&dir, &failed).map_err(|e| format!("Não consegui tirar a versão nova: {e}"))?;
+    }
+    if let Err(e) = std::fs::rename(&prev, &dir) {
+        let _ = std::fs::rename(&failed, &dir);
+        return Err(format!("Não consegui pôr a versão de antes de volta: {e}"));
+    }
+    let _ = install::remove_tree(&failed);
     install::restore_data(inst.data.as_deref(), &pending.backup)?;
     inst.edit(|p| {
         p.pending = None;
         p.installed_version = (!pending.from.is_empty()).then(|| pending.from.clone());
+        p.installed_build = pending.from_build.clone();
         if !p.failed.contains(&pending.to) {
             p.failed.push(pending.to.clone());
         }
@@ -800,10 +823,10 @@ mod tests {
     }
 
     fn ctx(root: &Path, url: &str, installed: bool) -> Arc<Ctx> {
-        let program = root.join("share/lumen/Lumen.AppImage");
-        fs::create_dir_all(program.parent().unwrap()).unwrap();
-        fs::write(&program, b"v1").unwrap();
-        let inst = Installer::new(Some(program), Some(root.join("share")), Some(root.join("data")), "0.1.0");
+        let dir = root.join("share/lumen/programa");
+        install::tests::file(&dir.join("AppRun"), b"#!/bin/sh\nexit 0\n");
+        install::tests::file(&dir.join("versao"), b"v1");
+        let inst = install::tests::running_installed(root, "0.1.0");
         let updater = Updater::with(&inst, Some(crypto::public_key(&SECRET)), format!("{url}/lumen-atualizacao.json"), installed);
         Arc::new(Ctx::new(inst, updater, false))
     }
@@ -811,7 +834,9 @@ mod tests {
     #[test]
     fn finds_downloads_and_checks_the_new_version() {
         let root = tempfile::tempdir().unwrap();
-        let program = b"#!/bin/sh\necho v2\n".to_vec();
+        // Um "AppImage" de mentira, que sabe se extrair.
+        let fake = install::tests::appimage(&root.path().join("fonte.AppImage"), "v2");
+        let program = fs::read(&fake).unwrap();
         // O endereço do arquivo vai no JSON: o servidor sobe antes.
         let (l, url) = listen();
         let json = manifest("0.2.0", &format!("{url}/Lumen_0.2.0.AppImage"), &program);
@@ -834,17 +859,20 @@ mod tests {
             std::thread::sleep(Duration::from_millis(50));
         }
         let staged = c.installer.load_prefs().staged.unwrap();
-        assert_eq!(fs::read(&staged.file).unwrap(), program);
+        assert_eq!(install::tests::tag(Path::new(&staged.file)), "v2", "já extraída");
+        assert!(!c.installer.staged_file("0.2.0").unwrap().exists(), "o AppImage baixado sai");
+        assert_eq!(staged.build, install::fingerprint(&fake));
         assert_eq!(staged.version, "0.2.0");
 
         // Ao abrir de novo: entra a nova, a de agora fica guardada.
         fs::create_dir_all(root.path().join("data")).unwrap();
         fs::write(root.path().join("data/lumen.db"), b"banco").unwrap();
         let p = apply_staged(&c.installer).unwrap();
-        assert_eq!(fs::read(c.installer.program().unwrap()).unwrap(), program);
-        assert_eq!(fs::read(c.installer.previous().unwrap()).unwrap(), b"v1");
+        assert_eq!(install::tests::tag(&c.installer.program_dir().unwrap()), "v2");
+        assert_eq!(install::tests::tag(&c.installer.previous_dir().unwrap()), "v1");
         assert_eq!((p.from.as_str(), p.to.as_str()), ("0.1.0", "0.2.0"));
-        assert_eq!(c.installer.load_prefs().staged, None);
+        let prefs = c.installer.load_prefs();
+        assert_eq!((prefs.staged, prefs.installed_build), (None, install::fingerprint(&fake)));
     }
 
     #[test]
@@ -892,21 +920,35 @@ mod tests {
     }
 
     fn staged(root: &Path, script: &str) -> (Installer, PathBuf) {
-        let share = root.join("share/lumen");
-        fs::create_dir_all(&share).unwrap();
-        let program = share.join("Lumen.AppImage");
-        fs::write(&program, b"#!/bin/sh\nexit 0\n").unwrap();
+        let program = install::tests::file(&root.join("share/lumen/programa/AppRun"), b"#!/bin/sh\nexit 0\n");
         install::make_executable(&program).unwrap();
-        let inst = Installer::new(Some(program.clone()), Some(root.join("share")), Some(root.join("data")), "0.1.0");
-        let file = inst.staged_file("0.2.0").unwrap();
-        // Um "AppImage" de mentira para a versão nova.
-        let body = format!("#!/bin/sh\n{script}\n").into_bytes();
-        fs::write(&file, &body).unwrap();
-        install::make_executable(&file).unwrap();
+        let inst = install::tests::running_installed(root, "0.1.0");
+        // A versão nova, já extraída (o AppRun de mentira faz `script`).
+        let dir = inst.staged_dir("0.2.0").unwrap();
+        let app = install::tests::file(&dir.join("AppRun"), format!("#!/bin/sh\n{script}\n").as_bytes());
+        install::make_executable(&app).unwrap();
         fs::create_dir_all(root.join("data")).unwrap();
         fs::write(root.join("data/lumen.db"), b"banco de antes").unwrap();
-        inst.edit(|p| p.staged = Some(Staged { version: "0.2.0".into(), file: file.to_string_lossy().into(), size: body.len() as u64, notes: String::new() })).unwrap();
+        let s = Staged { version: "0.2.0".into(), file: dir.to_string_lossy().into(), size: 1, notes: String::new(), build: Some("b2".into()) };
+        inst.edit(|p| {
+            p.staged = Some(s);
+            p.installed_build = Some("b1".into());
+        })
+        .unwrap();
         (inst, program)
+    }
+
+    #[cfg(unix)]
+    #[test]
+    fn version_downloaded_by_an_old_launcher_is_extracted_when_it_goes_in() {
+        let root = tempfile::tempdir().unwrap();
+        let (inst, _) = staged(root.path(), "exit 0");
+        let file = install::tests::appimage(&inst.staged_file("0.2.0").unwrap(), "v2");
+        let size = fs::metadata(&file).unwrap().len();
+        inst.edit(|p| p.staged = Some(Staged { version: "0.2.0".into(), file: file.to_string_lossy().into(), size, notes: String::new(), build: None })).unwrap();
+        apply_staged(&inst).unwrap();
+        assert_eq!(install::tests::tag(&inst.program_dir().unwrap()), "v2");
+        assert!(!file.exists());
     }
 
     #[test]
@@ -929,9 +971,11 @@ mod tests {
         let Trial::Failed(why) = trial(&inst, &program, &p, Duration::from_secs(10)) else { panic!() };
         rollback(&inst, &p, &why).unwrap();
         assert_eq!(fs::read(&program).unwrap(), b"#!/bin/sh\nexit 0\n", "a de antes voltou");
+        assert!(!root.path().join("share/lumen/programa.falhou").exists() && !inst.previous_dir().unwrap().exists());
         assert_eq!(fs::read(root.path().join("data/lumen.db")).unwrap(), b"banco de antes");
         let prefs = inst.load_prefs();
         assert_eq!((prefs.pending, prefs.installed_version.as_deref()), (None, Some("0.1.0")));
+        assert_eq!(prefs.installed_build.as_deref(), Some("b1"), "de que arquivo veio a de antes");
         assert_eq!(prefs.failed, vec!["0.2.0".to_string()]);
         let notes = crate::launch::take_inbox(&root.path().join("data"));
         assert_eq!(notes[0].title, "A versão 0.2.0 não abriu");

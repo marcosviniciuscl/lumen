@@ -221,6 +221,8 @@ impl Supervisor {
     fn run(&self, watch: &Mutex<Watch>) -> bool {
         let mut crashes: Vec<Instant> = Vec::new();
         let mut reopen: Vec<String> = Vec::new();
+        // Quando caiu (ms): a próxima abertura volta o que estava no ar.
+        let mut recover: Option<u64> = None;
         loop {
             *lock(watch) = Watch::default();
             let mut cmd = Command::new(&self.app);
@@ -228,8 +230,11 @@ impl Supervisor {
             if !reopen.is_empty() {
                 cmd.env("LUMEN_OPEN_SCREENS", reopen.join(","));
             }
+            if let Some(ms) = recover {
+                cmd.env(launch::ENV_RECOVER, ms.to_string());
+            }
             let started = Instant::now();
-            let mut child = match cmd.spawn() {
+            let mut child = match install::retry_busy(|| cmd.spawn()) {
                 Ok(c) => c,
                 Err(e) => {
                     let msg = format!("O Lumen não abriu: {e}");
@@ -242,9 +247,9 @@ impl Supervisor {
                 }
             };
             let end = wait(&mut child, watch);
-            let (ready, leaving, screens) = {
+            let (ready, leaving, screens, last_alive) = {
                 let w = lock(watch);
-                (w.ready, w.leaving, w.screens.clone())
+                (w.ready, w.leaving, w.screens.clone(), w.last_alive)
             };
             match &end {
                 End::Exited(st) if st.success() || leaving => return false,
@@ -285,6 +290,12 @@ impl Supervisor {
             if !screens.is_empty() {
                 reopen = screens;
             }
+            // Travou: caiu quando parou de dar sinal de vida, não agora.
+            let quiet = match end {
+                End::Hung => last_alive.map(|t| t.elapsed().as_millis() as u64).unwrap_or(0),
+                _ => 0,
+            };
+            recover = Some(launch::now_ms().saturating_sub(quiet));
             std::thread::sleep(Duration::from_millis(300));
         }
     }

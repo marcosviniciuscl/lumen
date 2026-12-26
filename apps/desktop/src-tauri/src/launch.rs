@@ -20,6 +20,9 @@ pub const ENV: &str = "LUMEN_LAUNCHER";
 pub const ENV_SKIP: &str = "LUMEN_NO_LAUNCHER";
 /// No desenvolvimento (compilação de depuração) o launcher só entra com esta.
 pub const ENV_DEV: &str = "LUMEN_LAUNCHER_DEV";
+/// O launcher reabriu o Lumen depois de uma queda: quando caiu (ms desde 1970). O Lumen volta o
+/// que estava no ar (`Engine::recover`); sem ela, abre limpo.
+pub const ENV_RECOVER: &str = "LUMEN_RECOVER";
 /// O mesmo `identifier` do `tauri.conf.json` (nome da pasta de dados).
 pub const IDENT: &str = "app.lumen.desktop";
 

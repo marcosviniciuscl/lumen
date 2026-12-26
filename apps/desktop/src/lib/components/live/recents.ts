@@ -1,4 +1,4 @@
-// "Projetar de novo" (tela Ao vivo, pranchas 16a a 16d): o que já foi ao ar,
+// "Continuar projeção" (tela Ao vivo, pranchas 16a a 16d): o que já foi ao ar,
 // com onde parou e como voltar lá.
 import type { LiveState } from "../../api";
 import { countdownLeft, fmtClock } from "../../interactive";

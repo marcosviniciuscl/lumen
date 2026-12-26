@@ -25,6 +25,9 @@ https://github.com/marcosviniciuscl/lumen
   atualizações (`*.pem`; fica no segredo `LUMEN_UPDATE_KEY` do GitHub).
 - **Sem `sudo`.** Se faltar um pacote do sistema, diga ao usuário qual comando ele deve rodar.
 - Commit e push só quando o usuário pedir. As mensagens de commit são em pt-BR.
+- **Versão:** a cada pacote novo entregue ao usuário, suba a versão sozinho antes de compilar
+  (`scripts/versao.sh correcao`; novidade grande: `novidade`) e diga qual saiu. Não espere ele
+  pedir.
 - Programa para leigos: escreva textos curtos e diretos, sem jargão. Os padrões devem funcionar
   sem configurar nada.
 - Converse com o usuário em português do Brasil, inclusive nos resumos.
@@ -43,10 +46,15 @@ https://github.com/marcosviniciuscl/lumen
   programa. Não exija montar o culto para projetar nada.
 - Funções secundárias não ganham item próprio no menu. Exemplo: Importar PowerPoint/PDF ficou dentro
   da Mídia, como a aba Apresentações.
-- Atrás do texto: só o **papel de parede** (foto, vídeo, cor) e, na Bíblia, um fundo próprio que é
-  **só imagem ou nenhum** (preto liso). Vídeo atrás do versículo tira a atenção de quem lê. Não
-  existe mais o item "Fundos" no menu; não o traga de volta. A Bíblia tem 8 fundos prontos, arte
-  própria desenhada por `scripts/fundos-biblia.py`.
+- Atrás do texto: o **papel de parede** (foto, vídeo, cor) ou um **fundo próprio**, que é **só
+  imagem ou nenhum** (preto liso). A Bíblia sempre usa o dela; músicas e textos também têm o deles,
+  ligado por padrão (Configurações › Texto, "Atrás da letra": papel de parede, preto liso ou
+  imagem). Vídeo atrás do texto tira a atenção de quem lê. Não existe mais o item "Fundos" no menu;
+  não o traga de volta. A Bíblia tem 8 fundos prontos, arte própria desenhada por
+  `scripts/fundos-biblia.py` (`BackgroundPicker.svelte` escolhe, nas duas páginas).
+- **Projetado na hora** (Projetar da Mídia, clique numa música, Ctrl+K) entra no culto marcado
+  `adhoc` (selo "na hora" na lista) e sai dele quando o Lumen abre num outro dia
+  (`Engine::new_day`). O que foi adicionado de propósito (botão +, Adicionar ao culto) fica.
 - **Pilha dinâmica:** o último colocado no ar (foto/vídeo/câmera, texto ou interativo) fica por
   cima dos outros. Exemplo do usuário: número do sorteio na tela e depois um vídeo: o vídeo cobre o
   sorteio. Fundo em loop fica sempre atrás do texto. A pilha **não aparece** na tela do operador.
@@ -78,7 +86,10 @@ scripts/vendor-electron.sh  Põe o Electron (navegador embutido) em src-tauri/ve
 scripts/fundos-biblia.py  Desenha os fundos prontos da Bíblia (src-tauri/fundos/ e src/lib/assets/fundos/)
 scripts/chave-atualizacao.sh  Cria a chave das atualizações automáticas (uma vez só)
 scripts/assinar-atualizacao.sh  Gera e assina o lumen-atualizacao.json de uma versão (o workflow usa)
-.github/workflows/release.yml  Pacotes: AppImage e .deb (Ubuntu 22.04), .exe e .msi (Windows); com a tag,
+scripts/finalizar-appimage.sh  Arruma o AppImage (plugins que derrubam a tela, AppRun extraído) e o
+                        recomprime no máximo do zstd (rode depois do tauri build)
+scripts/versao.sh       Muda a versão em todos os arquivos (`correcao`, `novidade` ou `1.2.3`)
+.github/workflows/release.yml  Pacotes: AppImage (Ubuntu 22.04) e .exe (Windows), só esses dois; com a tag,
                         publica em Releases com o JSON assinado da atualização
 ```
 
@@ -121,12 +132,23 @@ scripts/assinar-atualizacao.sh  Gera e assina o lumen-atualizacao.json de uma ve
   rótulo `"3:16"`, `source` `"João 3|ARC"`), reaproveitado se já está no culto. `Next`/`Prev` na
   ponta de um item da Bíblia (`bible_continue`) trocam o item pelo capítulo vizinho, passando de
   capítulo e de livro: Próximo sempre vai ao versículo seguinte. `AddBible` continua guardando só o
-  trecho digitado (para preparar o culto).
+  trecho digitado (para preparar o culto). A versão escolhida por último fica em
+  `LiveState.bible_version` (gravada; `SetBibleVersion`) e vale em todo lugar: `ShowBible`/`AddBible`
+  sem versão usam ela (ou a primeira instalada).
+- Contagem regressiva que zerou sai do telão sozinha 10 s depois (`Engine::tick`, chamado a cada 1 s
+  pela linha "relogio" do `main.rs`; `general.countdown_auto_off`, ligado por padrão).
+- **Queda do programa:** `Engine::save_on_air` grava o que está no ar (`OnAir`: texto, prévia, vídeo e
+  música com a posição, câmera, cenas, interativo, aviso, pilha) na chave `on_air` a cada mudança. O
+  launcher reabre com `LUMEN_RECOVER=<hora da queda em ms>` e `Engine::recover` põe tudo de volta
+  (vídeo e música do ponto em que estavam). A câmera volta quando reconectar (`camera_back`).
 - `present.rs`: apresentações (PowerPoint/PDF) guardadas na mídia (tabela `presentations`, imagens em
   `<mídia>/apresentacoes/<uuid>/`). `convert` chama LibreOffice e poppler; usado pelo app e pelo
   servidor. `ShowPresentation` projeta (item com `source` `"presentation:<id>"`, reaproveitado).
 - `perf.rs`: perfis de desempenho (leve, equilibrado, completo). O espelho em TypeScript é
   `apps/desktop/src/lib/perf.ts`.
+- `tools.rs`: programas de fora (ffmpeg, pdftoppm, pdftotext, soffice). `tools::program` acha a
+  cópia que vai dentro do pacote (ao lado do executável) antes da do sistema; `LUMEN_<NOME>` troca.
+  Programa de fora novo: chame por aqui e ponha no pacote.
 - `pairing.rs`: PIN, aparelhos autorizados e a função de cada um (`Role`: administrador, operador,
   músico, pregador, só tela). `Role::allows` diz que comandos cada função pode mandar.
 - `style.rs`: estilo do texto do telão (`TextStyle`, perfis prontos). `TextStyle.bible_background`
@@ -139,6 +161,8 @@ scripts/assinar-atualizacao.sh  Gera e assina o lumen-atualizacao.json de uma ve
   sem o campo, a ordem antiga). `engine::restack` roda depois de cada comando que põe algo no ar
   (`raise_of`): sobe a camada que entrou; fundo em loop desce para baixo de tudo; votos do quiz não
   mexem. `LiveState::above`/`layers` para os desenhos. Espelho em TypeScript: `src/lib/stack.ts`.
+  Foto ou vídeo no ar não tira o texto: ele fica embaixo (`visual_air` sobe a mídia) e volta quando
+  a mídia sai.
 
 ### Servidor (`crates/lumen-server`, porta 7070)
 
@@ -182,8 +206,8 @@ scripts/assinar-atualizacao.sh  Gera e assina o lumen-atualizacao.json de uma ve
 
   | Componente | O que é | Prancha |
   |---|---|---|
-  | `LiveView` | Ao vivo (a primeira tela): cabeçalho, centro conforme o que está por cima no telão (`src/lib/onair.ts`; um componente por tipo em `components/live/`) e a faixa "Projetar de novo" (`src/lib/recent.svelte.ts` guarda onde cada item parou). O painel da direita (`OutputsPanel`) fica ao lado, como nas outras telas | 16a a 16d |
-  | `SongsView` | música: abas Slides, Letra, Acordes (tom do culto) e Configurar; biblioteca embaixo | 01 |
+  | `LiveView` | Ao vivo (a primeira tela): cabeçalho, centro conforme o que está por cima no telão (`src/lib/onair.ts`; um componente por tipo em `components/live/`) e a faixa "Continuar projeção" (`src/lib/recent.svelte.ts` guarda onde cada item parou). O painel da direita (`OutputsPanel`) fica ao lado, como nas outras telas | 16a a 16d |
+  | `SongsView` | música: abas Slides, Letra, Acordes (tom do culto) e Configurar; biblioteca embaixo (um clique abre a música, duplo clique projeta). Também mostra o item do culto escolhido; foto, vídeo e áudio abrem na Mídia (`openPicked` em `Operator.svelte`, `isMediaItem`) | 01 |
   | `SongEditor` | editar letra e cifra (prévia do que vai ao telão) | — |
   | `BibleView` | Bíblia: livros, capítulos e versículos lado a lado (lista em `src/lib/bibleBooks.ts`); clicar no livro ou no capítulo abre como se tivesse digitado; Enter ou clique projeta o versículo (`show_bible`); marca o versículo e o capítulo no ar | 02 |
   | `MediaView` | Mídia: abas Vídeos, Imagens, Áudios e Apresentações ("Usar como fundo da Bíblia" no menu de uma imagem) | — |
@@ -200,7 +224,9 @@ scripts/assinar-atualizacao.sh  Gera e assina o lumen-atualizacao.json de uma ve
 - Cabeçalho do operador: Culto, Telas, o sino das notificações e os botões da janela. Limpar,
   Fundo, Logo e Preto saíram de lá (a prancha 16a ainda os mostra): o Limpar é o "Ocultar" do
   painel Ao vivo e os outros três ficam no "⋯" ao lado dele (`OutputsPanel.svelte`); as teclas
-  F1–F4 continuam, e o modo ligado aparece ao lado de "Ao vivo".
+  F1–F4 continuam, e o modo ligado aparece ao lado de "Ao vivo". "Tirar tudo" tira também o
+  interativo e o aviso; F2 (fundo) e F3 (logo) cobrem também as câmeras das cenas. Logo sem imagem:
+  o nome da igreja, grande.
 - Telas que usam as próprias teclas (as setas no editor de cena) chamam `ownKeys` de
   `controls.svelte.ts`: enquanto a função disser que a tecla é dela, o atalho global não roda.
 - Listas de escolha: use `components/Select.svelte` (tema escuro, teclado, abre por cima de
@@ -216,8 +242,12 @@ scripts/assinar-atualizacao.sh  Gera e assina o lumen-atualizacao.json de uma ve
     relógio e aviso por cima. Texto ganha o véu escuro só se houver algo embaixo dele;
   - com `cfg.scenes`, usa `SceneRender` sobre o programa do bus;
   - sem cenas, usa `SlideView` + `InteractiveScreen`.
-  - **Bíblia no ar** (`slide.footer_kind === "reference"`): o fundo da Bíblia entra no lugar do
-    papel de parede, da mídia e da câmera (`SlideView.svelte` e `output.rs`, `bible_mode`).
+  - **Fundo próprio** (Bíblia no ar, `slide.footer_kind === "reference"`, ou música/texto com
+    `text_background_on`): o fundo dele entra no lugar do papel de parede, da mídia, da câmera e do
+    interativo embaixo (`SlideView.svelte` `ownBg` e `output.rs` `own_bg`). Mídia por cima do
+    texto desliga o fundo próprio.
+  - Saída com cenas cuja cena no ar não tem a projeção: o painel Ao vivo avisa ("A cena no ar (X)
+    não mostra a projeção") com o botão para trocar para a cena "Só projeção".
   - **As duas versões têm que ficar iguais:** `crates/lumen-render/src/output.rs` repete as medidas
     de `SlideView` e `InteractiveScreen` no quadro 1920×1080. Mudou o visual de um, mude o outro.
 - `src-tauri/src`:
@@ -241,7 +271,8 @@ scripts/assinar-atualizacao.sh  Gera e assina o lumen-atualizacao.json de uma ve
     `src/lib/notices.svelte.ts`). `notices::add` guarda (últimas 200 em `avisos.json`; o mesmo aviso
     repetido em menos de 1 min vira um só, com a contagem) e manda o evento `notice` à janela do
     operador (`toast` = também o balão). `arrived`/`left` são para quem conecta e sai (celular,
-    tela pela rede): avisa uma vez e só avisa a saída se não voltar em 20 s. Hoje avisam: celular
+    tela pela rede): avisa uma vez e só avisa a saída se não voltar em 20 s; o vai e vem de novo em
+    até 10 min vai só para o sino, sem o balão (`Presence::arrive`/`leave`). Hoje avisam: celular
     que conecta, sai, pareia ou erra o PIN (`lumen_server::NetEvent`, pelo `Config::on_event`),
     tela pela rede, mídia e apresentação vindas do celular, telão que abriu na versão web,
     transmissão (começou, encerrou, caiu: `stream.rs` confere sozinho a cada 2 s), os erros que a
@@ -259,19 +290,26 @@ scripts/assinar-atualizacao.sh  Gera e assina o lumen-atualizacao.json de uma ve
       quando o operador manda sair (`Bye`). Queda (código de erro, sinal do sistema, 60 s sem sinal
       com a tela aberta): grava `logs/relatorios/lumen-queda-*.txt` com o fim do `lumen.log`, deixa
       um recado em `avisos-do-launcher.jsonl` (o Lumen lê ao abrir; `toast` = balão quando a tela
-      aparecer, `notices::show_waiting`) e reabre com `LUMEN_OPEN_SCREENS`; 3 quedas em 5 min: para e
+      aparecer, `notices::show_waiting`) e reabre com `LUMEN_OPEN_SCREENS` e `LUMEN_RECOVER` (o que
+      estava no ar volta); 3 quedas em 5 min: para e
       pergunta (caixa do GTK). Com o Lumen aberto, avisos vão na hora (`FromLauncher::Notice`).
     - **Instalação (AppImage solto):** a pergunta aparece na **janelinha de abertura**
       (`splash.ts`), antes da janela do operador, que espera a resposta
-      (`launcher_link::asking`). Instalar copia para `~/.local/share/lumen/Lumen.AppImage`, grava o
-      ícone e o atalho `~/.local/share/applications/lumen-desktop.desktop` (mesmo nome da janela,
-      para o dock mostrar o ícone; marcado com `X-Lumen-Launcher=true`, atalho sem a marca ele não
-      mexe) e então este Lumen fecha (`Switch`) e o launcher abre o instalado (`install::spawn`, sem
-      as variáveis do AppImage de agora). Arquivo mais novo que o instalado (ou mesma versão e outro
-      arquivo): pergunta se atualiza; igual ou mais antigo: abre direto o instalado e avisa por quê
-      (`Installer::startup`). A versão instalada fica anotada em `launcher.json` (pasta de dados),
-      com "Agora não", versões puladas e a atualização em andamento. Remover: Configurações › Geral.
-      Só um launcher por vez mexe no programa (`launcher.lock`, `install::take_lock`).
+      (`launcher_link::asking`). Instalar **extrai** o AppImage em `~/.local/share/lumen/programa/`
+      (`install::extract`: o runtime do próprio AppImage extrai, `--appimage-extract`, numa pasta ao
+      lado que só no fim vai para o lugar); o instalado abre por `programa/AppRun` (sem FUSE e sem
+      descomprimir a cada abertura). Grava o ícone e o atalho
+      `~/.local/share/applications/lumen-desktop.desktop` (mesmo nome da janela, para o dock
+      mostrar o ícone; marcado com `X-Lumen-Launcher=true`, atalho sem a marca ele não mexe) e então
+      este Lumen fecha (`Switch`) e o launcher abre o instalado (`install::spawn`, sem as variáveis
+      do AppImage de agora). Arquivo mais novo que o instalado (ou mesma versão e outro build,
+      `install::fingerprint` anotado em `installed_build`): pergunta se atualiza; igual ou mais
+      antigo: abre direto o instalado e avisa por quê (`Installer::startup`). Rodando da pasta
+      instalada = `is_installed_copy` (o launcher está dentro de `programa/`). A versão instalada
+      fica anotada em `launcher.json` (pasta de dados), com "Agora não", versões puladas e a
+      atualização em andamento. Instalação antiga (`Lumen.AppImage` inteiro, até a 0.2.0) vale como
+      instalada e vira pasta na próxima troca (`swap_in`). Remover: Configurações › Geral. Só um
+      launcher por vez mexe no programa (`launcher.lock`, `install::take_lock`).
     - **Atualização automática** (só o instalado, no Linux): procura um minuto depois de abrir e a
       cada 6 h (desligável em Configurações › Geral), ou no botão. Baixa o
       `lumen-atualizacao.json` da última versão em Releases (`update::MANIFEST_URL`) e a assinatura
@@ -280,24 +318,51 @@ scripts/assinar-atualizacao.sh  Gera e assina o lumen-atualizacao.json de uma ve
       notificação e o botão **Atualizar** no cabeçalho (`UpdateButton.svelte`, estado em
       `src/lib/launcher.svelte.ts`). Nada é baixado sem a pessoa apertar Baixar; o arquivo é
       conferido pelo SHA-256 do JSON assinado. A versão baixada entra ao abrir de novo ou em
-      "Reiniciar agora": o launcher da versão de agora copia o banco
-      (`copias-antes-de-atualizar/`, as 3 últimas), guarda o programa como
-      `Lumen.anterior.AppImage`, abre o novo e espera ele abrir a tela (o launcher novo tira o
-      `pending`). Não abriu em 2 min ou caiu antes: volta o programa e o banco, marca a versão como
+      "Reiniciar agora" (a versão baixada já fica extraída em `Lumen-<versão>/`): o launcher da
+      versão de agora copia o banco (`copias-antes-de-atualizar/`, as 3 últimas), guarda o programa
+      como `programa.anterior/`, põe a nova no lugar, abre e espera ela abrir a tela (o launcher
+      novo tira o `pending`). Não abriu em 2 min ou caiu antes: volta o programa e o banco, marca a versão como
       falha (nunca mais oferecida), abre a anterior e avisa. Trocar pelo arquivo baixado usa a mesma
       proteção. `LUMEN_UPDATE_URL` troca o endereço do JSON; `LUMEN_UPDATE_KEY` troca a chave (só no
       desenvolvimento);
+  - `webview_guard.rs`: proteção das telas. No Linux cada janela é desenhada por um processo do
+    WebKit à parte; se ele cai (sinal `web-process-terminated`) a página abre de novo sozinha e
+    avisa; duas quedas em 1 min abrem a janela sem vídeo nem som na tela (`ui_recovery`,
+    `src/lib/recovery.svelte.ts`: `SlideView`, `BgLayer`, `AudioPlayer` e as miniaturas
+    respeitam) até fechar o Lumen. A página dá sinal a cada 3 s (`ui_alive`); 30 s sem sinal com a
+    janela à vista = travou: o vigia fecha o processo dela, o que cai no caso anterior. Se a tela
+    do operador ficar 45 s sem sinal, o sinal de vida para o launcher para (`main_page_ok`) e ele
+    reabre o Lumen. Mídia nova na tela (`<video>`, `<audio>`): respeite `recovery.safe`;
   - `tray.rs`: ícone e menu da bandeja (`tray-icon` do Tauri). `tray::visible` diz se o painel
     mostra o ícone (no Linux, pergunta ao D-Bus se há `org.kde.StatusNotifierWatcher`; o GNOME só
     tem com a extensão AppIndicator);
+  - `awake.rs`: com o Lumen aberto, a tela não apaga e o computador não dorme
+    (`keep_screen_on`, `keep_awake` em Configurações › Geral, ligados por padrão). Linux: no GNOME,
+    `org.gnome.SessionManager.Inhibit` pelo D-Bus com o id `lumen-desktop` (o pedido do GTK saía
+    sem nome, "[Invalid UTF-8]"); fora dele, o do GTK (`gtk_application_inhibit`, portal); Windows:
+    `SetThreadExecutionState` na linha principal. Aplicado ao abrir e em `set_general`; o sistema
+    esquece o pedido quando o Lumen fecha. A tampa do notebook continua suspendendo;
   - `autostart.rs`: abrir ao ligar o computador, sem plugin: `~/.config/autostart/lumen.desktop`
     no Linux (usa `APPIMAGE` se existir) e `reg.exe` na chave `Run` do usuário no Windows;
-  - `screens.rs`: monitores e telas, mais `qr_svg`;
+  - `screens.rs`: monitores e telas, mais `qr_svg`. A janela do telão nasce escondida e só aparece
+    já no monitor dela (`open_window`);
+  - `monitors.rs`: **vigia de monitores** (thread "monitores", a cada 1 s, depois que a janela do
+    operador apareceu e o assistente terminou). Projetor que sai: o telão dele fecha na hora (o
+    sistema o levaria para a tela do operador) e fica esperando; que volta, ou é ligado depois de o
+    Lumen abrir: o telão abre nele ("Abrir ao iniciar" ou esperando). Telão principal sem o monitor
+    dele adota um monitor novo que não é o do operador nem de outra tela (projetor de outro nome) e
+    o guarda em Telas e saídas. Monitor que mudou de lugar ou janela fora do monitor dela (2
+    conferências seguidas): volta. Fechado à mão com o projetor ligado não reabre. Nunca abre em
+    cima do operador. A regra é a função pura `plan` (testes no mesmo arquivo). Também é a abertura
+    ao iniciar (saiu do `Operator.svelte`);
   - `capture.rs`: webcams e placas de captura via ffmpeg, e o registro de todas as fontes deste
     computador (`Captures`, `Worker`: câmera, tela/janela e página do navegador entram como câmera
     no servidor). Como no OBS, a fonte ligada fica guardada (`pc_sources` nas configurações,
     `remember`/`forget`) e `restore` a religa ao abrir o Lumen; só "Desligar"/"Esquecer" tira da
-    lista. `waiting_sources` lista as guardadas que ainda não voltaram;
+    lista. `waiting_sources` lista as guardadas que ainda não voltaram. No Linux a webcam abre
+    primeiro em MJPEG repassado sem recodificar (`Mode::Copy`, o ffmpeg quase não usa o
+    processador; `with_dht` põe a tabela Huffman padrão nos quadros que vêm sem ela); se não der,
+    recodifica em 1280×720 e, por fim, no formato do aparelho;
   - `screencap.rs`: tela inteira ou janela como fonte (`pc-tela-<n>`, `pc-janela-<programa>`), sem
     programa de fora: X11 (MIT-SHM e Composite) no Linux, GDI no Windows; Wayland ainda não. Só
     codifica quando a imagem muda, em dois fios (`lumen-frames`). O id da janela vem do programa
@@ -314,7 +379,8 @@ scripts/assinar-atualizacao.sh  Gera e assina o lumen-atualizacao.json de uma ve
     `<video>`/`<audio>`; o mudo é o do Electron;
   - `media.rs`: biblioteca. `builtin_background` põe um fundo pronto da Bíblia na Mídia (as imagens
     vão dentro do programa com `include_bytes!`; a lista é a mesma de `src/lib/backgrounds.ts`);
-  - `sound.rs`: saída de som. Dois players da libmpv sem imagem (`lumen_render::sound::Track`) tocam
+  - `sound.rs`: saída de som (a libmpv recusa `seek` enquanto o arquivo carrega: abra já no ponto
+    com `Player::load_at` + `lumen_render::sound::start_ms`). Dois players da libmpv sem imagem (`lumen_render::sound::Track`) tocam
     a música e o som do vídeo quando o telão principal não toca (fechado, ou na versão web com um
     aparelho escolhido: a WebView só usa o padrão). O telão nativo toca o som do próprio vídeo, no
     mesmo aparelho (`Settings.audio_device`). Sem libmpv, a interface toca (`AudioPlayer.svelte` e
@@ -342,7 +408,9 @@ scripts/assinar-atualizacao.sh  Gera e assina o lumen-atualizacao.json de uma ve
     no Rust (`settings.rs`), tipo em `api.ts`, padrão em `settings.ts`, uma linha em `SEARCH` e a
     `Row` na página. A barra laranja (`changed`) compara com o padrão.
   - `components/settings/`: `Card`, `Row` (com `advanced` = só aparece com "Mostrar opções
-    avançadas"), `Seg`, `PageHead`; `ui.svelte.ts` guarda a página aberta e a busca.
+    avançadas"), `Seg`, `PageHead`; `ui.svelte.ts` guarda a página aberta e a busca. A `Row` dá o
+    nome e a explicação dela ao controle de dentro (`aria-labelledby`/`aria-describedby`), para
+    leitores de tela e automação.
   - As páginas mudam `live.general` e `live.perf` direto; `SettingsView` grava 400 ms depois.
   - `src/lib/toml.ts`: o `lumen.toml` (aba Arquivo de Desempenho e rede), só o TOML que o arquivo usa.
   - `src/lib/controls.svelte.ts`: atalhos de teclado (combinações de `e.code`, ex. `Ctrl+KeyK`) e MIDI
@@ -356,6 +424,9 @@ scripts/assinar-atualizacao.sh  Gera e assina o lumen-atualizacao.json de uma ve
   - `Model.kt`: espelho dos tipos do Rust;
   - `ControlScreen.kt`: abas;
   - `LiveTab`, `CultoTab`, `BibliaTab`, `ScenesTab` e `MoreTab`: telas;
+  - `CameraMode.kt`: o celular como câmera. Tela deitada e sem botão de projetar (quem filma não
+    mexe no telão); no ar (`LiveState.cameraOnAir`), borda vermelha;
+  - `ScenesTab.kt`: as câmeras aparecem como foto trocada a cada 5 s (`CameraThumb`), não vídeo;
   - `ScreenMode.kt`: o celular como tela. `ScreenSetup` (em `MoreTab.kt`) pede a tela ao
     computador com `register_screen` (`ScreenPrefs.screenId`); computador antigo: usa uma tela que
     já exista com a mesma função;
@@ -365,6 +436,11 @@ scripts/assinar-atualizacao.sh  Gera e assina o lumen-atualizacao.json de uma ve
   **`encodeDefaults = false`**. Por isso os valores padrão no Kotlin precisam ser **iguais** aos
   `#[serde(default)]` do Rust. Se forem diferentes, o campo não vai e o Rust assume outro valor.
 - O computador é encontrado por mDNS (`_lumen._tcp`) ou pelo endereço digitado.
+- Em segundo plano o app fecha a conexão depois de 30 s (`LumenClient.pauseSoon`) e reconecta ao
+  voltar (`resume`); como tela ou câmera, não.
+- Projetar pelo celular entra no culto como "na hora" (`adhoc`, selo na aba Culto); `addAndProject`
+  usa `reusedItem` (espelho da regra do núcleo) para achar o item reaproveitado. A versão da Bíblia
+  segue `LiveState.bibleVersion` (`bibleVersionIn`) e a escolha no app manda `set_bible_version`.
 - **Tamanhos:** o usuário achou os botões grandes demais. Botão comum (`FlatButton`) com 44 dp,
   Anterior/Próximo com 116 dp (a prancha 11b tem 170). Não volte a aumentar.
 - `versionName` fica em `app/build.gradle.kts`. O `versionCode` é automático: cresce sozinho, ou é
@@ -460,8 +536,9 @@ Testes que precisam da área de trabalho ou do Electron baixado (ficam de fora d
 ~/.cargo/bin/cargo test -p lumen-desktop screencap browser -- --ignored --nocapture
 ```
 
-Pacotes (a libmpv vai dentro do AppImage e do instalador do Windows; o .deb depende de `libmpv2`;
-o Electron vai dentro de todos):
+Pacotes: **só o AppImage no Linux e o .exe no Windows** (pedido do usuário: nada de .deb nem
+.msi; os `targets` do `tauri.conf.json` são `appimage` e `nsis`). A libmpv e o Electron vão
+dentro dos dois:
 
 ```bash
 scripts/vendor-libmpv.sh linux
@@ -472,12 +549,36 @@ scripts/vendor-electron.sh linux
 ```
 
 ```bash
-cd apps/desktop && npx tauri build --bundles deb,appimage
+cd apps/desktop && npx tauri build --bundles appimage
 ```
+
+Depois do `tauri build`, finalize (tira plugins que derrubam a tela, arruma o AppRun para o
+programa extraído e recomprime, uns 6% menor; o workflow faz). **Sem isso o pacote não presta:**
+
+```bash
+scripts/finalizar-appimage.sh target/release/bundle/appimage/*.AppImage
+```
+
+Instalação com o AppImage de verdade (extrai por cima de uma instalação antiga numa pasta de teste,
+confere ffmpeg, poppler e plugins; uns 2 GB em `target/teste-instalacao`, apagados no fim):
+
+```bash
+LUMEN_TEST_APPIMAGE=$(ls target/release/bundle/appimage/*.AppImage) ~/.cargo/bin/cargo test -p lumen-desktop --bin lumen-launcher real_appimage -- --ignored
+```
+
+O AppImage leva tudo o que dá para levar: os plugins do GStreamer (`bundleMediaFramework`), a
+libmpv, o Electron, o `ffmpeg` e o poppler (`pdftoppm`, `pdftotext`), copiados do sistema que
+compila (`files` no `tauri.linux.conf.json`; o linuxdeploy junta as bibliotecas deles). Só o
+LibreOffice (importar PowerPoint) fica de fora: é grande demais. Precisa do `patchelf` (sem
+`sudo`, use o que vem dentro do linuxdeploy: `target/release/bundle/appimage/tools/linuxdeploy-*.AppImage
+--appimage-extract` e ponha `squashfs-root/usr/bin` no `PATH`). **Pacote feito aqui é só para
+testar neste computador:** ele exige a glibc desta máquina (Debian 13) e não abre em sistemas mais
+antigos. O que vai para outras máquinas é o do lançamento, feito no GitHub (Ubuntu 22.04).
 
 No Windows, `scripts/vendor-libmpv.sh windows` e `scripts/vendor-electron.sh windows` (Git Bash,
 com 7-Zip) e `npx tauri build`. O
-workflow `Pacotes` faz tudo isso no GitHub ao publicar uma tag `v*`.
+workflow `Pacotes` faz tudo isso no GitHub ao publicar uma tag `v*`. **Testes são compilados aqui;
+o GitHub só roda para lançar uma versão** (pedido do usuário).
 
 **Antes de entregar:** `cargo test --workspace` e `npx svelte-check` sem erros nem avisos. Se mexeu
 no Android, rode também compile, test e lint. O lint tem 9 avisos antigos aceitos (versões de
@@ -485,18 +586,19 @@ dependências, HTTP na rede local, um recurso sem uso). Não crie avisos novos.
 
 ## Dependências externas (em tempo de execução)
 
-- **ffmpeg:** câmeras do computador e transmissão RTMP. Pode ser trocado pela variável `LUMEN_FFMPEG`.
-- **LibreOffice** (`libreoffice-impress`) e **poppler-utils:** apresentações PowerPoint/PDF (no
-  computador e as enviadas pelo celular).
+- **ffmpeg:** câmeras do computador e transmissão RTMP. Vai dentro do AppImage (`tools.rs`). Pode ser trocado pela variável `LUMEN_FFMPEG`.
+- **poppler-utils** (`pdftoppm`, `pdftotext`): apresentações em PDF. Vai dentro do AppImage.
+- **LibreOffice** (`libreoffice-impress`): só para importar PowerPoint (.pptx, .ppt, .odp), no
+  computador e o enviado pelo celular. Não vai junto (grande demais): sem ele, só essa importação
+  avisa que falta; PDF funciona.
 - **libmpv:** vídeo no telão nativo e o som (música, e o som do vídeo sem telão: `sound.rs`). Vem dentro do AppImage (`usr/lib`) e do instalador do Windows
-  (`libmpv-2.dll` junto do .exe); no .deb, o apt instala. Ordem de busca em `crates/lumen-render/src/mpv.rs`.
+  (`libmpv-2.dll` junto do .exe). Ordem de busca em `crates/lumen-render/src/mpv.rs`.
   Sem ela, o telão usa a versão web. É GPL: os pacotes que a levam seguem a GPL (o código é MIT).
 - **GStreamer** (`gstreamer1.0-plugins-good`, `-bad`, `-libav`): vídeo na WebView no Linux (versão web
-  dos telões).
+  dos telões). Os plugins vão dentro do AppImage.
 - **NDI Runtime:** só é detectado. O envio NDI ainda não existe.
 - **Electron** (navegador embutido): vem dentro dos pacotes (`scripts/vendor-electron.sh`, que o
-  workflow roda). Sem ele o programa funciona e a parte Navegador avisa que não veio junto. No .deb,
-  depende de `libnss3`, `libgbm1`, `libasound2` e `libcups2` (já estão em qualquer desktop).
+  workflow roda). Sem ele o programa funciona e a parte Navegador avisa que não veio junto.
 - Captura de tela e de janela: nada de fora (X11 no Linux, GDI no Windows).
 
 ## Como adicionar um comando novo
@@ -529,6 +631,20 @@ dependências, HTTP na rede local, um recurso sem uso). Não crie avisos novos.
   - um papel de parede salvo como blob fica inválido depois de recarregar a página.
   - a Bíblia da demonstração só tem Salmos 23 e 24 e João 3 da BPM (`src/lib/demoBible.ts`, gerado do
     `bpm.tsv.gz`); importar PowerPoint/PDF não funciona (a apresentação de exemplo é em texto).
+- **GStreamer no AppImage:** o AppRun manda o GStreamer (vídeo e som dentro da tela) procurar
+  plugins só dentro do pacote. Por isso o AppImage leva os plugins (`bundleMediaFramework` no
+  `tauri.linux.conf.json`; o workflow instala `gstreamer1.0-plugins-*` para ter o que copiar). Sem
+  eles, o WebKit caía ao tocar um vídeo e a tela ficava branca. `gst_appimage_paths` (`main.rs`)
+  usa os do sistema quando o pacote não os traz e guarda o cache dos plugins em
+  `~/.cache/lumen/` (o do sistema não é apagado). Com os plugins no pacote, o testador de plugins
+  (`gst-plugin-scanner`) tem que ser o de dentro: sem ele o GStreamer abre cada plugin dentro do
+  processo da tela, e o `ges` (Python embutido) e o `gtk4` derrubam o telão ao tocar um vídeo. Por
+  isso `scripts/finalizar-appimage.sh` tira esses plugins e põe `APPDIR` no AppRun (extraído,
+  ninguém o define e os ganchos apontavam para `/usr/lib`), o launcher faz o mesmo ao extrair
+  (`install::fix_apprun`) e `gst_appimage_paths` acerta as variáveis. Teste vídeo e som no
+  **programa instalado** (a pasta extraída), não só no AppImage aberto direto nem no `tauri dev`.
+- **Prettier:** o projeto não tem configuração dele; rodar em arquivo antigo reescreve tudo com
+  outra largura de linha. Use só em arquivo novo.
 - **Vídeo na WebView do Linux com placa NVIDIA:** os decodificadores da NVIDIA no GStreamer
   (`nvh265dec`, `nvh264dec`…) mostram um quadro velho a cada meio segundo (o vídeo parece voltar).
   `main.rs` os desliga com `GST_PLUGIN_FEATURE_RANK` antes de abrir a janela

@@ -21,6 +21,8 @@ const COMMENTS: Record<string, string> = {
   "text.position": "top | middle | bottom",
   "text.max_lines": "0 = livre",
   "text.bible_background": "imagem da mídia atrás dos versículos; vazio = sem fundo",
+  "text.text_background_on": "fundo próprio atrás das músicas e textos (false = papel de parede)",
+  "text.text_background": "imagem da mídia atrás das músicas e textos; vazio = preto liso",
   "remote.keep_days": "0 = sempre",
   "remote.default_role": "admin | operator | musician | preacher | display",
 };
@@ -64,8 +66,8 @@ export function toDoc(g: GeneralSettings, p: PerfSettings, requirePin: boolean):
       audio_device: g.audio_device ?? "",
       log_level: g.log_level,
     },
-    // Fundo dos versículos: "" = sem fundo.
-    text: { ...g.text, bible_background: g.text.bible_background ?? "" },
+    // Fundo dos versículos e das letras: "" = preto liso.
+    text: { ...g.text, bible_background: g.text.bible_background ?? "", text_background: g.text.text_background ?? "" },
     remote: { ...g.remote },
     backup: { auto: g.backup.auto, dir: g.backup.dir ?? "padrão", keep: g.backup.keep, include_media: g.backup.include_media },
   };
@@ -168,6 +170,7 @@ export function apply(doc: Doc, g: GeneralSettings, p: PerfSettings, requirePin:
     if (v !== undefined) (text as Record<string, Value | null>)[k] = v;
   }
   if (!text.bible_background) text.bible_background = null;
+  if (!text.text_background) text.text_background = null;
   const remote = { ...g.remote };
   for (const k of Object.keys(remote) as (keyof typeof remote)[]) {
     const v = val("remote", k);

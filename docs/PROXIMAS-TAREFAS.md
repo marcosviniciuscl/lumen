@@ -2,6 +2,184 @@
 
 Leia antes o `AGENTS.md` (regras, estrutura, comandos).
 
+## Correções da simulação de reunião (0.2.4, 24/12/2026)
+
+O usuário pediu uma reunião simulada na 0.2.3 instalada (cenas, câmera, Bíblia, músicas, vídeo,
+interativos, celular) e depois a correção do que apareceu. Feito:
+
+- **Telão:** "Tirar tudo" tira também o interativo e o aviso; o aviso nas cenas segue a prancha 03;
+  F2/F3 cobrem as câmeras das cenas; logo sem imagem mostra só o nome da igreja, grande (não está
+  no Penpot).
+- **Fundo próprio das músicas e textos**, ligado por padrão (Configurações › Texto, "Atrás da
+  letra"; "Usar como fundo das letras" na Mídia e no Ao vivo da imagem). Com ele, a contagem e o
+  sorteio embaixo da letra não aparecem através dela.
+- **Contagem** que zerou sai do telão 10 s depois (Configurações › Geral, ligado por padrão).
+- **Versão da Bíblia:** a última escolhida vale na tela Bíblia, no Ctrl+K e no Ao vivo.
+- **Versículo embaixo de vídeo/foto:** projetar um vídeo não tira mais o versículo; ele volta quando
+  o vídeo sai.
+- **"Projetar de novo" virou "Continuar projeção".** O vídeo aberto pela Mídia começa do zero (o
+  núcleo e o som já começavam; a demora era da tela web, ver abaixo).
+- **Queda:** o que estava no ar volta (texto, vídeo e música do ponto em que estavam, cenas,
+  interativo, aviso); a câmera volta quando reconectar. Aviso no sino.
+- **Aviso de cena:** saída com cenas cuja cena no ar não mostra a projeção ganha a faixa "A cena no
+  ar (X) não mostra a projeção" com "Trocar para Só projeção" (não está no Penpot).
+- **Menores:** nome digitado da webcam não some, câmera única já vem escolhida; Músicas: áudio não
+  aparece como música e um clique abre a música; itens projetados na hora ganham o selo "na hora"
+  e saem do culto num outro dia; celular que entra e sai vai só para o sino (sem balão) depois da
+  primeira vez; o som não "procura" a posição a cada 5 s; webcam em MJPEG repassado (o ffmpeg caiu
+  de 18% de um núcleo para ~0% e de 189 MB para 107 MB, medido nesta webcam 1280×720); nomes de
+  acessibilidade nas chaves das Configurações, nas listas e nos menus "⋮"; pedido de não dormir
+  direto ao GNOME, com o nome do Lumen (some o "[Invalid UTF-8]" e o aviso do GLib).
+- **Conferido na 0.2.4 instalada** (atualizada pela pergunta da janelinha, telão no HDMI, fotos
+  do operador e do telão a cada passo): webcam adicionada com a câmera já escolhida e o nome
+  digitado mantido, em MJPEG repassado (0,7% de um núcleo); Ctrl+K "sl 23 4" saiu na versão
+  escolhida na tela Bíblia (ARC); versículo + música + cena com câmera e o Lumen derrubado com
+  SIGSEGV: reabriu em 2,6 s com tudo no ar e a música no ponto; vídeo da Mídia começou do zero e o
+  versículo voltou quando ele saiu; contagem zerou e saiu 10 s depois; faixa "A cena no ar (Pastor)
+  não mostra a projeção" e o botão de troca; aviso na cena como na prancha 03; "Tirar tudo" tirou
+  versículo, contagem e aviso; F3 (só o nome "Universal") e F2 cobrindo a câmera da cena; música
+  aberta com um clique, projetada com duplo clique, no preto liso; selo "na hora" no culto; nomes
+  das chaves nas Configurações; o GNOME mostra `lumen-desktop` no pedido de não dormir (12).
+- **Achado no reteste e corrigido:** depois da queda, a música tocava do começo por ~5 s antes de
+  pular para o ponto (a libmpv recusa `seek` enquanto o arquivo carrega; agora abre já no ponto,
+  `Player::load_at`, também para o vídeo do telão nativo e "Continuar projeção"); a tela Músicas
+  mostrava o vídeo projetado pela Mídia (foto, vídeo e áudio agora abrem na Mídia,
+  `openPicked`/`isMediaItem`); duas listas sem nome no painel (duração da transição, "Som sai em").
+- **Demora do primeiro vídeo no telão web (item da simulação):** 7,7 s no primeiro vídeo depois de
+  instalar; 0,25 s no seguinte. É o GStreamer refazendo o cache dos plugins
+  (`~/.cache/lumen/gstreamer-registry.bin` regravado no mesmo instante em que a imagem apareceu),
+  porque os plugins do pacote mudaram. Acontece uma vez por instalação/atualização. Próxima tarefa:
+  preparar esse cache logo depois de instalar (o launcher, ao extrair) ou ao abrir, em segundo
+  plano.
+- **Visto e não mexido:** na linha do tempo do Ao vivo, as miniaturas da segunda metade do vídeo
+  VID_20261218_152448_161 saíram verdes (tirar quadros com `frameVideo` nesse vídeo do celular); em
+  "Continuar projeção" o mesmo vídeo aparece duas vezes (itens diferentes do culto, de sessões
+  diferentes).
+- **Pacotes:** só o AppImage (Linux) e o .exe (Windows), pedido do usuário. Saíram o .deb e o .msi
+  (`targets` do `tauri.conf.json`, `release.yml`, AGENTS.md, README). Anotações antigas abaixo que
+  falam do .deb ficaram como registro.
+- **Fica para depois:**
+  - **Queda do GTK na acessibilidade (não mexido):** na simulação o Lumen caiu 2 vezes enquanto a
+    ferramenta de teste digitava num campo; a cópia de memória mostrou a queda na parte do GTK que
+    repassa cada tecla aos programas de acessibilidade (AT-SPI). A causa provável é a ferramenta,
+    que conectava e desconectava da acessibilidade a cada comando; com ela esperando, não caiu
+    mais. Desligar a acessibilidade inteira tiraria os leitores de tela. Se voltar a acontecer sem
+    ferramenta nenhuma, olhar a versão do `at-spi2-atk`/GTK do pacote.
+  - **Celular "moto e32" que conecta e cai em ~1 s:** o registro mostra "conectou" e, 1,3 s depois,
+    "desconectou: aparelho", repetidamente. Causa provável (não confirmada sem o aparelho): o app em
+    segundo plano, que o Android acorda e congela. O app 0.9.4 desconecta em segundo plano (veja
+    abaixo); **falta conferir no aparelho** se parou.
+  - `ShowCamera` continua tirando o texto do ar (regra antiga, mantida).
+
+## Vigia de monitores (0.2.5, 26/12/2026)
+
+O usuário viu a projeção na tela do notebook com o projetor ligado. O registro mostrou: o Lumen abriu
+o telão no HDMI-1-0 às 09:26; às 09:29 o HDMI sumiu por um instante, o GNOME levou a janela do
+telão para a tela do notebook e, quando o HDMI voltou, o Lumen não percebeu (só escolhia o monitor
+ao abrir). Feito: `monitors.rs` (veja o AGENTS.md); a abertura ao iniciar passou para ele (antes,
+com uma tela só na hora de abrir, nunca mais abria). A janela do telão nasce escondida: antes ela
+piscava no canto da tela do operador antes de ir para o projetor.
+
+- **Conferido no `tauri dev`** (dados copiados para uma pasta de teste; o HDMI desligado e religado
+  pelo `xrandr`): abriu ao iniciar no HDMI; HDMI desligado → o telão fechou em ~1 s, nada na tela
+  do notebook, aviso "Projetor desconectado"; religado → voltou em 0,2 s com "Projetor conectado";
+  queda de 0,4 s → fechou e voltou; janela tirada da tela cheia e levada para o notebook → voltou
+  para o HDMI em ~1,6 s; janela nova aparece direto no HDMI (anotado a cada 50 ms).
+- **Falta conferir:** projetor de outro nome (adotar) e o telão nativo (o vigia fecha e abre; a
+  checagem de "janela fora do monitor" é só da versão web); no Windows.
+- O usuário pediu: testar no `tauri dev` e só gerar o AppImage quando estiver corrigido (demora).
+
+## App Android 0.9.4 (24/12/2026)
+
+Pedido do usuário depois da simulação: app mais leve, foto em vez de vídeo, câmera deitada e sem
+o botão de projetar, e o app acompanhando o que mudou no computador. Feito (testes e lint do app
+sem avisos novos; **não testado num celular**: atualize pelo aviso do app ou pelo QR em
+Configurações › Controle remoto):
+
+- **Câmera do celular** (`CameraMode.kt`): a tela fica deitada enquanto a câmera está aberta
+  (`SCREEN_ORIENTATION_SENSOR_LANDSCAPE`; volta ao sair). Saiu o botão "Projetar no telão"/"Tirar
+  do telão": quem filma não mexe no que o operador faz. No ar (no telão ou numa cena no ar,
+  `LiveState.cameraOnAir`), a borda vermelha da prancha 11k e "Borda vermelha = sua câmera está no
+  ar". **Diferente do Penpot:** a prancha 11k é em pé.
+- **Cenas no celular** (`ScenesTab.kt`, `CameraThumb`): era vídeo a 10 quadros por segundo em cada
+  miniatura; agora é uma foto a cada 5 s (conecta no `/camera/watch`, pega o quadro que o
+  computador manda na hora e fecha). O celular como tela continua com vídeo (é o telão).
+- **Segundo plano** (`LumenClient.pauseSoon`/`resume`, `App` em `MainActivity.kt`): 30 s depois de
+  sair da tela o app fecha a conexão; ao voltar, reconecta. Como tela ou câmera, continua ligado.
+- **Versão da Bíblia:** `LiveState.bibleVersion` (`bibleVersionIn`: a escolhida, se instalada;
+  senão a primeira). A aba Bíblia e a busca do Culto abrem nela; escolher no celular manda
+  `set_bible_version` (só administrador e operador).
+- **Na hora:** Projetar da Mídia, do envio de arquivos e da busca do Culto manda `adhoc`
+  (a Bíblia da busca projeta com `show_bible`, o capítulo inteiro). `addAndProject` projeta o item
+  que o computador reaproveita (`reusedItem`, igual ao núcleo) em vez de esperar um novo (com o
+  `adhoc` ele não duplica, e a espera dava erro). Selo "na hora" nos itens da aba Culto.
+
+## Não apagar a tela nem dormir (24/12/2026)
+
+- **Pedido do usuário:** opção em Configurações › Geral para o computador não apagar a tela e/ou
+  não hibernar, ligada por padrão. São duas chaves ("Não deixar a tela apagar", "Não deixar o
+  computador suspender ou hibernar"), valendo enquanto o Lumen está aberto (também na bandeja).
+  `awake.rs`; configurações antigas entram com as duas ligadas.
+- **Conferido na 0.2.3 instalada (GNOME, X11):** o Lumen aparece na lista do GNOME
+  (`org.gnome.SessionManager.GetInhibitors`) com "O Lumen está aberto (telão da igreja)"; as duas
+  ligadas = 12 (tela + suspender), só a tela desligada = 4, as duas desligadas = some da lista,
+  religadas = 12 de novo.
+- **Detalhes vistos (corrigidos na 0.2.4):** o GNOME mostrava o programa do pedido como "[Invalid
+  UTF-8]" (o GTK mandava o id do aplicativo vazio); agora o pedido vai direto ao SessionManager com
+  `lumen-desktop`. As chaves das Configurações ganharam o nome da linha.
+- **Falta conferir:** no Windows (o trecho compila com a mesma versão da biblioteca `windows`, mas
+  não foi rodado); KDE e outros (o GTK usa o portal do sistema).
+
+## Pacote completo e instalação extraída (24/12/2026)
+
+- **Pedido do usuário:** o Lumen não pode depender de quase nada do sistema. O AppImage agora leva
+  também o `ffmpeg` e o poppler (`tools.rs` acha a cópia de dentro primeiro). Fica de fora só o
+  LibreOffice (importar PowerPoint; PDF funciona sem ele).
+- **Comprimido no máximo:** `scripts/finalizar-appimage.sh` (zstd 22, blocos de 1 MB): 332 → 307 MB.
+  Só há zstd no mksquashfs do appimagetool (e no runtime). **Decisão do usuário:** a diferença é
+  pequena (uns 6%); se a compressão máxima der qualquer problema, volta para o padrão do
+  appimagetool (é só tirar a parte do mksquashfs do script).
+- **Instalar extrai** o AppImage em `~/.local/share/lumen/programa/` (abre por `AppRun`); a de antes
+  fica em `programa.anterior/`; a atualização baixada já fica extraída em `Lumen-<versão>/`. Cada
+  cópia extraída ocupa uns 900 MB no disco.
+- **Conferido com o AppImage de verdade** (teste `real_appimage`, 0.2.1 e 0.2.2): instala por cima
+  da instalação antiga (vira `programa.anterior/`), em 5 a 19 s conforme o disco; ffmpeg, pdftoppm
+  e pdftotext de dentro rodam só com as bibliotecas do pacote.
+- **Conferido no programa aberto (24/12/2026):** com a 0.2.0 antiga instalada (`Lumen.AppImage`), o
+  AppImage 0.2.1 perguntou na janelinha, extraiu, guardou a antiga em `programa.anterior/` e abriu
+  pelo `AppRun` (atalho do menu também). Depois a 0.2.2 entrou por cima da 0.2.1 do mesmo jeito.
+- **Falta conferir:** câmera (ffmpeg) e importar PDF sem nada instalado; abrir ao ligar o
+  computador aponta para o `AppRun`.
+
+## Tela branca ao tocar vídeo no AppImage (24/12/2026)
+
+- **O que houve:** no AppImage, o GStreamer não achava plugin nenhum (o AppRun manda procurar só
+  dentro do pacote, que não os levava). Ao tocar um vídeo, o processo do WebKit que desenha a tela
+  caiu e a janela ficou branca para sempre; o som e o telão seguiram. O launcher não percebeu,
+  porque o processo principal continuou vivo.
+- **Corrigido:** o AppImage leva os plugins (`bundleMediaFramework`); sem eles, usa os do sistema
+  (`gst_appimage_paths`); a página que cai ou trava abre de novo sozinha, e sem vídeo se cair duas
+  vezes seguidas (`webview_guard.rs`); o launcher reabre o Lumen se a tela do operador não voltar;
+  o som não fica mais pulando para depois do fim de um vídeo que acabou.
+- **Conferido:** o AppImage feito aqui leva os 279 plugins (30 MB) e o GStreamer de dentro acha
+  `appsink`, `autoaudiosink` e `decodebin` só com eles.
+- **Conferido no programa instalado (24/12/2026):** matar o processo da tela do operador: volta
+  sozinha com o balão "A tela do Lumen caiu e foi aberta de novo"; duas vezes em seguida: volta sem
+  vídeo. Na 0.2.2, vídeo no telão (versão web) e no monitor Ao vivo do operador tocam sem cair.
+- **A 0.2.1 instalada ainda caía ao tocar vídeo** (o AppImage aberto direto, não): extraído, o
+  AppRun rodava os ganchos sem `APPDIR` e o GStreamer procurava o testador de plugins em `/usr/lib`;
+  sem ele abria cada plugin dentro do processo da tela, e o `ges` (carrega um Python embutido, que
+  abortava) derrubava o telão. Corrigido na 0.2.2: `scripts/finalizar-appimage.sh` tira `ges` e
+  `gtk4` e põe `APPDIR` no AppRun, o launcher faz o mesmo ao extrair (`install::fix_apprun`) e
+  `gst_appimage_paths` acerta as variáveis e tira as do Python do pacote.
+- **Visto e não mexido:** com o telão na versão web, o som do vídeo (libmpv, `sound.rs`) pula para
+  a posição do telão a cada 5 s (log `lumen::video: pulando para …`): a posição que chega muda a
+  cada 5 s e a tolerância nesse caso é 400 ms. Conferir se dá para ouvir o engasgo; se der, aumentar
+  a tolerância ou seguir o relógio do próprio som.
+- **A Release 0.2.0 no GitHub** ficou em rascunho com os pacotes feitos antes desta correção.
+  Antes de publicar: mover a tag `v0.2.0` para o commit com a correção (ou lançar a 0.2.1) e
+  gerar de novo.
+
 ## Instalação e atualização pelo launcher (23/12/2026)
 
 - **Instalar:** a pergunta saiu da janela do operador e foi para a janelinha de abertura (nada do
@@ -208,7 +386,7 @@ de anúncios do YouTube.
   estreitas a lista de livros some (digitar continua funcionando). A versão continua numa lista de
   escolha, e não em botões como na prancha, porque pode haver muitas versões importadas.
 - **Ao vivo refeita pelas pranchas 16a a 16d** (`LiveView.svelte` + `components/live/`): cabeçalho
-  (tipo, título, informações, "Abrir na…", "Tirar do ar"), "Projetar de novo" embaixo e o painel da
+  (tipo, título, informações, "Abrir na…", "Tirar do ar"), "Projetar de novo" (hoje "Continuar projeção") embaixo e o painel da
   direita ao lado (agora visível também no Ao vivo). O centro segue o que está por cima no telão
   (`onair.ts`): Bíblia em lista (versões em botões, capítulo anterior/próximo só abre a lista),
   música/texto/apresentação em cartões, vídeo com linha do tempo (quadros tirados do próprio vídeo),

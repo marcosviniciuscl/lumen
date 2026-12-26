@@ -92,6 +92,9 @@ class LumenClient(
 
     private var ws: WebSocket? = null
     private var closed = false
+    /** App em segundo plano: conexão fechada até ele voltar ([pauseSoon], [resume]). */
+    @Volatile private var paused = false
+    private var pauseJob: Job? = null
     private var retry = 500L
     private var pingJob: Job? = null
     private var fresh = true
@@ -108,10 +111,36 @@ class LumenClient(
 
     fun close() {
         closed = true
+        pauseJob?.cancel()
         uploads.close()
         pingJob?.cancel()
         ws?.close(1000, null)
         scope.launch { http.dispatcher.executorService.shutdown() }
+    }
+
+    /**
+     * O app foi para segundo plano: fecha a conexão daqui a 30 s (trocar de app rapidinho não
+     * derruba). Fechada, não gasta bateria nem rede, e o celular não fica "conecta e cai" quando
+     * o Android corta a rede de quem está em segundo plano.
+     */
+    fun pauseSoon() {
+        if (closed) return
+        pauseJob?.cancel()
+        pauseJob = scope.launch {
+            delay(30_000)
+            paused = true
+            pingJob?.cancel()
+            ws?.close(1000, null)
+        }
+    }
+
+    /** O app voltou para a tela: reconecta na hora (se tinha fechado). */
+    fun resume() {
+        pauseJob?.cancel()
+        pauseJob = null
+        if (!paused) return
+        paused = false
+        if (!closed) { retry = 500; open() }
     }
 
     private fun open() {
@@ -143,12 +172,12 @@ class LumenClient(
         pingJob?.cancel()
         pending.values.forEach { it.completeExceptionally(IllegalStateException("Sem conexão com o Lumen")) }
         pending.clear()
-        if (closed) return
+        if (closed || paused) return
         _status.value = Status.Offline
         scope.launch {
             delay(retry)
             retry = minOf(retry * 2, 5000)
-            if (!closed) open()
+            if (!closed && !paused) open()
         }
     }
 
@@ -261,18 +290,20 @@ class LumenClient(
         LumenJson.decodeFromJsonElement(request(method, params))
 
     /**
-     * Adiciona um item ao culto e já projeta: espera o item novo aparecer no
-     * estado e manda ao vivo.
+     * Adiciona um item ao culto e já projeta. Se o computador vai reaproveitar um que já está lá
+     * ([reusedItem]: projetado na hora não duplica), projeta esse; senão espera o novo aparecer.
      */
     suspend fun addAndProject(add: JsonObject, project: Boolean = true, preview: Boolean = false) {
-        val before = _state.value?.service?.items?.map { it.id }?.toSet() ?: emptySet()
+        val items = _state.value?.service?.items.orEmpty()
+        val before = items.map { it.id }.toSet()
+        val reused = reusedItem(add, items)
         send(add)
         if (!project) return
-        val item = withTimeout(4000) {
+        val id = reused?.id ?: withTimeout(4000) {
             state.first { s -> s != null && s.service.items.any { it.id !in before } }!!
-                .service.items.last { it.id !in before }
+                .service.items.last { it.id !in before }.id
         }
-        send(cmd(if (preview) "preview" else "go_live", "item" to item.id, "slide" to 0))
+        send(cmd(if (preview) "preview" else "go_live", "item" to id, "slide" to 0))
     }
 
     /** Fila de envio de fotos, vídeos e músicas deste celular. */

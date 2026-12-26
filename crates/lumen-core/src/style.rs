@@ -109,6 +109,13 @@ pub struct TextStyle {
     /// ar, ocupa o lugar do papel de parede e da foto/vídeo: nada se mexe atrás
     /// do texto. Vídeo não é aceito (tira a atenção de quem lê).
     pub bible_background: Option<String>,
+    /// Músicas e textos com fundo próprio, como os versículos (ligado por padrão): com a letra
+    /// no ar, `text_background` toma o lugar do papel de parede e da foto/vídeo. Desligado, a
+    /// letra fica sobre o papel de parede.
+    pub text_background_on: bool,
+    /// Atrás das músicas e textos: imagem da biblioteca (`file` na pasta de mídia) ou `None`
+    /// (preto liso). Só vale com `text_background_on`.
+    pub text_background: Option<String>,
 }
 
 impl Default for TextStyle {
@@ -132,6 +139,8 @@ impl TextStyle {
             show_song_info: false,
             contrast: false,
             bible_background: None,
+            text_background_on: true,
+            text_background: None,
         };
         match p {
             TextPreset::Standard | TextPreset::Custom => base,
@@ -161,6 +170,17 @@ mod tests {
         let with: TextStyle = serde_json::from_str(r#"{"bible_background":"ceu.jpg"}"#).unwrap();
         assert_eq!(with.bible_background.as_deref(), Some("ceu.jpg"));
         assert_eq!(TextStyle::preset(TextPreset::HighContrast).bible_background, None);
+    }
+
+    #[test]
+    fn songs_have_their_own_background_by_default() {
+        // Configuração antiga, sem os campos: fundo próprio ligado, preto liso.
+        let old: TextStyle = serde_json::from_str(r#"{"preset":"standard","bible_background":"ceu.jpg"}"#).unwrap();
+        assert!(old.text_background_on);
+        assert_eq!(old.text_background, None);
+        let off: TextStyle = serde_json::from_str(r#"{"text_background_on":false,"text_background":"mar.jpg"}"#).unwrap();
+        assert!(!off.text_background_on);
+        assert_eq!(off.text_background.as_deref(), Some("mar.jpg"));
     }
 
     #[test]

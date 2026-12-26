@@ -34,9 +34,12 @@ pub fn open_window(app: &AppHandle, label: &str, route: &str, title: &str, targe
     let target = not_operator(app, target);
     let window = match app.get_webview_window(label) {
         Some(w) => w,
+        // Nasce escondida e só aparece no fim, já no monitor dela: visível, ela piscava no canto
+        // da tela do operador antes de ir para o projetor.
         None => WebviewWindowBuilder::new(app, label, WebviewUrl::App(format!("index.html#{route}").into()))
             .title(title)
             .inner_size(960.0, 540.0)
+            .visible(false)
             .background_color(tauri::window::Color(0, 0, 0, 255))
             .build()
             .map_err(err)?,

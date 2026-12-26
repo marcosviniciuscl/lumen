@@ -4,6 +4,7 @@
   import { live } from "../live.svelte";
   import { untrack } from "svelte";
   import { mediaUrl, playbackKey, syncVideo } from "../media";
+  import { recovery } from "../recovery.svelte";
 
   const a = $derived(live.state?.live_audio ?? null);
   const p = $derived(live.state?.audio_playback ?? null);
@@ -37,7 +38,7 @@
   });
 </script>
 
-{#if a}
+{#if a && !recovery.safe}
   {#key a.file}
     <audio bind:this={el} src={mediaUrl(a.file)} preload="auto"></audio>
   {/key}

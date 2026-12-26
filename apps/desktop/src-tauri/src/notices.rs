@@ -6,7 +6,7 @@
 use std::collections::HashMap;
 use std::path::{Path, PathBuf};
 use std::sync::Mutex;
-use std::time::Duration;
+use std::time::{Duration, Instant};
 
 use serde::{Deserialize, Serialize};
 use tauri::{AppHandle, Emitter, Manager};
@@ -19,6 +19,9 @@ const KEEP: usize = 200;
 const SAME_MS: u64 = 60_000;
 /// Celular que cai e volta nesse tempo não gera aviso (Wi-Fi oscilando).
 const GRACE: Duration = Duration::from_secs(20);
+/// Saiu e voltou (ou saiu de novo) em menos que isso: vai só para o sino, sem o balão (celular
+/// com o app em segundo plano, que o Android acorda e congela o tempo todo).
+const FLAP: Duration = Duration::from_secs(10 * 60);
 
 #[derive(Clone, Debug, PartialEq, Serialize, Deserialize)]
 pub struct Notice {
@@ -54,6 +57,29 @@ struct Presence {
     /// Muda a cada entrada e saída: a saída só é avisada se nada mudou depois.
     gen: u64,
     announced: bool,
+    /// Quando a última saída foi avisada (para o vai e vem não encher a tela de balões).
+    left_at: Option<Instant>,
+}
+
+impl Presence {
+    /// Conectou. `Some(balão)` se é para avisar.
+    fn arrive(&mut self, now: Instant) -> Option<bool> {
+        self.count += 1;
+        self.gen += 1;
+        if self.count != 1 || self.announced {
+            return None;
+        }
+        self.announced = true;
+        Some(self.left_at.is_none_or(|t| now.duration_since(t) > FLAP))
+    }
+
+    /// A saída vai ser avisada (não voltou a tempo). Devolve se é com balão.
+    fn leave(&mut self, now: Instant) -> bool {
+        self.announced = false;
+        let toast = self.left_at.is_none_or(|t| now.duration_since(t) > FLAP);
+        self.left_at = Some(now);
+        toast
+    }
 }
 
 #[derive(Default)]
@@ -158,23 +184,25 @@ pub fn add(app: &AppHandle, level: Level, kind: &str, title: &str, body: &str, t
     let _ = app.emit_to("main", "notice", NoticeEvent { notice: &n, toast });
 }
 
+/// Nova notificação cujo balão espera a tela do operador abrir de novo
+/// (`show_waiting`): a tela caiu e está recarregando.
+pub fn add_waiting(app: &AppHandle, level: Level, kind: &str, title: &str, body: &str) {
+    let Some(st) = app.try_state::<Notices>() else { return };
+    let mut inner = st.lock();
+    let n = inner.push(crate::launch::now_ms(), level, kind, title, body);
+    inner.save();
+    inner.waiting.retain(|w| w.id != n.id);
+    inner.waiting.push(n);
+    tracing::debug!(target: "lumen::tela", "notificação (quando a tela voltar): {title} {body}");
+}
+
 /// Um celular ou uma tela conectou. Avisa só na primeira conexão e não de
 /// novo se ele caiu e voltou logo.
 pub fn arrived(app: &AppHandle, key: &str, level: Level, kind: &str, title: &str) {
     let Some(st) = app.try_state::<Notices>() else { return };
-    let announce = {
-        let mut inner = st.lock();
-        let p = inner.presence.entry(key.to_string()).or_default();
-        p.count += 1;
-        p.gen += 1;
-        let first = p.count == 1 && !p.announced;
-        if first {
-            p.announced = true;
-        }
-        first
-    };
-    if announce {
-        add(app, level, kind, title, "", true);
+    let announce = st.lock().presence.entry(key.to_string()).or_default().arrive(Instant::now());
+    if let Some(toast) = announce {
+        add(app, level, kind, title, "", toast);
     }
 }
 
@@ -198,15 +226,12 @@ pub fn left(app: &AppHandle, key: &str, level: Level, kind: &str, title: &str) {
             let st = app.state::<Notices>();
             let mut inner = st.lock();
             match inner.presence.get_mut(&key) {
-                Some(p) if p.count == 0 && p.gen == gen && p.announced => {
-                    p.announced = false;
-                    true
-                }
-                _ => false,
+                Some(p) if p.count == 0 && p.gen == gen && p.announced => Some(p.leave(Instant::now())),
+                _ => None,
             }
         };
-        if announce {
-            add(&app, level, &kind, &title, "", true);
+        if let Some(toast) = announce {
+            add(&app, level, &kind, &title, "", toast);
         }
     });
 }
@@ -255,6 +280,23 @@ mod tests {
         i.push(70_000, Level::Error, "error", "Falhou", "");
         i.push(71_000, Level::Error, "error", "Outro", "");
         assert_eq!(i.list.iter().map(|n| n.id).collect::<Vec<_>>(), vec![1, 2, 3]);
+    }
+
+    #[test]
+    fn coming_and_going_goes_only_to_the_bell() {
+        let mut p = Presence::default();
+        let t = Instant::now();
+        assert_eq!(p.arrive(t), Some(true), "conectou: balão");
+        assert_eq!(p.arrive(t), None, "segunda conexão do mesmo aparelho: nada");
+        p.count = 0;
+        assert!(p.leave(t + Duration::from_secs(30)), "primeira saída: balão");
+        // Voltou e saiu de novo pouco depois: só o sino.
+        assert_eq!(p.arrive(t + Duration::from_secs(90)), Some(false));
+        p.count = 0;
+        assert!(!p.leave(t + Duration::from_secs(120)));
+        // Bem mais tarde: balão de novo.
+        let later = t + Duration::from_secs(120) + FLAP + Duration::from_secs(1);
+        assert_eq!(p.arrive(later), Some(true));
     }
 
     #[test]

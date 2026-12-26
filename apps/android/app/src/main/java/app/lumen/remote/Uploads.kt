@@ -189,7 +189,7 @@ class Uploads(private val client: LumenClient) {
             Then.Project -> client.send(cmd("set_media_layer", "media_id" to m.id, "sound" to true))
             Then.AddToService -> client.send(cmd("add_media", "media_id" to m.id))
             Then.Keep -> {}
-            Then.AddAndProject -> runCatching { client.addAndProject(cmd("add_media", "media_id" to m.id)) }
+            Then.AddAndProject -> runCatching { client.addAndProject(cmd("add_media", "media_id" to m.id, "adhoc" to true)) }
                 .onFailure { client.reportError("Não consegui projetar: ${it.message}") }
         }
     }

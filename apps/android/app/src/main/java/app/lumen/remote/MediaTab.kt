@@ -576,7 +576,8 @@ private fun ComputerMedia(client: LumenClient) {
                     Modifier.clip(RoundedCornerShape(12.dp)).background(C.s1).clickable {
                         client.act(scope) {
                             if (filter == "backgrounds") send(cmd("set_media_layer", "media_id" to m.id))
-                            else addAndProject(cmd("add_media", "media_id" to m.id))
+                            // Projetado na hora: entra no culto com o selo "na hora" (sai num dia novo).
+                            else addAndProject(cmd("add_media", "media_id" to m.id, "adhoc" to true))
                         }
                     },
                 ) {

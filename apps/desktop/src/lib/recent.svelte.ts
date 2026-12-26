@@ -1,5 +1,5 @@
 // O que foi ao ar, do mais novo ao mais antigo, e onde parou: a faixa
-// "Projetar de novo" da tela Ao vivo volta a Bíblia no mesmo versículo, a
+// "Continuar projeção" da tela Ao vivo volta a Bíblia no mesmo versículo, a
 // música na mesma estrofe e o vídeo no mesmo ponto. Fica no navegador/
 // programa (localStorage), não no núcleo.
 import type { LiveState } from "./api";

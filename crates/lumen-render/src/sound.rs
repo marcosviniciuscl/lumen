@@ -24,12 +24,15 @@ pub struct AudioDevice {
 pub struct Follow {
     key: Option<(bool, u64, u64)>,
     last: Option<Instant>,
+    /// Posição do player na última conferência (ver `apply`).
+    last_pos: Option<u64>,
 }
 
 impl Follow {
     /// Arquivo novo: o próximo `apply` acerta a posição de qualquer jeito.
     pub fn reset(&mut self) {
         self.key = None;
+        self.last_pos = None;
     }
 
     pub fn apply(&mut self, player: &mut Player, pb: &Playback, looped: bool, duration_ms: u64, audible: bool, now_ms: u64) {
@@ -40,17 +43,42 @@ impl Follow {
         let check = pb.playing && self.last.is_none_or(|t| t.elapsed() > Duration::from_secs(5));
         if changed || check {
             let tol = if changed { 400 } else if audible { 3000 } else { 1500 };
-            let pos = pb.position_at(now_ms);
-            let want = if looped && duration_ms > 0 { pos % duration_ms } else { pos };
-            match player.position_ms() {
-                Some(at) if at.abs_diff(want) > tol => player.seek_ms(want),
-                None if changed => player.seek_ms(want),
+            let at = player.position_ms();
+            // Player parado no mesmo ponto (aparelho de som travado, arquivo sem o que tocar):
+            // pular de novo a cada 5 s não adianta, só enche o registro.
+            let stalled = !changed && at.is_some() && at == self.last_pos;
+            // Sem posição = o arquivo ainda carrega: a libmpv recusaria o `seek`. Ele já abre no
+            // ponto certo (`start_ms` no `load_at`).
+            match (target_ms(pb, looped, duration_ms, now_ms), at) {
+                (Some(want), Some(at)) if at.abs_diff(want) > tol && !stalled => player.seek_ms(want),
                 _ => {}
             }
-            player.set_paused(!pb.playing);
+            // Tocar/pausar só quando o comando muda (antes ia a cada 5 s: "toca" no registro).
+            if changed {
+                player.set_paused(!pb.playing);
+            }
             self.key = Some(key);
             self.last = Some(Instant::now());
+            self.last_pos = at;
         }
+    }
+}
+
+/// Onde abrir o arquivo (`Player::load_at`): onde ele deveria estar agora; já acabou, no fim
+/// (antes, um arquivo que tinha acabado tocava de novo do começo ao reabrir).
+pub fn start_ms(pb: &Playback, looped: bool, duration_ms: u64, now_ms: u64) -> u64 {
+    target_ms(pb, looped, duration_ms, now_ms).unwrap_or(duration_ms)
+}
+
+/// Onde o player deveria estar. `None`: o arquivo (sem repetir) já acabou e
+/// não há para onde pular (antes, pulava para depois do fim a cada 5 s).
+fn target_ms(pb: &Playback, looped: bool, duration_ms: u64, now_ms: u64) -> Option<u64> {
+    let pos = pb.position_at(now_ms);
+    match (looped, duration_ms) {
+        (_, 0) => Some(pos),
+        (true, d) => Some(pos % d),
+        (false, d) if pos + 500 >= d => None,
+        (false, _) => Some(pos),
     }
 }
 
@@ -70,7 +98,7 @@ impl Track {
     /// Toca `path` acompanhando `pb` (chame de novo a cada estado ou de tempos em tempos).
     pub fn follow(&mut self, path: &str, looped: bool, pb: &Playback, duration_ms: u64, now_ms: u64) {
         if self.file != path {
-            if let Err(e) = self.player.load(path, looped) {
+            if let Err(e) = self.player.load_at(path, looped, start_ms(pb, looped, duration_ms, now_ms)) {
                 tracing::warn!("som: {e}");
             }
             self.file = path.to_string();
@@ -105,4 +133,20 @@ pub fn test_tone(api: Arc<Api>, device: Option<&str>) -> Result<()> {
     std::thread::sleep(Duration::from_millis(1200));
     t.player.drain_events();
     Ok(())
+}
+
+#[cfg(test)]
+mod tests {
+    use super::*;
+
+    #[test]
+    fn does_not_jump_past_the_end_of_a_finished_video() {
+        // Vídeo de 51 s posto no ar no instante 0 e que ninguém parou.
+        let pb = Playback { playing: true, position_ms: 0, at_ms: 0, ..Default::default() };
+        assert_eq!(target_ms(&pb, false, 51_000, 10_000), Some(10_000));
+        assert_eq!(target_ms(&pb, false, 51_000, 57_000), None);
+        // Repetindo, volta para o começo; sem saber a duração, segue o relógio.
+        assert_eq!(target_ms(&pb, true, 51_000, 57_000), Some(6_000));
+        assert_eq!(target_ms(&pb, false, 0, 57_000), Some(57_000));
+    }
 }

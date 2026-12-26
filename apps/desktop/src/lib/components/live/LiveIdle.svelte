@@ -40,13 +40,13 @@
     </div>
 
     {#if items.length}
-      <span class="lid-k">Projetar de novo</span>
+      <span class="lid-k">Continuar projeção</span>
       <div class="lid-list">
         {#each items as r (r.key)}
           <button class="lid-row" style:--c={r.color} onclick={() => r.resume()}>
             <b>{r.title}</b>
             <span>{r.label}{r.stopped ? ` · ${r.stopped}` : ""}</span>
-            <em><Icon name="play" size={12} /> Projetar</em>
+            <em><Icon name="play" size={12} /> Continuar</em>
           </button>
         {/each}
       </div>

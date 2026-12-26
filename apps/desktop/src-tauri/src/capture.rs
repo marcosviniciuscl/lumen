@@ -95,8 +95,9 @@ pub fn camera_id(device: &str) -> String {
     format!("pc-{}", clean.trim_matches('-'))
 }
 
-fn ffmpeg() -> String {
-    std::env::var("LUMEN_FFMPEG").unwrap_or_else(|_| "ffmpeg".into())
+/// O ffmpeg de dentro do pacote (ou o do sistema): `lumen_core::tools`.
+fn ffmpeg() -> std::ffi::OsString {
+    lumen_core::tools::program("ffmpeg")
 }
 
 /// Aparelhos de vídeo deste computador.
@@ -160,10 +161,35 @@ fn devices() -> Vec<(String, String)> {
     out
 }
 
-fn input_args(device: &str, sized: bool) -> Vec<String> {
+/// Como abrir a câmera, do mais leve ao que sempre funciona (`start` tenta nessa ordem).
+#[derive(Clone, Copy, Debug, PartialEq)]
+enum Mode {
+    /// Linux: pede MJPEG à webcam e repassa os quadros sem decodificar nem recodificar (o ffmpeg
+    /// quase não usa o processador).
+    Copy,
+    /// 1280×720, recodificado em JPEG.
+    Sized,
+    /// No formato do aparelho, recodificado.
+    Native,
+}
+
+impl Mode {
+    fn label(self) -> &'static str {
+        match self {
+            Mode::Copy => "MJPEG da câmera, sem recodificar",
+            Mode::Sized => "1280×720",
+            Mode::Native => "formato do aparelho",
+        }
+    }
+}
+
+fn input_args(device: &str, mode: Mode) -> Vec<String> {
     let mut a: Vec<String> = vec![];
     let size = |a: &mut Vec<String>| {
-        if sized {
+        if mode == Mode::Copy {
+            a.extend(["-input_format", "mjpeg"].map(String::from));
+        }
+        if mode != Mode::Native {
             a.extend(["-framerate", "30", "-video_size", "1280x720"].map(String::from));
         }
     };
@@ -185,6 +211,59 @@ fn input_args(device: &str, sized: bool) -> Vec<String> {
     a
 }
 
+/// Tabela Huffman padrão do JPEG (Anexo K), como o ffmpeg grava com `-huffman default`.
+const STD_DHT: [u8; 420] = [
+    0xFF, 0xC4, 0x01, 0xA2, 0x00, 0x00, 0x01, 0x05, 0x01, 0x01, 0x01, 0x01, 0x01, 0x01, 0x00, 0x00, 0x00, 0x00, 0x00, 0x00,
+    0x00, 0x00, 0x01, 0x02, 0x03, 0x04, 0x05, 0x06, 0x07, 0x08, 0x09, 0x0A, 0x0B, 0x01, 0x00, 0x03, 0x01, 0x01, 0x01, 0x01,
+    0x01, 0x01, 0x01, 0x01, 0x01, 0x00, 0x00, 0x00, 0x00, 0x00, 0x00, 0x01, 0x02, 0x03, 0x04, 0x05, 0x06, 0x07, 0x08, 0x09,
+    0x0A, 0x0B, 0x10, 0x00, 0x02, 0x01, 0x03, 0x03, 0x02, 0x04, 0x03, 0x05, 0x05, 0x04, 0x04, 0x00, 0x00, 0x01, 0x7D, 0x01,
+    0x02, 0x03, 0x00, 0x04, 0x11, 0x05, 0x12, 0x21, 0x31, 0x41, 0x06, 0x13, 0x51, 0x61, 0x07, 0x22, 0x71, 0x14, 0x32, 0x81,
+    0x91, 0xA1, 0x08, 0x23, 0x42, 0xB1, 0xC1, 0x15, 0x52, 0xD1, 0xF0, 0x24, 0x33, 0x62, 0x72, 0x82, 0x09, 0x0A, 0x16, 0x17,
+    0x18, 0x19, 0x1A, 0x25, 0x26, 0x27, 0x28, 0x29, 0x2A, 0x34, 0x35, 0x36, 0x37, 0x38, 0x39, 0x3A, 0x43, 0x44, 0x45, 0x46,
+    0x47, 0x48, 0x49, 0x4A, 0x53, 0x54, 0x55, 0x56, 0x57, 0x58, 0x59, 0x5A, 0x63, 0x64, 0x65, 0x66, 0x67, 0x68, 0x69, 0x6A,
+    0x73, 0x74, 0x75, 0x76, 0x77, 0x78, 0x79, 0x7A, 0x83, 0x84, 0x85, 0x86, 0x87, 0x88, 0x89, 0x8A, 0x92, 0x93, 0x94, 0x95,
+    0x96, 0x97, 0x98, 0x99, 0x9A, 0xA2, 0xA3, 0xA4, 0xA5, 0xA6, 0xA7, 0xA8, 0xA9, 0xAA, 0xB2, 0xB3, 0xB4, 0xB5, 0xB6, 0xB7,
+    0xB8, 0xB9, 0xBA, 0xC2, 0xC3, 0xC4, 0xC5, 0xC6, 0xC7, 0xC8, 0xC9, 0xCA, 0xD2, 0xD3, 0xD4, 0xD5, 0xD6, 0xD7, 0xD8, 0xD9,
+    0xDA, 0xE1, 0xE2, 0xE3, 0xE4, 0xE5, 0xE6, 0xE7, 0xE8, 0xE9, 0xEA, 0xF1, 0xF2, 0xF3, 0xF4, 0xF5, 0xF6, 0xF7, 0xF8, 0xF9,
+    0xFA, 0x11, 0x00, 0x02, 0x01, 0x02, 0x04, 0x04, 0x03, 0x04, 0x07, 0x05, 0x04, 0x04, 0x00, 0x01, 0x02, 0x77, 0x00, 0x01,
+    0x02, 0x03, 0x11, 0x04, 0x05, 0x21, 0x31, 0x06, 0x12, 0x41, 0x51, 0x07, 0x61, 0x71, 0x13, 0x22, 0x32, 0x81, 0x08, 0x14,
+    0x42, 0x91, 0xA1, 0xB1, 0xC1, 0x09, 0x23, 0x33, 0x52, 0xF0, 0x15, 0x62, 0x72, 0xD1, 0x0A, 0x16, 0x24, 0x34, 0xE1, 0x25,
+    0xF1, 0x17, 0x18, 0x19, 0x1A, 0x26, 0x27, 0x28, 0x29, 0x2A, 0x35, 0x36, 0x37, 0x38, 0x39, 0x3A, 0x43, 0x44, 0x45, 0x46,
+    0x47, 0x48, 0x49, 0x4A, 0x53, 0x54, 0x55, 0x56, 0x57, 0x58, 0x59, 0x5A, 0x63, 0x64, 0x65, 0x66, 0x67, 0x68, 0x69, 0x6A,
+    0x73, 0x74, 0x75, 0x76, 0x77, 0x78, 0x79, 0x7A, 0x82, 0x83, 0x84, 0x85, 0x86, 0x87, 0x88, 0x89, 0x8A, 0x92, 0x93, 0x94,
+    0x95, 0x96, 0x97, 0x98, 0x99, 0x9A, 0xA2, 0xA3, 0xA4, 0xA5, 0xA6, 0xA7, 0xA8, 0xA9, 0xAA, 0xB2, 0xB3, 0xB4, 0xB5, 0xB6,
+    0xB7, 0xB8, 0xB9, 0xBA, 0xC2, 0xC3, 0xC4, 0xC5, 0xC6, 0xC7, 0xC8, 0xC9, 0xCA, 0xD2, 0xD3, 0xD4, 0xD5, 0xD6, 0xD7, 0xD8,
+    0xD9, 0xDA, 0xE2, 0xE3, 0xE4, 0xE5, 0xE6, 0xE7, 0xE8, 0xE9, 0xEA, 0xF2, 0xF3, 0xF4, 0xF5, 0xF6, 0xF7, 0xF8, 0xF9, 0xFA,
+];
+
+/// Muitas webcams mandam o MJPEG sem a tabela Huffman (usam a padrão sem escrever). O WebKit e o
+/// renderizador nativo não abrem um JPEG assim: põe a tabela padrão antes dos dados.
+pub fn with_dht(jpg: Bytes) -> Bytes {
+    let b = &jpg[..];
+    if b.len() < 4 || b[..2] != [0xFF, 0xD8] {
+        return jpg;
+    }
+    let mut i = 2;
+    while i + 4 <= b.len() {
+        if b[i] != 0xFF {
+            return jpg;
+        }
+        match b[i + 1] {
+            0xFF => i += 1,
+            0xC4 => return jpg,
+            0xDA => {
+                let mut out = Vec::with_capacity(b.len() + STD_DHT.len());
+                out.extend_from_slice(&b[..i]);
+                out.extend_from_slice(&STD_DHT);
+                out.extend_from_slice(&b[i..]);
+                return Bytes::from(out);
+            }
+            _ => i += 2 + usize::from(u16::from_be_bytes([b[i + 2], b[i + 3]])),
+        }
+    }
+    jpg
+}
+
 /// Separa os JPEGs que o ffmpeg manda um atrás do outro.
 pub fn split_jpegs(buf: &mut Vec<u8>, mut emit: impl FnMut(Bytes)) {
     loop {
@@ -202,15 +281,18 @@ pub fn split_jpegs(buf: &mut Vec<u8>, mut emit: impl FnMut(Bytes)) {
     }
 }
 
-fn spawn(device: &str, sized: bool) -> std::io::Result<Child> {
+fn spawn(device: &str, mode: Mode) -> std::io::Result<Child> {
     let mut args: Vec<String> = ["-hide_banner", "-loglevel", "error"].map(String::from).to_vec();
-    args.extend(input_args(device, sized));
-    // Até 1280 de largura, 25 qps, JPEG (as telas desenham direto).
-    args.extend(
-        ["-an", "-vf", "scale='min(1280,iw)':-2,fps=25", "-c:v", "mjpeg", "-q:v", "5", "-f", "image2pipe", "-"]
-            .map(String::from),
-    );
-    tracing::debug!(target: "lumen::camera", "abrindo “{device}”: {} {}", ffmpeg(), args.join(" "));
+    args.extend(input_args(device, mode));
+    let out: &[&str] = if mode == Mode::Copy {
+        // Os JPEGs da própria câmera, como vieram.
+        &["-an", "-c:v", "copy", "-f", "image2pipe", "-"]
+    } else {
+        // Até 1280 de largura, 25 qps, JPEG (as telas desenham direto).
+        &["-an", "-vf", "scale='min(1280,iw)':-2,fps=25", "-c:v", "mjpeg", "-q:v", "5", "-f", "image2pipe", "-"]
+    };
+    args.extend(out.iter().map(|s| s.to_string()));
+    tracing::debug!(target: "lumen::camera", "abrindo “{device}”: {} {}", ffmpeg().to_string_lossy(), args.join(" "));
     let mut cmd = Command::new(ffmpeg());
     cmd.args(&args).stdin(Stdio::null()).stdout(Stdio::piped()).stderr(Stdio::piped());
     #[cfg(windows)]
@@ -224,9 +306,11 @@ fn spawn(device: &str, sized: bool) -> std::io::Result<Child> {
 /// Liga a captura e espera o primeiro quadro (ou o erro do ffmpeg).
 fn start(device: &str) -> Result<(Child, watch::Receiver<Bytes>), String> {
     let mut last_err = String::new();
-    // Primeiro em 1280×720; se o aparelho não aceitar, no formato dele.
-    for sized in [true, false] {
-        let mut child = spawn(device, sized).map_err(|e| {
+    // Primeiro o MJPEG da câmera sem recodificar (Linux), depois 1280×720 e, se o aparelho não
+    // aceitar, no formato dele.
+    let modes: &[Mode] = if cfg!(target_os = "linux") && device != "test" { &[Mode::Copy, Mode::Sized, Mode::Native] } else { &[Mode::Sized, Mode::Native] };
+    for &mode in modes {
+        let mut child = spawn(device, mode).map_err(|e| {
             if e.kind() == std::io::ErrorKind::NotFound {
                 "O ffmpeg não está instalado. No Linux: sudo apt install ffmpeg. No Windows, ele vem com o Lumen.".to_string()
             } else {
@@ -247,7 +331,7 @@ fn start(device: &str) -> Result<(Child, watch::Receiver<Bytes>), String> {
                 }
                 buf.extend_from_slice(&chunk[..n]);
                 split_jpegs(&mut buf, |jpg| {
-                    tx.send_replace(jpg);
+                    tx.send_replace(if mode == Mode::Copy { with_dht(jpg) } else { jpg });
                     if let Some(f) = first.take() {
                         let _ = f.send(());
                     }
@@ -271,7 +355,7 @@ fn start(device: &str) -> Result<(Child, watch::Receiver<Bytes>), String> {
         });
         match first_rx.recv_timeout(std::time::Duration::from_secs(8)) {
             Ok(()) => {
-                tracing::debug!(target: "lumen::camera", "“{device}” mandou o primeiro quadro ({})", if sized { "1280×720" } else { "formato do aparelho" });
+                tracing::debug!(target: "lumen::camera", "“{device}” mandou o primeiro quadro ({})", mode.label());
                 return Ok((child, rx));
             }
             Err(_) => {
@@ -466,6 +550,33 @@ mod tests {
         split_jpegs(&mut buf, |b| got.push(b.to_vec()));
         assert_eq!(got[1], vec![0xFF, 0xD8, 3, 4, 0xFF, 0xD9]);
         assert!(buf.is_empty());
+    }
+
+    #[test]
+    fn mjpeg_without_huffman_table_gets_the_standard_one() {
+        // JPEG com as tabelas padrão; tira a(s) tabela(s) Huffman, como certas webcams mandam.
+        let img = image::RgbImage::from_fn(32, 16, |x, y| image::Rgb([(x * 8) as u8, (y * 16) as u8, 90]));
+        let mut full = Vec::new();
+        image::codecs::jpeg::JpegEncoder::new_with_quality(&mut full, 80).encode_image(&img).unwrap();
+        let mut bare = full[..2].to_vec();
+        let mut i = 2;
+        while full[i + 1] != 0xDA {
+            let len = 2 + usize::from(u16::from_be_bytes([full[i + 2], full[i + 3]]));
+            if full[i + 1] != 0xC4 {
+                bare.extend_from_slice(&full[i..i + len]);
+            }
+            i += len;
+        }
+        bare.extend_from_slice(&full[i..]);
+        assert!(!bare.windows(2).any(|w| w == [0xFF, 0xC4]) || bare.len() < full.len());
+
+        let fixed = with_dht(Bytes::from(bare));
+        let back = image::load_from_memory(&fixed).expect("abre com a tabela padrão").to_rgb8();
+        let want = image::load_from_memory(&full).unwrap().to_rgb8();
+        assert_eq!(back, want);
+        // Já tem a tabela: fica como veio.
+        let same = Bytes::from(full.clone());
+        assert_eq!(with_dht(same.clone()), same);
     }
 
     #[test]

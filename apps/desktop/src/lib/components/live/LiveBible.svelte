@@ -89,7 +89,6 @@
   // Outra versão: o mesmo versículo vai ao ar nela.
   function useVersion(abbrev: string) {
     if (abbrev.toUpperCase() === at.version.toUpperCase()) return;
-    localStorage.setItem("lumen-bible-version", abbrev);
     const verse = rows.find((r) => r.slide === liveSlide)?.n ?? 1;
     live.send({ type: "show_bible", reference: `${at.book} ${at.chapter}:${verse}`, version: abbrev });
   }

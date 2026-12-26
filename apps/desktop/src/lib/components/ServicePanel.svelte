@@ -60,7 +60,10 @@
         <span class="bar" style:background={colors[item.kind]}></span>
         <div class="txt">
           <div class="title">{item.title}</div>
-          <div class="sub">{item.subtitle || kindLabel[item.kind]}</div>
+          <div class="sub">
+            {#if item.adhoc}<span class="adhoc" title="Projetado na hora. Sai da lista quando o Lumen abrir num outro dia; para manter, use Adicionar ao culto.">na hora</span>{/if}
+            {item.subtitle || kindLabel[item.kind]}
+          </div>
         </div>
         {#if live.state?.live?.item === item.id}
           <span class="badge">AO VIVO</span>
@@ -115,6 +118,8 @@
   .txt { flex: 1; min-width: 0; }
   .title { font-weight: 600; white-space: nowrap; overflow: hidden; text-overflow: ellipsis; }
   .sub { color: var(--mu); font-size: 12px; margin-top: 3px; white-space: nowrap; overflow: hidden; text-overflow: ellipsis; }
+  .adhoc { display: inline-block; margin-right: 6px; padding: 0 6px; border-radius: 999px; font-size: 10px; font-weight: 700;
+    line-height: 16px; color: var(--mu); box-shadow: inset 0 0 0 1px var(--bd); }
   .badge { background: var(--live); color: #fff; font-size: 9px; font-weight: 800; padding: 3px 7px; border-radius: 999px; }
   .remove { width: 28px; height: 28px; padding: 0; opacity: 0; }
   .item:hover .remove { opacity: 1; }

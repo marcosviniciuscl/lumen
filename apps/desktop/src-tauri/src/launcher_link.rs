@@ -90,7 +90,8 @@ pub fn connect(app: &AppHandle) {
         })
         .ok();
 
-    // Sinal de vida: só se a linha principal (janelas, GTK) responder.
+    // Sinal de vida: só se a linha principal (janelas, GTK) responder e a tela
+    // do operador estiver viva (webview_guard.rs).
     let handle = app.clone();
     std::thread::Builder::new()
         .name("lumen-sinal-de-vida".into())
@@ -106,6 +107,10 @@ pub fn connect(app: &AppHandle) {
                 break;
             }
             if rx.recv_timeout(Duration::from_secs(10)).is_ok() {
+                if !crate::webview_guard::main_page_ok(&handle) {
+                    tracing::warn!(target: "lumen::falha", "a tela do operador não dá sinal: o launcher vai reabrir o Lumen");
+                    continue;
+                }
                 let screens = crate::screens::open_screens(handle.clone());
                 if !send(&handle, &ToLauncher::Alive { screens }) {
                     break;

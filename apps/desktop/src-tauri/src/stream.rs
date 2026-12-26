@@ -17,8 +17,9 @@ pub struct AudioInput {
     default: bool,
 }
 
-fn ffmpeg() -> String {
-    std::env::var("LUMEN_FFMPEG").unwrap_or_else(|_| "ffmpeg".into())
+/// O ffmpeg de dentro do pacote (ou o do sistema): `lumen_core::tools`.
+fn ffmpeg() -> std::ffi::OsString {
+    lumen_core::tools::program("ffmpeg")
 }
 
 /// Entradas de áudio (o "som da mesa" costuma entrar pela entrada de linha
@@ -122,7 +123,7 @@ pub fn stream_start(app: AppHandle, st: State<Streaming>, cfg: StreamConfig) -> 
         // A chave da transmissão não vai para o registro.
         let args: Vec<String> = cmd.get_args().map(|a| a.to_string_lossy().into_owned()).collect();
         let shown: Vec<String> = args.iter().map(|a| if a.ends_with(cfg.key.trim()) { format!("{url}/(chave escondida)") } else { a.clone() }).collect();
-        format!("transmitindo: {} {}", ffmpeg(), shown.join(" "))
+        format!("transmitindo: {} {}", ffmpeg().to_string_lossy(), shown.join(" "))
     });
     #[cfg(windows)]
     {

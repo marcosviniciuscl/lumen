@@ -2,7 +2,7 @@
 // sem o Tauri. Serve só para desenvolver e revisar telas: o comportamento
 // de verdade está em crates/lumen-core (Rust).
 import type { Command, GeneralSettings, LiveState, MediaFilter, MediaItem, MediaKind, OutputConfig, Presentation, ServiceItem, Slide, Song, SongSummary } from "./api";
-import { DEFAULT_STACK, raiseOf, restack } from "./stack";
+import { DEFAULT_STACK, raiseOf, restack, visualAir } from "./stack";
 import { BUILTIN_BACKGROUNDS } from "./backgrounds";
 import { DEFAULT_GENERAL, normalizeGeneral } from "./settings";
 import { applySceneCommand, defaultSceneSet, fillSlots, runAutos } from "./scenes";
@@ -277,11 +277,19 @@ function bibleContinue(it: ServiceItem, forward: boolean): { item: ServiceItem; 
 }
 
 /** Projeta na hora (Bíblia, apresentação), reaproveitando o mesmo conteúdo já no culto. */
+// Igual ao AddSong/AddMedia do núcleo: na hora reaproveita o que já está no culto; "Adicionar ao
+// culto" de um que entrou na hora faz ele ficar.
+function addOnce(fresh: ServiceItem, adhoc: boolean) {
+  const it = state.service.items.find((i) => i.kind === fresh.kind && i.source === fresh.source && (adhoc || i.adhoc));
+  if (it) it.adhoc = !!it.adhoc && adhoc;
+  else state.service.items.push(adhoc ? { ...fresh, adhoc } : fresh);
+}
+
 function showNow(fresh: ServiceItem, at: number, preview: boolean) {
   const items = state.service.items;
   let it = items.find((i) => i.kind === fresh.kind && i.source === fresh.source);
-  if (it) Object.assign(it, { ...fresh, id: it.id });
-  else items.push((it = fresh));
+  if (it) Object.assign(it, { ...fresh, id: it.id, adhoc: it.adhoc });
+  else items.push((it = { ...fresh, adhoc: true }));
   if (preview) state.preview = { item: it.id, slide: at };
   else goLive(it, at);
 }
@@ -306,8 +314,8 @@ function goLive(item: ServiceItem, slide: number) {
     state.live_media_item = item.id;
     state.live_camera = null;
     state.playback = { ...state.playback, playing: item.kind === "video", position_ms: 0, at_ms: Date.now(), muted: false };
-    state.live = null;
-    state.preview = nextCursor;
+    // O texto que estava no ar fica embaixo, esperando (volta quando o vídeo acaba ou a foto sai).
+    if (!state.live) state.preview = nextCursor;
   } else if (item.media && item.kind === "audio") {
     silenceVideo();
     state.live_audio = item.media;
@@ -324,10 +332,19 @@ function goLive(item: ServiceItem, slide: number) {
   if (state.mode !== "black") state.mode = "normal";
 }
 
+// A contagem que zerou sai do telão sozinha 10 s depois (Engine::tick no Rust). Só na janela do operador.
+if (!isOutputWindow) {
+  setInterval(() => {
+    const c = state.interactive.countdown;
+    const expired = state.interactive.showing === "countdown" && !!c && c.paused_left_ms == null && Date.now() >= c.ends_ms + 10_000;
+    if (expired && demoGeneral().countdown_auto_off) apply({ type: "interactive_show", what: null });
+  }, 1000);
+}
+
 function apply(cmd: Command) {
   const before = structuredClone(state);
   // Pilha dinâmica: o que entrou agora fica por cima (stack.ts).
-  const raise = raiseOf(cmd);
+  const raise = visualAir(state, cmd, raiseOf(cmd));
   if (applyInteractive(state.interactive, cmd)) {
     if (raise) restack(before, state, raise);
     publish();
@@ -352,9 +369,10 @@ function applyOther(cmd: Command) {
     return it;
   };
   switch (cmd.type) {
-    case "add_song": items.push(songItem(cmd.song_id)); break;
+    case "add_song": addOnce(songItem(cmd.song_id), !!cmd.adhoc); break;
     case "add_text": items.push({ id: uid(), kind: "text", title: cmd.title, subtitle: "", slides: toSlides(cmd.text, false) }); break;
     case "add_presentation": items.push({ id: uid(), kind: "presentation", title: cmd.title, subtitle: `${cmd.slides.length} slides`, slides: cmd.slides }); break;
+    case "set_bible_version": state.bible_version = cmd.version.trim().toUpperCase(); break;
     case "add_bible": {
       const r = parseRef(cmd.reference);
       const it = bibleItem(r, cmd.version, false);
@@ -368,6 +386,7 @@ function applyOther(cmd: Command) {
       const at = fresh ? fresh.slides.findIndex((s) => s.label === `${r.chapter}:${r.start ?? 1}`) : -1;
       if (!fresh || at < 0) throw new Error(`${refDisplay(r)} (${cmd.version.toUpperCase()}) não encontrado. ${DEMO_HINT}`);
       showNow(fresh, at, !!cmd.preview);
+      state.bible_version = cmd.version.trim().toUpperCase();
       break;
     }
     case "show_presentation": {
@@ -450,14 +469,19 @@ function applyOther(cmd: Command) {
     case "hide_camera": state.live_camera = null; break;
     case "stop_audio": state.live_audio = null; state.live_audio_item = null; break;
     case "set_wallpaper": state.wallpaper = cmd.wallpaper; localStorage.setItem("lumen-demo-wallpaper", JSON.stringify(cmd.wallpaper)); break;
-    case "clear_live": state.live = null; state.live_media = null; state.live_media_item = null; state.live_camera = null; if (state.mode !== "black") state.mode = "normal"; break;
+    case "clear_live":
+      state.live = null; state.live_media = null; state.live_media_item = null; state.live_camera = null;
+      // "Tirar tudo" é tudo: interativo e aviso também saem.
+      state.interactive = { ...state.interactive, showing: null }; state.alert = null;
+      if (state.mode !== "black") state.mode = "normal";
+      break;
     case "set_transition": state.transition = cmd.transition; state.transition_ms = cmd.ms; break;
     case "show_alert":
       state.alert = cmd.text.trim() ? { text: cmd.text.trim() } : null;
       if (state.alert) state.stage.stats.alerts++;
       break;
     case "hide_alert": state.alert = null; break;
-    case "add_media": items.push(mediaItem(cmd.media_id)); break;
+    case "add_media": addOnce(mediaItem(cmd.media_id), !!cmd.adhoc); break;
     case "media_play": case "media_pause": case "media_seek": case "media_volume": case "media_mute": {
       const key = cmd.audio ? "audio_playback" : "playback";
       const p = { ...state[key] };
