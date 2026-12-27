@@ -1,5 +1,6 @@
 package app.lumen.remote
 
+import androidx.compose.foundation.layout.Arrangement
 import androidx.compose.foundation.layout.Box
 import androidx.compose.foundation.layout.Column
 import androidx.compose.foundation.layout.fillMaxSize
@@ -10,6 +11,7 @@ import androidx.compose.material.icons.outlined.Image
 import androidx.compose.material.icons.outlined.PlayArrow
 import androidx.compose.material.icons.outlined.Settings
 import androidx.compose.material.icons.outlined.Videocam
+import androidx.compose.material3.CircularProgressIndicator
 import androidx.compose.material3.Icon
 import androidx.compose.material3.NavigationBar
 import androidx.compose.material3.NavigationBarItem
@@ -18,6 +20,7 @@ import androidx.compose.material3.Scaffold
 import androidx.compose.material3.SnackbarHost
 import androidx.compose.material3.SnackbarHostState
 import androidx.compose.material3.Text
+import androidx.compose.material3.TextButton
 import androidx.compose.runtime.Composable
 import androidx.compose.runtime.LaunchedEffect
 import androidx.compose.runtime.getValue
@@ -29,6 +32,8 @@ import androidx.compose.ui.Alignment
 import androidx.compose.ui.Modifier
 import androidx.compose.ui.graphics.vector.ImageVector
 import androidx.compose.ui.text.font.FontWeight
+import androidx.compose.ui.text.style.TextAlign
+import androidx.compose.ui.unit.dp
 import androidx.compose.ui.unit.sp
 import androidx.lifecycle.compose.collectAsStateWithLifecycle
 
@@ -99,9 +104,9 @@ fun ControlScreen(client: LumenClient, onDisconnect: () -> Unit, onUseAsScreen: 
             Box(Modifier.fillMaxSize()) {
                 val s = state
                 if (needsPin) {
-                    PairScreen(client)
+                    PairScreen(client, onDisconnect)
                 } else if (s == null) {
-                    Text("Carregando…", color = C.mu, modifier = Modifier.align(Alignment.Center))
+                    Waiting(client, onDisconnect, Modifier.align(Alignment.Center))
                 } else if (serviceOpen) {
                     androidx.activity.compose.BackHandler { serviceOpen = false }
                     ServiceTab(client, s)
@@ -117,6 +122,35 @@ fun ControlScreen(client: LumenClient, onDisconnect: () -> Unit, onUseAsScreen: 
                 }
             }
         }
+    }
+}
+
+/**
+ * Ainda sem o estado do computador. Se ele não responde no endereço guardado, o app o procura na
+ * rede ([AppModel]); sempre dá para escolher outro (rede que bloqueia a busca: digitar o IP).
+ */
+@Composable
+private fun Waiting(client: LumenClient, onDisconnect: () -> Unit, modifier: Modifier = Modifier) {
+    val status by client.status.collectAsStateWithLifecycle()
+    // Conectando pela primeira vez não é problema: só avisa depois de falhar.
+    var lost by remember { mutableStateOf(false) }
+    LaunchedEffect(status) { if (status == LumenClient.Status.Offline) lost = true }
+    Column(
+        modifier.padding(32.dp),
+        verticalArrangement = Arrangement.spacedBy(14.dp),
+        horizontalAlignment = Alignment.CenterHorizontally,
+    ) {
+        CircularProgressIndicator(strokeWidth = 3.dp)
+        if (lost) {
+            Text("Procurando ${client.computer.name} na rede…", fontSize = 17.sp, fontWeight = FontWeight.SemiBold, textAlign = TextAlign.Center)
+            Text(
+                "Ele não respondeu em ${client.host.address}. Veja se o Lumen está aberto e se o celular está na mesma rede do computador.",
+                color = C.mu, textAlign = TextAlign.Center,
+            )
+        } else {
+            Text("Conectando…", color = C.mu)
+        }
+        TextButton(onClick = onDisconnect) { Text("Escolher outro computador") }
     }
 }
 

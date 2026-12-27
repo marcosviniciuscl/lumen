@@ -2,6 +2,23 @@
 
 Leia antes o `AGENTS.md` (regras, estrutura, comandos).
 
+## App 0.9.7: o mesmo computador em outro IP (27/12/2026)
+
+Pedido do usuário, com o notebook na igreja: o app pedia o código de novo porque guardava a
+autorização pelo IP. Feito:
+
+- O Lumen tem uma identificação fixa, e o app guarda a autorização por ela.
+- Sem resposta no IP antigo, o app procura o computador na rede e reconecta sozinho, sem código. Com
+  o Lumen 0.2.4, que não tem a identificação, reconhece pelo nome do computador.
+- IP digitado à mão também não pede o código, se o computador já autorizou o celular.
+- Sem conexão, o app abria preso em "Carregando…"; agora diz que está procurando e tem "Escolher
+  outro computador" (também na tela do código).
+- O anúncio na rede já saía só com o endereço de cada rede (a `mdns-sd` filtra): os endereços do
+  Docker não chegam ao celular, não foi preciso mudar.
+
+**Falta conferir (o usuário testa):** instalar o 0.9.7, conectar uma vez, levar o notebook para outra
+rede e abrir o app.
+
 ## Converter vídeo e foto de fundo nas cenas (27/12/2026)
 
 Pedido do usuário. Nenhum dos dois tem prancha: seguem o estilo da Mídia e do editor de cena (15).
@@ -24,7 +41,7 @@ Pedido do usuário. Nenhum dos dois tem prancha: seguem o estilo da Mídia e do 
 - Converter o vídeo em AV1 dele: a porcentagem, o som, e voltar ao original.
 - A foto de fundo no telão, comparada com o editor (ampliada, girada, escurecida).
 - Uma foto tirada com o celular em pé, projetada pela Mídia e como fundo de cena.
-- Instalar o app 0.9.6 e fazer um ajuste rápido numa cena com foto.
+- Instalar o app 0.9.7 e fazer um ajuste rápido numa cena com foto.
 
 ## Telão e janela mais leves (27/12/2026)
 

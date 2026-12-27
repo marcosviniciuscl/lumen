@@ -38,19 +38,26 @@ import java.util.concurrent.atomic.AtomicLong
  * Conexão com o Lumen do computador (WebSocket em /ws, porta 7070).
  * Recebe o estado ao vivo a cada mudança, manda comandos, faz consultas
  * (músicas, Bíblia, mídia) e acerta o relógio para a barra do vídeo andar
- * certo. Se a rede cair, tenta de novo sozinho.
+ * certo. Se a rede cair, tenta de novo sozinho; se o computador mudou de IP, quem o acha é o
+ * [AppModel], que cria outra conexão.
  */
 class LumenClient(
     val host: Host,
-    /** Autorização guardada de um pareamento anterior. */
-    token: String? = null,
-    /** Pareou: guardar o token para as próximas vezes. */
-    private val onToken: (String) -> Unit = {},
+    /** Autorizações guardadas que podem valer neste computador, na ordem de tentar. */
+    private val tokens: (Host) -> List<String> = { emptyList() },
+    /** O computador aceitou este aparelho: quem ele é e a autorização que valeu (nulo = não pede). */
+    private val onAuthorized: (Host, String?) -> Unit = { _, _ -> },
 ) {
     enum class Status { Connecting, Online, Offline }
 
     /** Autorização deste aparelho (pareamento). */
-    @Volatile var token: String? = token
+    @Volatile var token: String? = tokens(host).firstOrNull()
+        private set
+    /** As que este computador recusou. */
+    private val refused = mutableSetOf<String>()
+
+    /** O computador como ele se apresenta (nome e identificação; o endereço é o [host]). */
+    @Volatile var computer: Host = host
         private set
 
     private val scope = CoroutineScope(SupervisorJob() + Dispatchers.IO)
@@ -92,8 +99,11 @@ class LumenClient(
 
     private var ws: WebSocket? = null
     private var closed = false
+    /** Conta as conexões abertas: o que chega de uma que já foi trocada é ignorado. */
+    @Volatile private var current = 0
     /** App em segundo plano: conexão fechada até ele voltar ([pauseSoon], [resume]). */
-    @Volatile private var paused = false
+    private val _paused = MutableStateFlow(false)
+    val paused: StateFlow<Boolean> = _paused.asStateFlow()
     private var pauseJob: Job? = null
     private var retry = 500L
     private var pingJob: Job? = null
@@ -111,6 +121,7 @@ class LumenClient(
 
     fun close() {
         closed = true
+        current++
         pauseJob?.cancel()
         uploads.close()
         pingJob?.cancel()
@@ -128,7 +139,7 @@ class LumenClient(
         pauseJob?.cancel()
         pauseJob = scope.launch {
             delay(30_000)
-            paused = true
+            _paused.value = true
             pingJob?.cancel()
             ws?.close(1000, null)
         }
@@ -138,8 +149,8 @@ class LumenClient(
     fun resume() {
         pauseJob?.cancel()
         pauseJob = null
-        if (!paused) return
-        paused = false
+        if (!_paused.value) return
+        _paused.value = false
         if (!closed) { retry = 500; open() }
     }
 
@@ -147,8 +158,10 @@ class LumenClient(
         _status.value = Status.Connecting
         val q = token?.let { "?token=" + enc(it) } ?: ""
         val req = Request.Builder().url("ws://${host.address}:${host.port}/ws$q").build()
+        val mine = ++current
         ws = http.newWebSocket(req, object : WebSocketListener() {
             override fun onOpen(webSocket: WebSocket, response: Response) {
+                if (mine != current) return
                 retry = 500
                 fresh = true
                 bestRtt = Long.MAX_VALUE
@@ -160,11 +173,17 @@ class LumenClient(
                 }
             }
 
-            override fun onMessage(webSocket: WebSocket, text: String) = handle(text)
+            override fun onMessage(webSocket: WebSocket, text: String) {
+                if (mine == current) handle(text)
+            }
 
-            override fun onFailure(webSocket: WebSocket, t: Throwable, response: Response?) = dropped()
+            override fun onFailure(webSocket: WebSocket, t: Throwable, response: Response?) {
+                if (mine == current) dropped()
+            }
 
-            override fun onClosed(webSocket: WebSocket, code: Int, reason: String) = dropped()
+            override fun onClosed(webSocket: WebSocket, code: Int, reason: String) {
+                if (mine == current) dropped()
+            }
         })
     }
 
@@ -172,12 +191,12 @@ class LumenClient(
         pingJob?.cancel()
         pending.values.forEach { it.completeExceptionally(IllegalStateException("Sem conexão com o Lumen")) }
         pending.clear()
-        if (closed || paused) return
+        if (closed || _paused.value) return
         _status.value = Status.Offline
         scope.launch {
             delay(retry)
             retry = minOf(retry * 2, 5000)
-            if (!closed && !paused) open()
+            if (!closed && !_paused.value) open()
         }
     }
 
@@ -191,6 +210,7 @@ class LumenClient(
     private fun handle(text: String) {
         val msg = runCatching { LumenJson.parseToJsonElement(text).jsonObject }.getOrNull() ?: return
         when (msg["type"]?.jsonPrimitive?.content) {
+            "hello" -> computer = msg.computerAt(host)
             "state" -> {
                 val s = runCatching { LumenJson.decodeFromJsonElement<LiveState>(msg["state"]!!) }.getOrNull() ?: return
                 val cur = _state.value
@@ -225,19 +245,42 @@ class LumenClient(
             "auth" -> {
                 val required = msg["required"]?.jsonPrimitive?.content == "true"
                 val paired = msg["paired"]?.jsonPrimitive?.content == "true"
+                if (required && !paired) {
+                    // Outra autorização guardada pode valer (o computador mudou de IP): só pede
+                    // o código quando nenhuma serve.
+                    token?.let { refused += it }
+                    val next = tokens(computer).firstOrNull { it !in refused }
+                    if (next != null) {
+                        token = next
+                        val old = ws
+                        open()
+                        old?.close(1000, null)
+                        return
+                    }
+                } else {
+                    onAuthorized(computer, token.takeIf { required })
+                }
                 _needsPin.value = required && !paired
                 _role.value = msg["role"]?.jsonPrimitive?.contentOrNull
             }
             "notice" -> _notices.value = msg["text"]?.jsonPrimitive?.content
             "paired" -> {
-                val t = msg["token"]!!.jsonPrimitive.content
-                token = t
-                onToken(t)
+                // Logo depois vem o `auth`, que guarda a autorização nova.
+                token = msg["token"]!!.jsonPrimitive.content
                 _pairError.value = null
             }
             "pair_failed" -> _pairError.value = msg["message"]?.jsonPrimitive?.content
             "error" -> if (!_needsPin.value) _errors.value = msg["message"]?.jsonPrimitive?.content
         }
+    }
+
+    /** Tem um Lumen respondendo em [h]? Diz quem é; nulo = ninguém respondeu. */
+    suspend fun whoIs(h: Host): Host? = kotlinx.coroutines.withContext(Dispatchers.IO) {
+        runCatching {
+            http.newCall(Request.Builder().url("${h.base}/info").build()).execute().use { r ->
+                if (r.isSuccessful) LumenJson.parseToJsonElement(r.body!!.string()).jsonObject.computerAt(h) else null
+            }
+        }.getOrNull()
     }
 
     /** Manda o código mostrado no computador. */

@@ -90,7 +90,7 @@ fun MoreTab(
             ) { message = true }
             MenuRow(Icons.Outlined.Sensors, C.live, "Câmera do celular", "Mostrar a imagem do celular no telão") { onCamera() }
             MenuRow(Icons.Filled.LinkOff, C.mu, "Trocar de computador",
-                listOfNotNull("Conectado a ${client.host.name}", roleLabel(role)?.let { "função: $it" }).joinToString(" · ")) { onDisconnect() }
+                listOfNotNull("Conectado a ${client.computer.name}", roleLabel(role)?.let { "função: $it" }).joinToString(" · ")) { onDisconnect() }
             Text(
                 "Lumen Remote ${BuildConfig.VERSION_NAME}", color = C.dim, fontSize = 12.sp,
                 modifier = Modifier.fillMaxWidth().padding(top = 8.dp), textAlign = androidx.compose.ui.text.style.TextAlign.Center,

@@ -177,6 +177,8 @@ scripts/versao.sh       Muda a versão em todos os arquivos (`correcao`, `novida
   Programa de fora novo: chame por aqui e ponha no pacote.
 - `pairing.rs`: PIN, aparelhos autorizados e a função de cada um (`Role`: administrador, operador,
   músico, pregador, só tela). `Role::allows` diz que comandos cada função pode mandar.
+  `server_id` é a identificação fixa deste Lumen (tabela `settings`): vai no `hello`, no `/info` e
+  no anúncio mDNS (`id`), para o app reconhecer o computador em outra rede.
 - `style.rs`: estilo do texto do telão (`TextStyle`, perfis prontos). `TextStyle.bible_background`
   é o fundo dos versículos (`None` = preto liso; senão o `file` de uma imagem da mídia). Fica fora
   dos perfis prontos (`PRESET_FIELDS`). `Slide::visible_footer` decide se o rodapé aparece
@@ -557,6 +559,12 @@ scripts/versao.sh       Muda a versão em todos os arquivos (`correcao`, `novida
   **`encodeDefaults = false`**. Por isso os valores padrão no Kotlin precisam ser **iguais** aos
   `#[serde(default)]` do Rust. Se forem diferentes, o campo não vai e o Rust assume outro valor.
 - O computador é encontrado por mDNS (`_lumen._tcp`) ou pelo endereço digitado.
+- **O computador é o mesmo em outro IP.** Quem ele é vem da identificação (`Host.id`, de
+  `pairing::server_id`); sem ela (Lumen até 0.2.4), do nome (`sameComputer`). A autorização fica
+  guardada pela identificação, pelo endereço e pelo nome (`tokenKeys`), e o `LumenClient` só pede o
+  código depois que o computador recusa todas. Sem resposta por 2 s, `AppModel.follow` procura o
+  mesmo computador na rede, confirma pelo `/info` e abre outra conexão com a mesma autorização. O
+  `host` de um `LumenClient` nunca muda: IP novo é cliente novo (`key(c)` em `App`).
 - Em segundo plano o app fecha a conexão depois de 30 s (`LumenClient.pauseSoon`) e reconecta ao
   voltar (`resume`); como tela ou câmera, não.
 - Projetar pelo celular entra no culto como "na hora" (`adhoc`, selo na aba Culto); `addAndProject`

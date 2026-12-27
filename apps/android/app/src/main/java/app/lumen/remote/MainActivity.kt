@@ -9,6 +9,7 @@ import androidx.compose.material3.Surface
 import androidx.compose.runtime.Composable
 import androidx.compose.runtime.DisposableEffect
 import androidx.compose.runtime.getValue
+import androidx.compose.runtime.key
 import androidx.compose.runtime.mutableStateOf
 import androidx.compose.runtime.saveable.rememberSaveable
 import androidx.compose.runtime.setValue
@@ -18,9 +19,20 @@ import androidx.lifecycle.Lifecycle
 import androidx.lifecycle.LifecycleEventObserver
 import androidx.lifecycle.compose.LocalLifecycleOwner
 import androidx.lifecycle.compose.collectAsStateWithLifecycle
+import androidx.lifecycle.viewModelScope
 import androidx.lifecycle.viewmodel.compose.viewModel
+import kotlinx.coroutines.Job
+import kotlinx.coroutines.delay
 import kotlinx.coroutines.flow.MutableStateFlow
 import kotlinx.coroutines.flow.StateFlow
+import kotlinx.coroutines.flow.catch
+import kotlinx.coroutines.flow.collectLatest
+import kotlinx.coroutines.flow.combine
+import kotlinx.coroutines.flow.distinctUntilChanged
+import kotlinx.coroutines.flow.firstOrNull
+import kotlinx.coroutines.flow.mapNotNull
+import kotlinx.coroutines.launch
+import kotlinx.coroutines.withTimeoutOrNull
 
 /**
  * Botões de volume: na aba Ao vivo passam os slides (▲ próximo, ▼ anterior).
@@ -63,14 +75,55 @@ class AppModel(app: Application) : AndroidViewModel(app) {
         Saved.load(app)?.let { connect(it) }
     }
 
+    private var search: Job? = null
+
     fun connect(h: Host) {
-        _client.value?.close()
         Saved.save(getApplication(), h)
+        open(h)
+    }
+
+    /** Abre a conexão. [token]: autorização que já valia no mesmo computador, no IP antigo. */
+    private fun open(h: Host, token: String? = null) {
+        _client.value?.close()
         val app = getApplication<Application>()
-        _client.value = LumenClient(h, Saved.token(app, h)) { Saved.saveToken(app, h, it) }.also { it.connect() }
+        val c = LumenClient(h, { (listOfNotNull(token) + Saved.tokens(app, it)).distinct() }) { computer, t -> Saved.authorized(app, computer, t) }
+        _client.value = c
+        c.connect()
+        search?.cancel()
+        search = viewModelScope.launch { follow(c) }
+    }
+
+    /**
+     * O computador parou de responder: pode estar em outro IP (outra rede, roteador reiniciado).
+     * Procura o mesmo na rede e troca só o endereço; a autorização continua valendo.
+     */
+    private suspend fun follow(c: LumenClient) {
+        combine(c.status, c.paused) { s, paused -> s != LumenClient.Status.Online && !paused }
+            .distinctUntilChanged()
+            .collectLatest { lost ->
+                // Uma queda rápida volta sozinha no mesmo endereço.
+                if (lost) delay(2000)
+                while (lost) {
+                    // A busca do Android às vezes trava: começa outra de tempos em tempos.
+                    val h = withTimeoutOrNull(20_000) {
+                        discoverLumen(getApplication())
+                            .mapNotNull { l -> l.firstOrNull { sameComputer(c.computer, it) && (it.address != c.host.address || it.port != c.host.port) } }
+                            .catch { }
+                            .firstOrNull()
+                    }
+                    // Confirma que ele responde ali antes de largar o endereço antigo.
+                    val found = h?.let { c.whoIs(it) }
+                    if (found != null && sameComputer(c.computer, found)) {
+                        open(found, c.token)
+                        return@collectLatest
+                    }
+                    delay(3000)
+                }
+            }
     }
 
     fun disconnect() {
+        search?.cancel()
         _client.value?.close()
         _client.value = null
         Saved.forget(getApplication())
@@ -102,10 +155,13 @@ fun App(vm: AppModel = viewModel()) {
         owner.lifecycle.addObserver(obs)
         onDispose { owner.lifecycle.removeObserver(obs) }
     }
-    when {
-        c == null -> ConnectScreen(onConnect = vm::connect)
-        screen != null -> ScreenMode(c, screen!!, onExit = { screen = null })
-        camera -> CameraMode(c, onExit = { camera = false })
-        else -> ControlScreen(c, onDisconnect = vm::disconnect, onUseAsScreen = { screen = it }, onCamera = { camera = true })
+    // Conexão nova (o computador mudou de IP): a tela recomeça com ela.
+    key(c) {
+        when {
+            c == null -> ConnectScreen(onConnect = vm::connect)
+            screen != null -> ScreenMode(c, screen!!, onExit = { screen = null })
+            camera -> CameraMode(c, onExit = { camera = false })
+            else -> ControlScreen(c, onDisconnect = vm::disconnect, onUseAsScreen = { screen = it }, onCamera = { camera = true })
+        }
     }
 }

@@ -11,6 +11,7 @@ use crate::model::{ItemKind, LiveState};
 use crate::{Db, Result};
 
 const KEY: &str = "pairing";
+const ID_KEY: &str = "server_id";
 
 #[derive(Debug, Clone, PartialEq, Serialize, Deserialize)]
 pub struct Device {
@@ -22,6 +23,17 @@ pub struct Device {
     /// Função própria (`None` = a função padrão de Controle remoto).
     #[serde(default, skip_serializing_if = "Option::is_none")]
     pub role: Option<Role>,
+}
+
+/// Identificação fixa deste Lumen, criada na primeira vez. O app guarda a autorização por ela:
+/// em outra rede (outro IP) o computador continua sendo o mesmo e não pede o código de novo.
+pub fn server_id(db: &Db) -> Result<String> {
+    if let Some(id) = db.setting(ID_KEY)?.filter(|id| !id.is_empty()) {
+        return Ok(id);
+    }
+    let id = format!("{:032x}", random_u128());
+    db.set_setting(ID_KEY, &id)?;
+    Ok(id)
 }
 
 /// O que um aparelho pode fazer (Controle remoto › Aparelhos e funções).

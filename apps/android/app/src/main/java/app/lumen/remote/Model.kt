@@ -306,10 +306,30 @@ data class MediaItem(
     val background: Boolean = false,
 )
 
-/** Um computador com o Lumen na rede. */
-data class Host(val name: String, val address: String, val port: Int) {
+/**
+ * Um computador com o Lumen na rede. O [id] é a identificação fixa dele: o IP muda de uma rede para
+ * outra, ela não. Vazio = ainda não se sabe (endereço digitado) ou Lumen antigo, que não a manda.
+ */
+data class Host(val name: String, val address: String, val port: Int, val id: String = "") {
     val base get() = "http://$address:$port"
 }
+
+/** É o mesmo computador, talvez em outro IP? Pela identificação; se um dos dois não a tem, pelo nome. */
+fun sameComputer(a: Host, b: Host): Boolean =
+    if (a.id.isNotEmpty() && b.id.isNotEmpty()) a.id == b.id else a.name == b.name
+
+/** Quem respondeu em [h], pela mensagem `hello` do Lumen (o antigo não manda a identificação). */
+fun JsonObject.computerAt(h: Host): Host = h.copy(
+    name = this["name"]?.jsonPrimitive?.contentOrNull?.ifBlank { null } ?: h.name,
+    id = this["id"]?.jsonPrimitive?.contentOrNull ?: "",
+)
+
+/** Onde a autorização de um computador fica guardada, da chave mais certa para a menos. */
+fun tokenKeys(h: Host): List<String> = listOfNotNull(
+    h.id.takeIf { it.isNotEmpty() }?.let { "token#id:$it" },
+    "token:${h.address}:${h.port}",
+    h.name.takeIf { it != h.address }?.let { "token#name:$it" },
+)
 
 /**
  * O item do culto que o computador reaproveita num `add_song`/`add_media` (igual ao núcleo,

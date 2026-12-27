@@ -62,7 +62,14 @@ pub const SERVICE_TYPE: &str = "_lumen._tcp.local.";
 #[derive(Debug, Serialize, Deserialize)]
 #[serde(tag = "type", rename_all = "snake_case")]
 pub enum ServerMsg {
-    Hello { app: String, version: String, name: String },
+    /// `id`: identificação fixa do computador (não muda com o IP nem com o nome).
+    Hello {
+        app: String,
+        version: String,
+        name: String,
+        #[serde(default)]
+        id: String,
+    },
     State { state: Box<LiveState> },
     /// Configurações que as telas usam (desempenho, nome da igreja, saídas).
     /// (`State` e `general` vão em caixa: são bem maiores que as outras mensagens.)
@@ -375,6 +382,8 @@ type Owners = Arc<Mutex<HashMap<String, (Option<String>, String)>>>;
 struct AppState {
     engine: Arc<Engine>,
     name: String,
+    /// Identificação fixa deste computador ([`lumen_core::pairing::server_id`]).
+    id: String,
     settings: watch::Receiver<u64>,
     /// Para avisar as telas quando o próprio servidor muda as saídas.
     settings_tx: Arc<watch::Sender<u64>>,
@@ -457,6 +466,11 @@ impl AppState {
 
     fn authorized(&self, token: Option<&str>) -> bool {
         self.pairing().valid(token)
+    }
+
+    /// Quem é este computador (primeira mensagem da conexão e `/info`).
+    fn hello(&self) -> ServerMsg {
+        ServerMsg::Hello { app: "lumen".into(), version: env!("CARGO_PKG_VERSION").into(), name: self.name.clone(), id: self.id.clone() }
     }
 
     /// Situação deste aparelho: pareado e com qual função.
@@ -729,9 +743,11 @@ pub async fn start(engine: Arc<Engine>, cfg: Config) -> anyhow::Result<ServerHan
     let (settings, settings_rx) = watch::channel(0u64);
     let settings = Arc::new(settings);
     let screens: Screens = Arc::default();
+    let id = lumen_core::pairing::server_id(&engine.db())?;
     let st = AppState {
         engine,
         name: cfg.name.clone(),
+        id: id.clone(),
         settings: settings_rx,
         settings_tx: settings.clone(),
         screens: screens.clone(),
@@ -778,7 +794,7 @@ pub async fn start(engine: Arc<Engine>, cfg: Config) -> anyhow::Result<ServerHan
         }
     });
     let mdns = if cfg.announce {
-        match announce_mdns(&cfg.name, addr.port()) {
+        match announce_mdns(&cfg.name, &id, addr.port()) {
             Ok(d) => Some(d),
             Err(e) => {
                 tracing::warn!("mDNS indisponível ({e}); o app ainda conecta pelo QR ou IP");
@@ -792,7 +808,7 @@ pub async fn start(engine: Arc<Engine>, cfg: Config) -> anyhow::Result<ServerHan
     Ok(ServerHandle { addr, quiz_addr, _mdns: mdns, task, quiz_tasks, settings, screens, hub })
 }
 
-fn announce_mdns(name: &str, port: u16) -> anyhow::Result<mdns_sd::ServiceDaemon> {
+fn announce_mdns(name: &str, id: &str, port: u16) -> anyhow::Result<mdns_sd::ServiceDaemon> {
     let daemon = mdns_sd::ServiceDaemon::new()?;
     let host = std::env::var("HOSTNAME")
         .or_else(|_| std::fs::read_to_string("/etc/hostname"))
@@ -800,7 +816,7 @@ fn announce_mdns(name: &str, port: u16) -> anyhow::Result<mdns_sd::ServiceDaemon
         .ok()
         .filter(|h| !h.is_empty())
         .unwrap_or_else(|| "lumen".into());
-    let props = [("app", "lumen"), ("v", env!("CARGO_PKG_VERSION"))];
+    let props = [("app", "lumen"), ("v", env!("CARGO_PKG_VERSION")), ("id", id)];
     let info = mdns_sd::ServiceInfo::new(SERVICE_TYPE, name, &format!("{host}.local."), "", port, &props[..])?
         .enable_addr_auto();
     daemon.register(info)?;
@@ -808,7 +824,7 @@ fn announce_mdns(name: &str, port: u16) -> anyhow::Result<mdns_sd::ServiceDaemon
 }
 
 async fn info(State(st): State<AppState>) -> impl IntoResponse {
-    Json(ServerMsg::Hello { app: "lumen".into(), version: env!("CARGO_PKG_VERSION").into(), name: st.name })
+    Json(st.hello())
 }
 
 /// A interface. Caminho desconhecido devolve o index.html (as telas usam
@@ -1262,7 +1278,7 @@ async fn client(socket: WebSocket, st: AppState, screen: Option<String>, mut tok
     settings.borrow_and_update();
     let mut notices = st.notices.subscribe();
 
-    let hello = ServerMsg::Hello { app: "lumen".into(), version: env!("CARGO_PKG_VERSION").into(), name: st.name.clone() };
+    let hello = st.hello();
     let first = ServerMsg::State { state: Box::new(updates.borrow_and_update().clone()) };
     let auth = st.auth(&token);
     if tx.send(encode(&hello)).await.is_err()
@@ -1468,6 +1484,24 @@ mod tests {
         next_msg(&mut ws2).await; // state
         ws2.send(TMsg::Text(r#"{"type":"next"}"#.into())).await.unwrap();
         assert!(matches!(next_msg(&mut ws2).await, ServerMsg::Error { .. }));
+    }
+
+    /// O IP muda de uma rede para outra; a identificação não (nem ao reiniciar o servidor).
+    #[tokio::test]
+    async fn server_id_stays_the_same() {
+        let engine = Engine::new(Db::open_in_memory().unwrap());
+        let mut ids = vec![];
+        for name in ["Casa", "Igreja"] {
+            let server = start(engine.clone(), Config::new(name, 0)).await.unwrap();
+            let (mut ws, _) = connect_async(format!("ws://{}/ws", server.addr)).await.unwrap();
+            let ServerMsg::Hello { name: n, id, .. } = next_msg(&mut ws).await else { panic!() };
+            assert_eq!(n, name);
+            ids.push(id);
+        }
+        assert_eq!(ids[0].len(), 32);
+        assert_eq!(ids[0], ids[1]);
+        // Outro computador, outra identificação.
+        assert_ne!(ids[0], lumen_core::pairing::server_id(&Db::open_in_memory().unwrap()).unwrap());
     }
 
     #[tokio::test]

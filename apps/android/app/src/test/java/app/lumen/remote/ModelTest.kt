@@ -1,10 +1,13 @@
 package app.lumen.remote
 
+import kotlinx.serialization.json.JsonObject
 import kotlinx.serialization.json.jsonPrimitive
 import kotlinx.serialization.decodeFromString
 import org.junit.Assert.assertEquals
+import org.junit.Assert.assertFalse
 import org.junit.Assert.assertNotNull
 import org.junit.Assert.assertNull
+import org.junit.Assert.assertTrue
 import org.junit.Test
 
 /** O estado que o servidor manda de verdade (capturado do servidor de teste). */
@@ -129,5 +132,32 @@ class ModelTest {
         // Música 3 não é o vídeo 3.
         assertNull(reusedItem(cmd("add_song", "song_id" to 3, "adhoc" to true), items))
         assertNull(reusedItem(cmd("add_text", "title" to "x"), items))
+    }
+
+    @Test
+    fun computerIsTheSameInAnotherNetwork() {
+        val home = Host("Notebook", "192.168.0.10", 7070, "abc")
+        val church = Host("Notebook (2)", "10.0.0.151", 7070, "abc")
+        assertTrue(sameComputer(home, church))
+        assertFalse(sameComputer(home, church.copy(id = "xyz", name = "Notebook")))
+        // Lumen antigo (sem identificação): vale o nome.
+        assertTrue(sameComputer(home, Host("Notebook", "10.0.0.151", 7070)))
+        assertFalse(sameComputer(home, Host("Som", "10.0.0.151", 7070)))
+    }
+
+    @Test
+    fun authorizationIsFoundByTheComputerFirst() {
+        // A do endereço continua valendo: é onde os apps antigos guardavam.
+        assertEquals(
+            listOf("token#id:abc", "token:10.0.0.151:7070", "token#name:Notebook"),
+            tokenKeys(Host("Notebook", "10.0.0.151", 7070, "abc")),
+        )
+        // Endereço digitado: ainda não se sabe o nome nem a identificação.
+        val typed = Saved.parse("10.0.0.151")!!
+        assertEquals(listOf("token:10.0.0.151:7070"), tokenKeys(typed))
+        val hello = LumenJson.parseToJsonElement("""{"type":"hello","app":"lumen","version":"0.2.5","name":"Notebook","id":"abc"}""") as JsonObject
+        assertEquals(Host("Notebook", "10.0.0.151", 7070, "abc"), hello.computerAt(typed))
+        val old = LumenJson.parseToJsonElement("""{"type":"hello","app":"lumen","version":"0.2.4","name":"Notebook"}""") as JsonObject
+        assertEquals(Host("Notebook", "10.0.0.151", 7070), old.computerAt(typed))
     }
 }

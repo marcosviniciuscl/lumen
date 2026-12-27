@@ -38,7 +38,8 @@ fun discoverLumen(context: Context): Flow<List<Host>> = callbackFlow {
                 @Suppress("DEPRECATION")
                 val addr = s.host?.hostAddress
                 if (addr != null && !addr.contains(':')) {
-                    found[s.serviceName] = Host(s.serviceName, addr, s.port)
+                    val id = s.attributes["id"]?.let { String(it, Charsets.UTF_8) } ?: ""
+                    found[s.serviceName] = Host(s.serviceName, addr, s.port, id)
                     trySend(found.values.toList())
                 }
                 resolving = false
@@ -76,18 +77,21 @@ object Saved {
     fun load(c: Context): Host? {
         val p = prefs(c)
         val addr = p.getString("address", null) ?: return null
-        return Host(p.getString("name", addr) ?: addr, addr, p.getInt("port", 7070))
+        return Host(p.getString("name", addr) ?: addr, addr, p.getInt("port", 7070), p.getString("id", "") ?: "")
     }
 
     fun save(c: Context, h: Host) {
-        prefs(c).edit().putString("name", h.name).putString("address", h.address).putInt("port", h.port).apply()
+        prefs(c).edit().putString("name", h.name).putString("address", h.address).putInt("port", h.port).putString("id", h.id).apply()
     }
 
-    /** Autorização (pareamento) de cada computador. */
-    fun token(c: Context, h: Host): String? = prefs(c).getString("token:${h.address}:${h.port}", null)
+    /** Autorizações que podem valer neste computador, da mais provável para a menos. */
+    fun tokens(c: Context, h: Host): List<String> = tokenKeys(h).mapNotNull { prefs(c).getString(it, null) }.distinct()
 
-    fun saveToken(c: Context, h: Host, token: String) {
-        prefs(c).edit().putString("token:${h.address}:${h.port}", token).apply()
+    /** O computador aceitou este celular: guarda quem ele é, onde está e a autorização. */
+    fun authorized(c: Context, h: Host, token: String?) {
+        save(c, h)
+        if (token == null) return
+        prefs(c).edit().apply { tokenKeys(h).forEach { putString(it, token) } }.apply()
     }
 
     /** Id fixo deste celular como câmera (reconectar não cria outra câmera). */
@@ -100,7 +104,7 @@ object Saved {
 
     fun forget(c: Context) {
         // Esquece só o último computador; as autorizações ficam.
-        prefs(c).edit().remove("name").remove("address").remove("port").apply()
+        prefs(c).edit().remove("name").remove("address").remove("port").remove("id").apply()
     }
 
     /** "192.168.0.10" ou "192.168.0.10:7070" → Host. */

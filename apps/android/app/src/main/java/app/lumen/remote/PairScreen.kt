@@ -14,6 +14,7 @@ import androidx.compose.foundation.verticalScroll
 import androidx.compose.material3.Button
 import androidx.compose.material3.OutlinedTextField
 import androidx.compose.material3.Text
+import androidx.compose.material3.TextButton
 import androidx.compose.runtime.Composable
 import androidx.compose.runtime.getValue
 import androidx.compose.runtime.mutableStateOf
@@ -31,7 +32,7 @@ import androidx.lifecycle.compose.collectAsStateWithLifecycle
 
 /** Primeira vez neste computador: digitar o código de 4 números. */
 @Composable
-fun PairScreen(client: LumenClient) {
+fun PairScreen(client: LumenClient, onDisconnect: () -> Unit) {
     val error by client.pairError.collectAsStateWithLifecycle()
     var pin by rememberSaveable { mutableStateOf("") }
     var name by rememberSaveable { mutableStateOf(Build.MODEL ?: "Celular") }
@@ -69,5 +70,6 @@ fun PairScreen(client: LumenClient) {
         )
         error?.let { Text(it, color = C.live) }
         Button(onClick = send, enabled = ready, modifier = Modifier.fillMaxWidth().height(46.dp)) { Text("Autorizar") }
+        TextButton(onClick = onDisconnect, modifier = Modifier.fillMaxWidth()) { Text("Escolher outro computador") }
     }
 }
