@@ -2,6 +2,27 @@
 
 Leia antes o `AGENTS.md` (regras, estrutura, comandos).
 
+## Webcam sem o cabo e imagem como camada comum (27/12/2026)
+
+Pedidos do usuário, na igreja.
+
+- **Webcam:** tirando o cabo, ela continuava como ligada e não voltava. Agora sai do ar na hora, com
+  aviso no sino, e religa sozinha na mesma cena (`watch_cameras`, em `capture.rs`). O Linux deu
+  outro número ao religar (`/dev/video2` virou `/dev/video8`): ela é reconhecida pelo aparelho.
+  Imagem parada por 5 s com o cabo ligado: o Lumen reabre a câmera. Webcam nova aparece sozinha na
+  janela de adicionar.
+- **Imagem nas cenas:** "Foto de fundo" virou "Imagem", uma camada como as outras: várias por cena,
+  em qualquer tamanho, lugar e ordem. "Usar como fundo" põe na tela inteira, atrás de tudo. Arrastar
+  move a camada (antes escolhia a parte da foto; isso ficou nos controles).
+- Escurecer uma imagem com parte transparente (PNG) não escurece mais o que está atrás.
+- **App Android 0.9.8:** o ajuste rápido mantém todas as imagens da cena; o 0.9.7 guarda só uma.
+
+**Falta conferir (o usuário testa):**
+
+- Tirar e pôr o cabo da webcam com ela no telão, na mesma porta e em outra.
+- Uma cena com imagem de fundo e outra pequena na frente da câmera, no telão e no editor.
+- No Windows, a vigia da webcam (não dá para testar aqui).
+
 ## App 0.9.7: o mesmo computador em outro IP (27/12/2026)
 
 Pedido do usuário, com o notebook na igreja: o app pedia o código de novo porque guardava a
@@ -41,7 +62,7 @@ Pedido do usuário. Nenhum dos dois tem prancha: seguem o estilo da Mídia e do 
 - Converter o vídeo em AV1 dele: a porcentagem, o som, e voltar ao original.
 - A foto de fundo no telão, comparada com o editor (ampliada, girada, escurecida).
 - Uma foto tirada com o celular em pé, projetada pela Mídia e como fundo de cena.
-- Instalar o app 0.9.7 e fazer um ajuste rápido numa cena com foto.
+- Instalar o app 0.9.8 e fazer um ajuste rápido numa cena com foto.
 
 ## Telão e janela mais leves (27/12/2026)
 

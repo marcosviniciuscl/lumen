@@ -678,6 +678,37 @@ fn scene_background_photo() {
     is(px(&i, 640, 320, 60), [220, 0, 0], "cabe inteira");
 }
 
+/// Imagem é uma camada comum: várias por cena, em qualquer lugar e ordem. O que é transparente deixa
+/// ver a de baixo, mesmo escurecida.
+#[test]
+fn scene_images_stack_like_any_layer() {
+    let Some(g) = gpu() else { return };
+    let dir = tempdir().join("imagens");
+    std::fs::create_dir_all(&dir).unwrap();
+    image::RgbaImage::from_pixel(160, 90, image::Rgba([0, 0, 200, 255])).save(dir.join("fundo.png")).unwrap();
+    // Metade esquerda verde, metade direita transparente.
+    image::RgbaImage::from_fn(100, 100, |x, _| if x < 50 { image::Rgba([0, 200, 0, 255]) } else { image::Rgba([0, 0, 0, 0]) }).save(dir.join("arte.png")).unwrap();
+    let photo = |file: &str, dark| LayerKind::Photo { file: file.into(), zoom: 100, pan_x: 50.0, pan_y: 50.0, turn: 0, dark };
+    let cam = scene_layer("cam", LayerKind::Camera { slot: 0, source: None }, 0.0, 0.0, 50.0, 100.0);
+    let layers = vec![scene_layer("a", photo("fundo.png", 0), 0.0, 0.0, 100.0, 100.0), cam, scene_layer("b", photo("arte.png", 50), 25.0, 25.0, 50.0, 50.0)];
+    let (_, st) = scene_output(g.clone(), layers);
+    let cfg = lumen_core::stage::OutputConfig { scenes: true, ..Default::default() };
+    let mut o = Output::new(g, Settings { cfg, media_dir: dir, ..Settings::default() }, Box::new(|_| None));
+    o.resize(640, 360);
+    o.set_state(st);
+    let mut img = o.render_rgba();
+    for _ in 0..300 {
+        if px(&img, 640, 600, 20)[2] > 90 && px(&img, 640, 260, 180)[1] > 60 {
+            break;
+        }
+        std::thread::sleep(std::time::Duration::from_millis(10));
+        img = o.render_rgba();
+    }
+    is(px(&img, 640, 600, 20), [0, 0, 200], "a de trás aparece fora da câmera");
+    is(px(&img, 640, 260, 180), [0, 100, 0], "a da frente cobre a câmera, escurecida");
+    is(px(&img, 640, 440, 180), [0, 0, 200], "o transparente não escurece o que está atrás");
+}
+
 #[test]
 fn scene_caption_and_corner_logo() {
     let Some(g) = gpu() else { return };

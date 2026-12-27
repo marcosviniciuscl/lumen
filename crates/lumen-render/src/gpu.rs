@@ -97,7 +97,8 @@ fn erf(x: f32) -> f32 {
     }
     var tc = acc / f32(n.x * n.y);
     if (u.p.z > 0.5) { tc = vec4f(tc.rgb, 1.0); }
-    return tc * (op * shape);
+    // `p.w` escurece a cor, não o que é transparente (como o `brightness` do CSS).
+    return vec4f(tc.rgb * (1.0 - u.p.w), tc.a) * (op * shape);
   }
   var col = u.c0;
   if (u.p.x > 1.5 && u.p.x < 2.5) {
@@ -608,17 +609,23 @@ pub struct Draw {
     pub fill: Fill,
     pub opacity: f32,
     pub clip: Option<Clip>,
+    /// Quanto escurece a textura (0 a 1).
+    pub dim: f32,
 }
 
 impl Draw {
     pub fn at(rect: [f32; 4], fill: Fill, opacity: f32) -> Self {
-        Self { rect, fill, opacity, clip: None }
+        Self { rect, fill, opacity, clip: None, dim: 0.0 }
     }
     pub fn full(fill: Fill, opacity: f32) -> Self {
         Self::at([0.0, 0.0, W as f32, H as f32], fill, opacity)
     }
     pub fn clipped(mut self, clip: Option<Clip>) -> Self {
         self.clip = clip;
+        self
+    }
+    pub fn dimmed(mut self, dim: f32) -> Self {
+        self.dim = dim;
         self
     }
     /// Sombra de `element` deslocada `dy` para baixo e desfocada `blur` (como o CSS).
@@ -744,7 +751,7 @@ impl Compositor {
             match &d.fill {
                 Fill::Tex { uv, opaque, .. } => {
                     u.uv = *uv;
-                    u.p = [0.0, d.opacity, if *opaque { 1.0 } else { 0.0 }, 0.0];
+                    u.p = [0.0, d.opacity, if *opaque { 1.0 } else { 0.0 }, d.dim];
                 }
                 Fill::Solid(c) => {
                     u.c0 = straight(*c);

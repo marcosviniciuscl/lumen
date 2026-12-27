@@ -50,15 +50,33 @@ export function photoRect(bw: number, bh: number, iw: number, ih: number, l: Pho
   const w = Math.max(1, iw) * k, h = Math.max(1, ih) * k;
   return { x: ((bw - w) * (l.pan_x ?? 50)) / 100, y: ((bh - h) * (l.pan_y ?? 50)) / 100, w, h };
 }
-/** A foto aparece nesta cena? Câmera, projeção ou logo na tela inteira cobrem tudo. */
+const fullScreen = (l: Layer) => l.x <= 0 && l.y <= 0 && l.x + l.w >= 100 && l.y + l.h >= 100;
+/** Uma imagem atrás de tudo apareceria nesta cena? Câmera, projeção ou logo na tela inteira cobrem. */
 export const coversAll = (sc: SceneDef) =>
   sc.layers.some(
-    (l) => l.visible && (l.type === "camera" || l.type === "projection" || l.type === "logo") && l.radius === 0 &&
-      l.x <= 0 && l.y <= 0 && l.x + l.w >= 100 && l.y + l.h >= 100,
+    (l) => l.visible && (l.type === "camera" || l.type === "projection" || l.type === "logo") && l.radius === 0 && fullScreen(l),
   );
-/** A cena com a foto atrás de tudo, no lugar do fundo escuro (ou da foto que ela já tinha). */
-export function withPhoto(layers: Layer[], photo: Layer): Layer[] {
-  return [photo, ...layers.filter((l) => l.type !== "background" && l.type !== "photo")];
+/** A imagem está atrás do conteúdo da cena (só com fundo ou outras imagens por baixo)? */
+export const isBehind = (layers: Layer[], photo: Layer) => {
+  const i = layers.findIndex((l) => l.id === photo.id);
+  return layers.slice(0, i).every((l) => l.type === "photo" || l.type === "background");
+};
+/** Imagem que faz o papel do fundo: atrás do conteúdo e na tela inteira. */
+export const isBackdrop = (layers: Layer[], l: Layer) => l.type === "photo" && l.visible && fullScreen(l) && isBehind(layers, l);
+/** Um layout pronto (`base`) com as imagens que a cena já tinha: as de trás continuam atrás; as da
+ *  frente, na frente. Com imagem de fundo, o fundo escuro do layout não entra. (Igual ao `rebuild` do app.) */
+export function withPhotos(base: Layer[], from: Layer[]): Layer[] {
+  const photos = from.filter((l) => l.type === "photo");
+  const back = photos.filter((l) => isBehind(from, l));
+  const dark = from.some((l) => isBackdrop(from, l)) ? [] : base.filter((l) => l.type === "background");
+  return [...dark, ...back, ...base.filter((l) => l.type !== "background"), ...photos.filter((l) => !back.includes(l))];
+}
+/** A imagem em outra cena: troca a que já está lá (mesmo id); senão entra atrás de tudo (`behind`) ou por cima. */
+export function putPhoto(layers: Layer[], photo: Layer, behind: boolean): Layer[] {
+  if (layers.some((l) => l.id === photo.id)) return layers.map((l) => (l.id === photo.id ? photo : l));
+  if (!behind) return [...layers, photo];
+  const dark = fullScreen(photo) ? [] : layers.filter((l) => l.type === "background");
+  return [...dark, photo, ...layers.filter((l) => l.type !== "background")];
 }
 
 export type Layer = LayerKind & {
@@ -102,7 +120,7 @@ export const layerLabel: Record<LayerKind["type"], string> = {
   name: "Nome do pregador",
   logo: "Logo",
   background: "Fundo",
-  photo: "Foto de fundo",
+  photo: "Imagem",
 };
 export const slotLabel = (slot: number) => (slot === 0 ? "Câmera principal" : `Câmera ${slot + 1}`);
 /** Câmera que a camada mostra: a fonte fixa ou a da vaga. */

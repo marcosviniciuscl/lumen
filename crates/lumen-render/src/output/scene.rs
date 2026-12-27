@@ -238,7 +238,7 @@ impl Output {
         out
     }
 
-    /// Fotos de fundo das cenas que podem aparecer (a do ar, a da prévia e as das automações
+    /// Imagens das cenas que podem aparecer (a do ar, a da prévia e as das automações
     /// desta saída): já ficam carregadas, para a troca não mostrar o fundo vazio.
     pub(super) fn scene_photos(&mut self, st: &LiveState, used: &mut HashSet<String>) {
         let id = self.set.cfg.id.clone();
@@ -308,10 +308,7 @@ impl Output {
                 if let Some(t) = self.images.get_turned(&path, super::phys_cover(self.phys()), *turn) {
                     let r = photo_rect(src, t.w as f32, t.h as f32, l.fit != Fit::Fit, *zoom, (*pan_x, *pan_y));
                     let uv = if l.mirror { [1.0, 0.0, 0.0, 1.0] } else { [0.0, 0.0, 1.0, 1.0] };
-                    out.push(Draw::at(r, Fill::Tex { tex: t, uv, opaque: false }, op).clipped(clip));
-                    if *dark > 0 {
-                        out.push(Draw::at(r, Fill::Solid([0, 0, 0, 255]), op * *dark as f32 / 100.0).clipped(clip));
-                    }
+                    out.push(Draw::at(r, Fill::Tex { tex: t, uv, opaque: false }, op).clipped(clip).dimmed(*dark as f32 / 100.0));
                 }
             }
             LayerKind::Projection => {

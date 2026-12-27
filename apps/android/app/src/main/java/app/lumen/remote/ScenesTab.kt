@@ -49,9 +49,10 @@ import androidx.compose.ui.Alignment
 import androidx.compose.ui.Modifier
 import androidx.compose.ui.draw.clip
 import androidx.compose.ui.geometry.Offset
-import androidx.compose.ui.geometry.Size
+import androidx.compose.ui.graphics.BlendMode
 import androidx.compose.ui.graphics.Brush
 import androidx.compose.ui.graphics.Color
+import androidx.compose.ui.graphics.ColorFilter
 import androidx.compose.ui.graphics.ImageBitmap
 import androidx.compose.ui.graphics.asImageBitmap
 import androidx.compose.ui.graphics.drawscope.withTransform
@@ -290,7 +291,7 @@ fun SceneThumb(client: LumenClient, s: LiveState, sc: SceneDef?, modifier: Modif
     }
 }
 
-/** A foto de fundo da cena, com o corte, a ampliação, o giro e o escurecer feitos no computador. */
+/** Uma imagem da cena, com o corte, a ampliação, o giro e o escurecer feitos no computador. */
 @Composable
 private fun ScenePhoto(host: Host, l: SceneLayer) {
     val img = netImage(l.file?.let { mediaUrl(host, it) }) ?: return
@@ -310,9 +311,13 @@ private fun ScenePhoto(host: Host, l: SceneLayer) {
             scale(if (l.mirror) -1f else 1f, 1f, Offset.Zero)
             rotate(l.turn * 90f, Offset.Zero)
         }) {
-            drawImage(img, dstOffset = IntOffset((-w / 2).roundToInt(), (-h / 2).roundToInt()), dstSize = IntSize(w.roundToInt(), h.roundToInt()))
+            // Escurece a imagem, não o que nela é transparente.
+            val v = 1f - l.dark / 100f
+            drawImage(
+                img, dstOffset = IntOffset((-w / 2).roundToInt(), (-h / 2).roundToInt()), dstSize = IntSize(w.roundToInt(), h.roundToInt()),
+                colorFilter = if (l.dark > 0) ColorFilter.tint(Color(v, v, v), BlendMode.Modulate) else null,
+            )
         }
-        if (l.dark > 0) drawRect(Color.Black.copy(alpha = l.dark / 100f), Offset(x, y), Size(pw, ph))
     }
 }
 
@@ -414,10 +419,17 @@ internal fun rebuild(sc: SceneDef, layout: String, withName: Boolean, withProj: 
     val name = sc.layers.firstOrNull { it.type == "name" }
         ?: layerOf("nome", "name", if (layout == "side") 3.5f else 4f, if (layout == "side") 62f else 80f, 34f, 9f, enter = "slide_left")
     val logo = sc.layers.firstOrNull { it.type == "logo" && it.w < 50 } ?: layerOf("logo-canto", "logo", 88f, 4f, 9f, 16f)
-    // A foto de fundo continua atrás de tudo, no lugar do fundo escuro do layout.
-    val photo = sc.layers.firstOrNull { it.type == "photo" }
-    val base = if (photo != null) listOf(photo) + main.filter { it.type != "background" } else main
-    return sc.copy(layers = base + kept + listOfNotNull(name.takeIf { withName }, logo.takeIf { withLogo }))
+    // As imagens continuam, atrás ou na frente do conteúdo como estavam; com uma de fundo, o fundo
+    // escuro do layout não entra (igual ao `withPhotos` do computador).
+    val content = sc.layers.indexOfFirst { it.type != "photo" && it.type != "background" }.let { if (it < 0) sc.layers.size else it }
+    val back = sc.layers.take(content).filter { it.type == "photo" }
+    val front = sc.layers.drop(content).filter { it.type == "photo" }
+    val covered = back.any { it.visible && it.x <= 0 && it.y <= 0 && it.x + it.w >= 100 && it.y + it.h >= 100 }
+    val (dark, rest) = main.partition { it.type == "background" }
+    return sc.copy(
+        layers = (if (covered) emptyList() else dark) + back + rest + kept + front +
+            listOfNotNull(name.takeIf { withName }, logo.takeIf { withLogo }),
+    )
 }
 
 @OptIn(ExperimentalMaterial3Api::class)

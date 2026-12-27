@@ -1,5 +1,5 @@
 <script lang="ts">
-  // Escolher a foto de fundo de uma cena: fundos prontos, imagens da Mídia ou do computador.
+  // Escolher a imagem de uma camada da cena: fundos prontos, imagens da Mídia ou do computador.
   import Icon from "./Icon.svelte";
   import BackgroundPicker from "./settings/BackgroundPicker.svelte";
 
@@ -15,10 +15,10 @@
   };
 </script>
 
-<dialog class="pp" bind:this={dialog} aria-label="Foto de fundo" oncancel={(e) => { e.preventDefault(); close(); }}>
+<dialog class="pp" bind:this={dialog} aria-label="Escolher imagem" oncancel={(e) => { e.preventDefault(); close(); }}>
   <header>
     <span class="pp-ic"><Icon name="image" size={18} /></span>
-    <div class="grow"><h2>Foto de fundo</h2><span class="muted pp-small">Fica atrás das câmeras e da projeção, no lugar do fundo escuro.</span></div>
+    <div class="grow"><h2>Imagem</h2><span class="muted pp-small">Vira uma camada da cena: em qualquer tamanho e lugar, na frente ou atrás das outras.</span></div>
     <button class="ghost pp-x" onclick={close} aria-label="Fechar"><Icon name="x" /></button>
   </header>
   <div class="pp-body">

@@ -7,7 +7,7 @@
   import { SOURCE_DETAIL, sourceKind } from "../sources";
   import { mediaUrl } from "../media";
   import {
-    NO_CROP, SLOTS, coversAll, hasCrop, layer, layerTitle, photoRect, slotLabel, sourceBox, templates, triggerLabel, withPhoto,
+    NO_CROP, SLOTS, coversAll, hasCrop, isBackdrop, isBehind, layer, layerTitle, putPhoto, slotLabel, sourceBox, templates, triggerLabel, withPhotos,
     type Crop, type Enter, type Fit, type Layer, type LayerKind, type SceneDef, type Strength, type Trigger,
   } from "../scenes";
   import Icon from "./Icon.svelte";
@@ -22,6 +22,7 @@
   // Fontes guardadas que ainda não voltaram: mostram o nome na camada.
   let waiting = $state<WaitingSource[]>([]);
   $effect(() => {
+    void s.cameras.map((c) => c.id).join();
     if (!inNet) api.waitingSources().then((w) => (waiting = w)).catch(() => {});
   });
   const named = $derived([...s.cameras, ...waiting.map((w) => ({ id: w.camera, name: w.name }))]);
@@ -113,10 +114,8 @@
   function applyQuick(q: (typeof quick)[number]) {
     change(() => {
       const keep = draft.layers.filter((l) => l.type === "name" || l.type === "logo");
-      const layers = [...q.make(), ...keep];
-      // A foto de fundo da cena continua, no lugar do fundo escuro do layout.
-      const photo = photoLayer();
-      draft.layers = photo ? withPhoto(layers, photo) : layers;
+      // As imagens da cena continuam, atrás ou na frente como estavam.
+      draft.layers = [...withPhotos(q.make(), draft.layers), ...keep];
       choose(draft.layers.find((l) => l.type === "camera")?.id ?? draft.layers[0]?.id ?? null);
     });
   }
@@ -133,19 +132,20 @@
     { label: "Nome do pregador", kind: { type: "name" }, box: [4, 80, 34, 9] },
     { label: "Logo", kind: { type: "logo" }, box: [0, 0, 100, 100] },
     { label: "Logo no canto", kind: { type: "logo" }, box: [88, 4, 9, 16] },
-    { label: "Foto de fundo", kind: { type: "photo", file: "" }, box: [0, 0, 100, 100], group: "Outras camadas" },
+    { label: "Imagem", kind: { type: "photo", file: "" }, box: [0, 0, 100, 100], group: "Outras camadas" },
     { label: "Fundo escuro", kind: { type: "background" }, box: [0, 0, 100, 100], group: "Outras camadas" },
   ]);
   const gname = (i: number) => addable[i]?.group ?? "Outras camadas";
   const groupOf = (i: number) => (i === 0 || gname(i) !== gname(i - 1) ? gname(i) : null);
+  const newId = (type: string) => `${type}-${Math.random().toString(36).slice(2, 6)}`;
   function addLayer(a: Addable) {
     addOpen = false;
     if (a.kind.type === "photo") {
-      photoOpen = true;
+      picking = { swap: null };
       return;
     }
     change(() => {
-      const id = `${a.kind.type}-${Math.random().toString(36).slice(2, 6)}`;
+      const id = newId(a.kind.type);
       const l = layer(id, a.kind, ...a.box, a.kind.type === "name" ? { enter: "slide_left" } : {});
       // Fundo vai para baixo de tudo; o resto por cima.
       if (a.kind.type === "background") draft.layers.unshift(l);
@@ -153,16 +153,45 @@
       choose(id);
     });
   }
-  // ---- Foto de fundo ----
-  let photoOpen = $state(false);
-  const photoLayer = () => draft.layers.find((l) => l.type === "photo") ?? null;
-  /** Põe a foto atrás de tudo (no lugar do fundo escuro) ou troca a que a cena já tem. */
+  // ---- Imagem ----
+  /** Escolhendo a imagem: `swap` é a camada que muda (nulo = entra uma nova). */
+  let picking = $state<{ swap: string | null } | null>(null);
+  const pickingFile = $derived.by(() => {
+    const l = draft.layers.find((x) => x.id === picking?.swap);
+    return l?.type === "photo" ? l.file : null;
+  });
   function pickPhoto(file: string) {
+    const old = draft.layers.find((l) => l.id === picking?.swap);
+    if (old?.type === "photo") {
+      change(() => Object.assign(old, { file, zoom: 100, pan_x: 50, pan_y: 50, turn: 0 }));
+      return;
+    }
+    if (old) {
+      // Fundo escuro: a imagem fica no lugar dele.
+      const l = layer(newId("imagem"), { type: "photo", file }, old.x, old.y, old.w, old.h);
+      change(() => (draft.layers = draft.layers.map((x) => (x.id === old.id ? l : x))));
+      choose(l.id);
+      return;
+    }
+    // Nova: por cima, no meio, na proporção da imagem (até metade da tela).
+    const img = new Image();
+    const put = () => {
+      const ratio = (img.naturalWidth || 16) / (img.naturalHeight || 9) / (16 / 9);
+      const [w, h] = (ratio > 1 ? [50, 50 / ratio] : [50 * ratio, 50]).map((v) => Math.round(v * 10) / 10);
+      const l = layer(newId("imagem"), { type: "photo", file }, (100 - w) / 2, (100 - h) / 2, w, h);
+      change(() => draft.layers.push(l));
+      choose(l.id);
+    };
+    img.onload = img.onerror = put;
+    img.src = mediaUrl(file);
+  }
+  /** A imagem na tela inteira, atrás de tudo, no lugar do fundo escuro. */
+  function asBackdrop() {
+    const l = sel;
+    if (l?.type !== "photo") return;
     change(() => {
-      const now = photoLayer();
-      if (now?.type === "photo") Object.assign(now, { file, zoom: 100, pan_x: 50, pan_y: 50, turn: 0 });
-      else draft.layers = withPhoto(draft.layers, layer("foto", { type: "photo", file }, 0, 0, 100, 100));
-      choose(photoLayer()?.id ?? null);
+      Object.assign(l, { x: 0, y: 0, w: 100, h: 100, radius: 0, border: "none", shadow: "none", fit: "fill", crop: { ...NO_CROP } });
+      draft.layers = [l, ...draft.layers.filter((x) => x.id !== l.id && x.type !== "background")];
     });
   }
   type PhotoNumber = "zoom" | "pan_x" | "pan_y" | "dark";
@@ -172,66 +201,29 @@
     { k: "pan_y", label: "Para cima ou para baixo", min: 0, max: 100, def: 50, unit: "" },
     { k: "dark", label: "Escurecer", min: 0, max: 90, def: 0, unit: "%" },
   ];
-  /** Ajuste da foto sem guardar no Desfazer a cada passo (`remember` vem ao pegar o controle). */
+  /** Ajuste da imagem sem guardar no Desfazer a cada passo (`remember` vem ao pegar o controle). */
   function setPhoto(v: Partial<Record<PhotoNumber | "turn", number>>) {
     if (sel?.type === "photo") Object.assign(sel, v);
   }
   const photoTouched = $derived(
     sel?.type === "photo" && ((sel.turn ?? 0) !== 0 || sel.mirror || sel.fit !== "fill" || photoNumbers.some((n) => ((sel as Record<string, unknown>)[n.k] ?? n.def) !== n.def)),
   );
-  // Tamanho da foto, para arrastar no quadro mover junto com o mouse.
-  let photoSize = $state<{ file: string; w: number; h: number } | null>(null);
-  $effect(() => {
-    const p = photoLayer();
-    if (p?.type !== "photo" || photoSize?.file === p.file) return;
-    const file = p.file, img = new Image();
-    img.onload = () => (photoSize = { file, w: img.naturalWidth, h: img.naturalHeight });
-    img.src = mediaUrl(file);
-  });
-  /** Foto na tela inteira: arrastar escolhe a parte que aparece, não tira a caixa do lugar. */
-  function startPan(e: PointerEvent, l: Layer): boolean {
-    if (l.type !== "photo" || l.x > 0 || l.y > 0 || l.x + l.w < 100 || l.y + l.h < 100) return false;
-    if (!inGroup(l.id) || group.length > 1) choose(l.id);
-    if (!canvas || photoSize?.file !== l.file) return true;
-    const box = canvas.getBoundingClientRect();
-    const b = sourceBox(l), odd = (l.turn ?? 0) % 2 === 1;
-    const r = photoRect(b.w * 19.2, b.h * 10.8, odd ? photoSize.h : photoSize.w, odd ? photoSize.w : photoSize.h, l);
-    // Quanto sobra da foto para fora da caixa, em px do quadro.
-    const sx = b.w * 19.2 - r.w, sy = b.h * 10.8 - r.h;
-    const from = { x: l.pan_x ?? 50, y: l.pan_y ?? 50 };
-    remember();
-    const id = l.id;
-    const pan = (v: number, d: number, slack: number) => (Math.abs(slack) < 1 ? v : Math.round(clamp(v + (d / slack) * 100, 0, 100) * 10) / 10);
-    const move = (ev: PointerEvent) => {
-      const L = draft.layers.find((x) => x.id === id);
-      if (L?.type !== "photo") return;
-      L.pan_x = pan(from.x, ((ev.clientX - e.clientX) / box.width) * 1920, sx);
-      L.pan_y = pan(from.y, ((ev.clientY - e.clientY) / box.height) * 1080, sy);
-    };
-    const up = () => {
-      window.removeEventListener("pointermove", move);
-      window.removeEventListener("pointerup", up);
-      if (history[history.length - 1] === JSON.stringify(draft)) history = history.slice(0, -1);
-    };
-    window.addEventListener("pointermove", move);
-    window.addEventListener("pointerup", up);
-    return true;
-  }
-  /** A mesma foto, com os mesmos ajustes, atrás das outras cenas em que ela apareceria. */
+  /** A mesma imagem, no mesmo lugar e com os mesmos ajustes, nas outras cenas em que ela apareceria. */
   function photoEverywhere() {
-    const p = photoLayer();
-    if (!p) return;
+    if (sel?.type !== "photo") return;
+    const p = sel, behind = isBehind(draft.layers, p);
     const others = s.scene_set.scenes.filter((sc) => sc.id !== draft.id);
-    const targets = others.filter((sc) => !coversAll(sc));
+    const targets = behind ? others.filter((sc) => !coversAll(sc)) : others;
     for (const sc of targets) {
       const copy: SceneDef = JSON.parse(JSON.stringify(sc));
-      copy.layers = withPhoto(copy.layers, JSON.parse(JSON.stringify(p)));
+      copy.layers = putPhoto(copy.layers, JSON.parse(JSON.stringify(p)), behind);
       live.send({ type: "save_scene", scene: copy });
     }
     const n = targets.length;
     live.showInfo(
-      n ? `Foto posta em mais ${n} cena${n > 1 ? "s" : ""}.${n < others.length ? " Nas outras, a câmera ou a projeção cobre a tela inteira." : ""}${dirty ? " Falta salvar esta." : ""}`
-        : "Nas outras cenas, a câmera ou a projeção cobre a tela inteira: a foto não apareceria.",
+      n ? `Imagem posta em mais ${n} cena${n > 1 ? "s" : ""}.${n < others.length ? " Nas outras, a câmera ou a projeção cobre a tela inteira." : ""}${dirty ? " Falta salvar esta." : ""}`
+      : others.length ? "Nas outras cenas, a câmera ou a projeção cobre a tela inteira: a imagem não apareceria."
+      : "Não há outras cenas.",
     );
   }
 
@@ -257,7 +249,7 @@
       case "name": return "texto automático";
       case "logo": return "logo da igreja";
       case "background": return "degradê escuro";
-      case "photo": return "imagem da Mídia";
+      case "photo": return isBackdrop(draft.layers, l) ? "fundo da cena" : "imagem da Mídia";
     }
   };
   const srcIcon = (id: string) => ({ phone: "phone", pc: "video", screen: "monitor", window: "monitor", browser: "globe" })[sourceKind(id)];
@@ -331,7 +323,6 @@
   function startDrag(e: PointerEvent, l: Layer, handle: string | null) {
     e.preventDefault();
     e.stopPropagation();
-    if (!handle && !e.ctrlKey && !e.metaKey && startPan(e, l)) return;
     // Ctrl + clique (sem arrastar) junta ou tira da seleção; arrastando, move sem encaixe.
     const ctrl = (e.ctrlKey || e.metaKey) && !handle;
     const addedNow = ctrl && !inGroup(l.id);
@@ -476,8 +467,8 @@
     );
   }
   function onKey(e: KeyboardEvent) {
-    // Escolhendo a foto: as teclas são da janelinha.
-    if (photoOpen) return;
+    // Escolhendo a imagem: as teclas são da janelinha.
+    if (picking) return;
     if (e.key === "Alt") altHeld = true;
     if ((e.ctrlKey || e.metaKey) && e.key.toLowerCase() === "z") {
       e.preventDefault();
@@ -535,8 +526,8 @@
 
 <svelte:window onkeydown={onKey} onkeyup={(e) => e.key === "Alt" && (altHeld = false)} onblur={() => (altHeld = false)} />
 
-{#if photoOpen}
-  <PhotoPicker value={(photoLayer() as { file?: string } | null)?.file ?? null} onpick={pickPhoto} onclose={() => (photoOpen = false)} />
+{#if picking}
+  <PhotoPicker value={pickingFile} onpick={pickPhoto} onclose={() => (picking = null)} />
 {/if}
 
 <div class="ed">
@@ -586,7 +577,9 @@
             onclick={(e) => choose(l.id, e.ctrlKey || e.metaKey)}
             onkeydown={(e) => e.key === "Enter" && choose(l.id)}>
             <span class="grip"><Icon name="grip" size={14} /></span>
-            <span class={["ic", l.type]}><Icon name={kindIcon[l.type]} size={16} /></span>
+            <span class={["ic", l.type]}>
+              {#if l.type === "photo"}<img src={mediaUrl(l.file)} alt="" decoding="async" draggable="false" />{:else}<Icon name={kindIcon[l.type]} size={16} />{/if}
+            </span>
             <span class="tx"><b>{layerTitle(l, named)}</b><small>{subtitle(l)}</small></span>
             <button class="eye" title={l.visible ? "Esconder" : "Mostrar"}
               onclick={(e) => { e.stopPropagation(); change(() => (l.visible = !l.visible)); }}>
@@ -676,7 +669,7 @@
       {#if sel}
         <div class="ph">
           <b>{layerTitle(sel, named)}</b>
-          <span class="muted small">{sel.type === "camera" ? "Camada de vídeo" : sel.type === "projection" ? "Saída do Lumen" : sel.type === "photo" ? "Atrás de tudo" : "Camada de texto e imagem"}</span>
+          <span class="muted small">{sel.type === "camera" ? "Camada de vídeo" : sel.type === "projection" ? "Saída do Lumen" : sel.type === "photo" ? (isBackdrop(draft.layers, sel) ? "Fundo da cena" : "Imagem da Mídia") : "Camada de texto e imagem"}</span>
         </div>
         {#if sel.type === "camera"}
           <label class="field">Fonte
@@ -685,12 +678,12 @@
           <p class="muted small">{sel.source ? "Esta camada mostra sempre esta fonte." : "A vaga mostra a câmera escolhida para ela; trocar a câmera da vaga muda todas as cenas que a usam."}</p>
         {/if}
         {#if sel.type === "background"}
-          <button class="sm" onclick={() => (photoOpen = true)}><Icon name="image" size={14} /> Usar uma foto no lugar</button>
+          <button class="sm" onclick={() => (picking = { swap: sel?.id ?? null })}><Icon name="image" size={14} /> Usar uma imagem no lugar</button>
         {/if}
         {#if sel.type === "photo"}
           <div class="photo-top">
             <img src={mediaUrl(sel.file)} alt="" />
-            <button class="sm" onclick={() => (photoOpen = true)}>Trocar foto</button>
+            <button class="sm" onclick={() => (picking = { swap: sel?.id ?? null })}>Trocar imagem</button>
           </div>
           <div class="seg wide">
             {#each fits.filter(([f]) => f !== "crop") as [f, lbl]}<button class={{ on: (sel.fit === "fit") === (f === "fit") }} onclick={() => setSel("fit", f)}>{lbl}</button>{/each}
@@ -709,7 +702,8 @@
             <button class="sm" disabled={!photoTouched}
               onclick={() => change(() => { setPhoto({ zoom: 100, pan_x: 50, pan_y: 50, turn: 0, dark: 0 }); if (sel) Object.assign(sel, { mirror: false, fit: "fill" }); })}>Voltar ao normal</button>
           </div>
-          <p class="muted small">Arraste a foto no quadro para escolher a parte que aparece (ampliada, sobra mais para os lados).</p>
+          <p class="muted small">No quadro, arraste para mover e puxe os cantos para mudar o tamanho. Na lista de camadas, arraste para pôr na frente ou atrás.</p>
+          <button class="sm photo-all" disabled={isBackdrop(draft.layers, sel)} onclick={asBackdrop}><Icon name="image" size={14} /> Usar como fundo</button>
           <button class="sm photo-all" onclick={photoEverywhere}><Icon name="layers" size={14} /> Usar em todas as cenas</button>
         {/if}
         <span class="label">Posição e tamanho</span>
@@ -822,6 +816,7 @@
   .ly.hidden .tx, .ly.hidden .ic { opacity: 0.4; }
   .grip { color: var(--dim); cursor: grab; display: flex; }
   .ic { width: 32px; height: 32px; border-radius: 8px; display: grid; place-items: center; background: var(--s3); color: var(--mu); flex: none; }
+  .ic img { width: 100%; height: 100%; object-fit: cover; border-radius: inherit; }
   .ic.camera { color: var(--warn); } .ic.projection { color: var(--pr-l); }
   .tx { display: flex; flex-direction: column; min-width: 0; flex: 1; }
   .tx b { font-size: 13px; } .tx small { font-size: 11px; color: var(--mu); white-space: nowrap; overflow: hidden; text-overflow: ellipsis; }

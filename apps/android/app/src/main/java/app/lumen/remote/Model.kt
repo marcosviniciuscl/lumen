@@ -177,7 +177,7 @@ data class SceneLayer(
     val enterMs: Int = 400,
     /** Corte da fonte (feito no computador); o celular só preserva ao salvar. */
     val crop: SceneCrop = SceneCrop(),
-    // Foto de fundo (type "photo"): o ajuste é feito no computador; o celular mostra e preserva.
+    // Imagem (type "photo"): o ajuste é feito no computador; o celular mostra e preserva.
     /** Arquivo da foto, na mídia do computador. */
     val file: String? = null,
     /** Ampliação em %. */

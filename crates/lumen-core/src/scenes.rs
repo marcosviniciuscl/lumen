@@ -351,7 +351,7 @@ impl SceneSet {
             if let LayerKind::Photo { file, zoom, pan_x, pan_y, turn, dark } = &mut l.kind {
                 // Só arquivo da pasta da mídia, nunca um caminho.
                 if file.trim().is_empty() || file.len() > 255 || file.contains(['/', '\\']) || file.starts_with('.') {
-                    return Err("a foto de fundo não é da Mídia".into());
+                    return Err("a imagem da cena não é da Mídia".into());
                 }
                 *zoom = (*zoom).clamp(100, 400);
                 *pan_x = pan_x.clamp(0.0, 100.0);

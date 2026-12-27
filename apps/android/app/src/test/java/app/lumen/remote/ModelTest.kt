@@ -56,6 +56,18 @@ class ModelTest {
     }
 
     @Test
+    fun quickAdjustKeepsEveryImageInItsPlace() {
+        fun l(id: String, type: String, x: Float, w: Float) = SceneLayer(id = id, type = type, x = x, y = x, w = w, h = w, file = "$id.png".takeIf { type == "photo" })
+        val sc = SceneDef(id = "s", name = "S", layers = listOf(
+            l("fundo", "background", 0f, 100f), l("quadro", "photo", 10f, 80f), l("camera", "camera", 0f, 40f), l("arte", "photo", 70f, 20f),
+        ))
+        val out = rebuild(sc, "side", withName = false, withProj = true, withLogo = false, source = null).layers
+        // A de trás não cobre a tela: o fundo escuro continua embaixo dela.
+        assertEquals(listOf("background", "photo", "camera", "projection", "photo"), out.map { it.type })
+        assertEquals(listOf("quadro", "arte"), out.filter { it.type == "photo" }.map { it.id })
+    }
+
+    @Test
     fun scenePhotoFillsAndFits() {
         val l = SceneLayer(id = "foto", type = "photo", x = 0f, y = 0f, w = 100f, h = 100f)
         // `+ 0f`: -0.0 e 0.0 são o mesmo lugar.

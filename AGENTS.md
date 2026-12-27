@@ -105,14 +105,18 @@ scripts/versao.sh       Muda a versão em todos os arquivos (`correcao`, `novida
 - `model.rs`: os tipos que trafegam entre as partes (`LiveState`, `ServiceItem`, `Slide`,
   `OutputConfig`…). O serde usa `snake_case`.
 - `scenes.rs`: cenas por camadas, com posição em % de um quadro 1920×1080.
-  - Camadas: câmera, projeção, legenda, nome, logo, fundo escuro e foto.
-  - **Foto de fundo** (`LayerKind::Photo`: `file` da Mídia, `zoom`, `pan_x`/`pan_y`, `turn`, `dark`;
-    caber/preencher e espelhar são os da camada). As contas são as mesmas em quatro lugares:
+  - Camadas: câmera, projeção, legenda, nome, logo, fundo escuro e imagem.
+  - **Imagem** (`LayerKind::Photo`: `file` da Mídia, `zoom`, `pan_x`/`pan_y`, `turn`, `dark`;
+    caber/preencher e espelhar são os da camada). É uma camada comum: várias por cena, em qualquer
+    tamanho, lugar e ordem (pedido do usuário; antes era só o fundo). As contas são as mesmas em:
     `photo_rect` (`scenes.rs`, usado pelo telão), `photoRect` em `scenes.ts` (`PhotoLayer.svelte`) e
-    `photoRect` no `Model.kt`. No editor, arrastar a foto na tela inteira escolhe a parte que
-    aparece (`startPan`), "Usar em todas as cenas" pula as cobertas por câmera, projeção ou logo
-    (`coversAll`) e os layouts rápidos mantêm a foto (`withPhoto`). O telão deixa carregadas as
-    fotos da cena no ar, da prévia e das automações (`scene_photos`).
+    `photoRect` no `Model.kt`. "Usar como fundo" a põe na tela inteira, atrás de tudo, no lugar do
+    fundo escuro (`isBackdrop`). "Usar em todas as cenas" (`putPhoto`) troca a de mesmo id e, se
+    ela fica atrás, pula as cenas cobertas por câmera, projeção ou logo (`coversAll`). Os layouts
+    rápidos mantêm as imagens atrás ou na frente como estavam: `withPhotos` e, no app, `rebuild`
+    (a mesma regra). Escurecer muda a cor da imagem, não o que nela é transparente (`Draw::dimmed`,
+    `brightness` no CSS). O telão deixa carregadas as imagens da cena no ar, da prévia e das
+    automações (`scene_photos`).
   - Camada de câmera: uma fonte fixa (`source`: qualquer câmera, tela, janela ou página) ou uma
     vaga (`slot`; `SLOTS = 3`). `SceneSet::camera_of` resolve. Câmera nova entra sozinha numa vaga
     livre. `cameras_on_air` diz que fontes aparecem agora (cenas no ar + câmera no telão).
@@ -450,7 +454,12 @@ scripts/versao.sh       Muda a versão em todos os arquivos (`correcao`, `novida
     lista. `waiting_sources` lista as guardadas que ainda não voltaram. No Linux a webcam abre
     primeiro em MJPEG repassado sem recodificar (`Mode::Copy`, o ffmpeg quase não usa o
     processador; `with_dht` põe a tabela Huffman padrão nos quadros que vêm sem ela); se não der,
-    recodifica em 1280×720 e, por fim, no formato do aparelho;
+    recodifica em 1280×720 e, por fim, no formato do aparelho. **Webcam que sai e volta**
+    (`watch_cameras`): a que parou (cabo solto, ou 5 s sem quadro) sai do servidor com aviso no
+    sino, e as guardadas são procuradas a cada 2 s (5 s fora do Linux). O `device` é só a chave da
+    fonte (o id nas cenas vem dele): quem ela é está em `Saved::hw` (USB: fabricante, modelo e
+    série), porque o número muda ao religar. `keys` diz qual aparelho é cada chave; nunca abra pelo
+    `device` direto. O motivo de cada uma estar fora sai no `note` de `waiting_sources`;
   - `screencap.rs`: tela inteira ou janela como fonte (`pc-tela-<n>`, `pc-janela-<programa>`), sem
     programa de fora: X11 (MIT-SHM e Composite) no Linux, GDI no Windows; Wayland ainda não. Só
     codifica quando a imagem muda, em dois fios (`lumen-frames`). O id da janela vem do programa
