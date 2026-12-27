@@ -49,24 +49,6 @@
     }
   }
 
-  async function addStream() {
-    const id = Math.random().toString(36).slice(2, 8);
-    try {
-      await screens.save([
-        ...screens.list,
-        {
-          id, name: "Transmissão (OBS)", role: "presentation", monitor: null, auto_open: false, network: true,
-          scenes: true, transparent: false, layers: { media: true, text: true, clock: false },
-          safe_margin: 0, text_scale: 100,
-        },
-      ]);
-      pick(id);
-      live.showInfo("Saída criada: veja o endereço para o OBS em Telas e saídas.");
-    } catch (e) {
-      live.showError(String(e));
-    }
-  }
-
   // ---- Editor ----
   let editing = $state<{ scene: SceneDef; isNew: boolean } | null>(null);
   function newScene() {
@@ -195,7 +177,6 @@
           <span class={["dot", { ok: screens.open.includes(o.id) || o.network, off: !o.scenes }]}></span>{o.name}
         </button>
       {/each}
-      <button class="tab add" title="Nova saída para transmissão (OBS)" onclick={addStream}><Icon name="plus" size={14} /></button>
     </div>
     <span class="hint">Cada telão tem sua própria cena. Monte na Prévia e mande para o Ar.</span>
   </div>
@@ -387,7 +368,6 @@
   .tab { height: 40px; padding: 0 16px; display: flex; align-items: center; gap: 8px; border-radius: 10px; background: var(--s1);
     border: 2px solid transparent; font-size: 13px; color: var(--mu); }
   .tab.on { border-color: var(--pr); background: var(--s2); color: var(--tx); font-weight: 700; }
-  .tab.add { padding: 0 12px; }
   .hint { font-size: 12px; color: var(--dim); }
   .dot { display: inline-block; width: 8px; height: 8px; border-radius: 50%; background: var(--dim); flex: none; }
   .dot.ok { background: var(--ok); }

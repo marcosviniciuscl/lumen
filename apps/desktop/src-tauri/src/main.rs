@@ -19,7 +19,6 @@ mod monitors;
 mod native;
 mod notices;
 mod present;
-mod stream;
 mod screens;
 mod screencap;
 mod status;
@@ -524,7 +523,6 @@ pub(crate) fn quit(app: &AppHandle) {
     main_window::save(app);
     capture::stop_all(app);
     browser::stop_all(app);
-    stream::stop_all(app);
     tunnel::stop(app);
     app.exit(0);
 }
@@ -766,7 +764,6 @@ fn main() {
             app.manage(capture::Captures::default());
             app.manage(browser::Browsers::default());
             browser::start(app.handle());
-            app.manage(stream::Streaming::default());
             app.manage(tunnel::Tunnel::default());
             app.manage(native::Native::default());
             native::forward_states(app.handle());
@@ -961,11 +958,6 @@ fn main() {
             present::quiz_link,
             tunnel::quiz_tunnel,
             tunnel::quiz_tunnel_status,
-            stream::audio_inputs,
-            stream::stream_start,
-            stream::stream_stop,
-            stream::stream_status,
-            stream::ndi_runtime,
             config::open_logs_folder,
             config::open_media_folder,
             config::save_text,

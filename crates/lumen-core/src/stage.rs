@@ -133,11 +133,8 @@ pub struct OutputConfig {
     /// Tela pela rede: TV, celular ou outro computador abre o endereço no
     /// navegador (sem monitor nem janela aqui).
     pub network: bool,
-    /// Segue as cenas (câmera, câmera + legenda...): saída de transmissão.
+    /// Segue as cenas (câmera, câmera + versículo...) da tela Cenas.
     pub scenes: bool,
-    /// Sem papel de parede: o que não tem imagem fica transparente (fonte
-    /// Navegador do OBS, para pôr a legenda por cima de outra câmera).
-    pub transparent: bool,
 }
 
 impl Default for OutputConfig {
@@ -153,7 +150,6 @@ impl Default for OutputConfig {
             text_scale: 100,
             network: false,
             scenes: false,
-            transparent: false,
         }
     }
 }

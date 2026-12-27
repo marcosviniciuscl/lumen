@@ -67,7 +67,7 @@
   }
 </script>
 
-<div class={["frame", { transparent: !!cfg?.transparent }]} bind:clientWidth={width}>
+<div class="frame" bind:clientWidth={width}>
   <div class="stage" style:transform={`scale(${scale})`}>
     {#if scene && !black}
       {#if takeover}
@@ -153,7 +153,6 @@
 
 <style>
   .frame { position: relative; width: 100%; aspect-ratio: 16 / 9; overflow: hidden; background: #000; border-radius: inherit; }
-  .frame.transparent { background: transparent; }
   .stage { position: absolute; left: 0; top: 0; width: 1920px; height: 1080px; transform-origin: 0 0; color: #fff;
     font-family: "Inter", system-ui, sans-serif; }
   .layer { position: absolute; overflow: hidden; animation-fill-mode: both; animation-timing-function: cubic-bezier(.2, .7, .2, 1); }

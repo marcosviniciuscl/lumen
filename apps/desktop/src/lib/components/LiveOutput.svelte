@@ -21,7 +21,6 @@
   } = $props();
 
   const s = $derived(live.state!);
-  const transparent = $derived(!!cfg?.transparent);
   const bus = $derived(cfg?.scenes ? busOf(s, cfg.id) : null);
 
   // Cenas desenhadas: a do ar e, durante a transição, a anterior por baixo.
@@ -55,7 +54,6 @@
     safeMargin={cfg?.safe_margin}
     textScale={cfg?.text_scale}
     videoBackground={live.perf.video_backgrounds}
-    {transparent}
     interactive={s.interactive}
     stack={s.stack} />
 {/snippet}

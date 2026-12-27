@@ -51,20 +51,19 @@
     }
   }
 
-  async function add(role: OutputRole = "preacher", network = false, stream = false) {
+  async function add(role: OutputRole = "preacher", network = false) {
     const n = screens.list.length + 1;
     const id = Math.random().toString(36).slice(2, 8);
     const used = new Set(screens.list.map((o) => o.monitor));
     const free = monitors.find((m) => !m.primary && !used.has(m.name));
     const o: OutputConfig = {
       id,
-      name: stream ? "Transmissão (OBS)" : network ? `TV / navegador ${n}` : role === "preacher" ? "Retorno pregador" : role === "technical" ? "Retorno técnico" : `Tela ${n}`,
+      name: network ? `TV / navegador ${n}` : role === "preacher" ? "Retorno pregador" : role === "technical" ? "Retorno técnico" : `Tela ${n}`,
       role,
       monitor: network ? null : (free?.name ?? null),
       auto_open: !network && !!free,
       network,
-      scenes: stream,
-      transparent: false,
+      scenes: false,
       layers: { media: true, text: true, clock: false },
       safe_margin: 0,
       text_scale: 100,
@@ -177,7 +176,6 @@
             <button class={{ on: cur.role === r }} onclick={() => update({ role: r })}>{roleLabel[r]}</button>
           {/each}
           <button disabled title="Em breve">Músicos</button>
-          <button disabled title="Em breve">Overlay</button>
         </div>
 
         {#if cur.network}
@@ -192,8 +190,7 @@
               <button class="url" title="Copiar" onclick={() => copyUrl(cur.id)}>
                 <code>{screenUrl(cur.id)}</code><span class="small">{copied ? "Copiado" : "Copiar"}</span>
               </button>
-              <span class="muted small">Ou só <code>{netInfo.base_url}</code> e escolha a tela. No OBS, use este endereço
-                numa fonte “Navegador”.</span>
+              <span class="muted small">Ou só <code>{netInfo.base_url}</code> e escolha a tela.</span>
             </div>
           {:else}
             <div class="warnbox">Não achei o endereço deste computador na rede. Ele está conectado ao Wi-Fi ou cabo?</div>
@@ -211,14 +208,10 @@
         {/if}
 
         {#if cur.role === "presentation"}
-          <span class="label">Transmissão</span>
+          <span class="label">Cenas</span>
           <label class="sw-row">
             <span>Segue as cenas <span class="muted small">(câmera, câmera + legenda… na tela Cenas)</span></span>
             <input type="checkbox" class="switch" checked={cur.scenes} onchange={() => update({ scenes: !cur.scenes })} />
-          </label>
-          <label class="sw-row">
-            <span>Fundo transparente <span class="muted small">(OBS: legenda por cima de outra câmera)</span></span>
-            <input type="checkbox" class="switch" checked={cur.transparent} onchange={() => update({ transparent: !cur.transparent })} />
           </label>
           <span class="label">Camadas</span>
           {#each layerRows as l}
@@ -265,11 +258,8 @@
       <button onclick={() => add("presentation")}><Icon name="monitor" size={20} /><span>HDMI</span></button>
       <button onclick={() => add("preacher")}><Icon name="type" size={20} /><span>Pregador</span></button>
       <button onclick={() => add("technical")}><Icon name="settings" size={20} /><span>Técnico</span></button>
-      <button onclick={() => add("presentation", true)} title="Smart TV, celular, tablet, outro computador ou OBS">
+      <button onclick={() => add("presentation", true)} title="Smart TV, celular, tablet ou outro computador">
         <Icon name="wifi" size={20} /><span>TV / Navegador</span></button>
-      <button onclick={() => add("presentation", true, true)} title="Tela pela rede que segue as cenas: use numa fonte Navegador do OBS">
-        <Icon name="camera" size={20} /><span>Transmissão</span></button>
-      <button disabled title="NDI: próxima etapa (Fase 4b)"><Icon name="video" size={20} /><span>NDI</span></button>
       <button disabled title="Chromecast: em estudo. Hoje, use o navegador da TV ou espelhe uma aba do Chrome."><Icon name="monitor" size={20} /><span>Cast</span></button>
     </div>
     <span class="muted small">TV / Navegador: qualquer aparelho na mesma rede abre a tela pelo navegador (precisa do acesso pela rede ligado

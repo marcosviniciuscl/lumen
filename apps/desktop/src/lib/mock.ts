@@ -81,7 +81,7 @@ const screenListeners = new Set<() => void>();
 const openWins = new Map<string, Window>();
 const defaultMain: OutputConfig = {
   id: "main", name: "Telão principal", role: "presentation", monitor: null, auto_open: true,
-  layers: { media: true, text: true, clock: false }, safe_margin: 0, text_scale: 100, network: false, scenes: false, transparent: false,
+  layers: { media: true, text: true, clock: false }, safe_margin: 0, text_scale: 100, network: false, scenes: false,
 };
 function loadOutputs(): OutputConfig[] {
   const l: OutputConfig[] = JSON.parse(localStorage.getItem(OUTPUTS_KEY) ?? "[]");
@@ -770,7 +770,6 @@ export const mock = {
           screens: loadOutputs().map((o) => ({ id: o.id, name: o.name, network: o.network, open: open.includes(o.id), waiting: false, connected: 0 })),
           phones: [{ name: "Galaxy do Pedro", role: "Operador" }],
           base_url: null,
-          stream_since_ms: null,
         };
       }
       case "server_info": return { port: null, ip: null };

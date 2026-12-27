@@ -71,6 +71,16 @@ interativos, celular) e depois a correção do que apareceu. Feito:
     abaixo); **falta conferir no aparelho** se parou.
   - `ShowCamera` continua tirando o texto do ar (regra antiga, mantida).
 
+## Transmissão e OBS removidos (27/12/2026)
+
+Pedido do usuário ("pode remover esse recurso de transmissão por enquanto"; ele não quer usar o
+OBS). Saíram a tela Transmissão e o módulo "Transmissão e OBS" de Plugins (transmissão direta por
+RTMP, letra para o OBS em `/overlay/letra`, controle do OBS, NDI), a página Transmissão das
+Configurações, o sinal de transmissão da barra de status, os avisos de transmissão no sino, o
+"Fundo transparente" e a saída "Transmissão (OBS)" de Telas e saídas e do "+" das Cenas. Em Telas
+e saídas, a parte "Transmissão" virou "Cenas". Passaram os testes do Rust, o clippy e o
+svelte-check.
+
 ## Aviso no telão removido (27/12/2026)
 
 Pedido do usuário: tirar o recurso de avisos. Saíram a faixa "AVISO" do telão (nas duas versões e

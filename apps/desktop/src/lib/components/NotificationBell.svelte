@@ -1,6 +1,6 @@
 <script lang="ts">
   // Sino do cabeçalho: abre o painel com as notificações (celulares que
-  // conectam, telas, transmissão, quedas do programa, erros). Abrir marca
+  // conectam, telas, quedas do programa, erros). Abrir marca
   // todas como lidas; as que eram novas ficam destacadas enquanto o painel
   // está aberto.
   import { onMount } from "svelte";
@@ -89,7 +89,7 @@
         <div class="empty">
           <Icon name="bell" size={26} />
           <p>Nenhuma notificação</p>
-          <small>Celulares que conectam, telas, transmissão e quedas do programa aparecem aqui.</small>
+          <small>Celulares que conectam, telas e quedas do programa aparecem aqui.</small>
         </div>
       {:else}
         <ul>

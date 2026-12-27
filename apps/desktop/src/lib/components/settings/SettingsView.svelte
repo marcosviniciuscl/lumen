@@ -15,13 +15,12 @@
   import PageMedia from "./PageMedia.svelte";
   import PageScreens from "./PageScreens.svelte";
   import PageRemote from "./PageRemote.svelte";
-  import PageStream from "./PageStream.svelte";
   import PageControls from "./PageControls.svelte";
   import PagePlugins from "./PagePlugins.svelte";
   import PageBackup from "./PageBackup.svelte";
   import PagePerf from "./PagePerf.svelte";
 
-  let { onwizard, onscreens, onstream, onplugins }: { onwizard: () => void; onscreens: () => void; onstream: () => void; onplugins: () => void } =
+  let { onwizard, onscreens, onplugins }: { onwizard: () => void; onscreens: () => void; onplugins: () => void } =
     $props();
 
   let query = $state("");
@@ -135,7 +134,6 @@
         {:else if sui.page === "media"}<PageMedia />
         {:else if sui.page === "screens"}<PageScreens {onscreens} />
         {:else if sui.page === "remote"}<PageRemote />
-        {:else if sui.page === "stream"}<PageStream {onstream} />
         {:else if sui.page === "controls"}<PageControls />
         {:else if sui.page === "plugins"}<PagePlugins {onplugins} />
         {:else if sui.page === "backup"}<PageBackup />

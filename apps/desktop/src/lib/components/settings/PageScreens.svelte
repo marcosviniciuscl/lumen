@@ -39,8 +39,8 @@
     <Row label="Telas ao mesmo tempo" hint="Telão, retornos e telas pela rede abertos juntos." changed={pc("max_outputs")}>
       <Select value={live.perf.max_outputs} onchange={(v) => tweakPerf({ max_outputs: v })} options={[1, 2, 3, 4, 6, 8].map((n) => ({ value: n, label: String(n) }))} />
     </Row>
-    <p class="muted small">Retornos do pregador e do técnico, telas pela rede (TV, outro computador) e a letra para o OBS
-      ficam em <b>Telas e saídas</b>.</p>
+    <p class="muted small">Retornos do pregador e do técnico e telas pela rede (TV, outro computador) ficam em
+      <b>Telas e saídas</b>.</p>
   </Card>
 </div>
 

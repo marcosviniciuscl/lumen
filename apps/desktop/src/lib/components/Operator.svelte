@@ -20,11 +20,9 @@
   import ScreensView from "./ScreensView.svelte";
   import ScenesView from "./ScenesView.svelte";
   import InteractiveView from "./InteractiveView.svelte";
-  import TransmissionView from "./TransmissionView.svelte";
   import PluginsView from "./PluginsView.svelte";
   import QuickSearch from "./QuickSearch.svelte";
   import { modules, type ModuleId } from "../modules.svelte";
-  import { obs } from "../obs.svelte";
   import type { LiveState } from "../api";
   import SetupWizard from "./setup/SetupWizard.svelte";
   import SettingsView from "./settings/SettingsView.svelte";
@@ -39,7 +37,7 @@
   import { isMediaItem, processMedia, repairVideoThumbs } from "../media";
   import { onMount, untrack } from "svelte";
 
-  type View = "live" | "songs" | "bible" | "media" | "scenes" | "screens" | "interactive" | "stream" | "plugins" | "settings";
+  type View = "live" | "songs" | "bible" | "media" | "scenes" | "screens" | "interactive" | "plugins" | "settings";
   // Apresentações (PowerPoint/PDF) ficam dentro da Mídia, junto de vídeos e áudios.
   type MediaTab = "videos" | "images" | "audios" | "presentations";
   let view = $state<View>("live");
@@ -108,7 +106,7 @@
   });
 
   // Itens do menu que pertencem a um módulo (Plugins pode desligar).
-  const MODULE_OF: Partial<Record<string, ModuleId>> = { scenes: "scenes", interactive: "interactive", stream: "stream" };
+  const MODULE_OF: Partial<Record<string, ModuleId>> = { scenes: "scenes", interactive: "interactive" };
   const nav: { id: View | null; icon: string; label: string }[] = [
     { id: "live", icon: "play", label: "Ao vivo" },
     { id: "songs", icon: "music", label: "Músicas" },
@@ -116,7 +114,6 @@
     { id: "media", icon: "video", label: "Mídia" },
     { id: "scenes", icon: "camera", label: "Cenas" },
     { id: "interactive", icon: "clock", label: "Interativos" },
-    { id: "stream", icon: "radio", label: "Transmissão" },
   ];
 
   function typing(e: KeyboardEvent) {
@@ -128,15 +125,6 @@
     );
   }
 
-  // Controle do OBS: reconecta ao abrir e troca a cena do OBS conforme o que vai ao ar.
-  onMount(() => obs.start());
-  let lastState: LiveState | null = null;
-  $effect(() => {
-    const st = live.state;
-    if (!st) return;
-    obs.onState(lastState, st);
-    lastState = st;
-  });
 
   // Ações dos atalhos de teclado e do controle MIDI (Configurações › Atalhos e MIDI).
   const MODES: Partial<Record<ActionId, OutputMode>> = { clear: "clear", background: "background", logo: "logo", black: "black" };
@@ -270,11 +258,9 @@
     <section class="wide"><InteractiveView /></section>
   {:else if view === "plugins"}
     <section class="wide"><PluginsView /></section>
-  {:else if view === "stream"}
-    <section class="wide"><TransmissionView /></section>
   {:else if view === "settings"}
     <section class="wide"><SettingsView onwizard={() => (forceWizard = true)} onscreens={() => (view = "screens")}
-      onstream={() => (view = "stream")} onplugins={() => (view = "plugins")} /></section>
+      onplugins={() => (view = "plugins")} /></section>
   {:else}
   <!-- Na tela Ao vivo, clicar num item do culto abre o item (openPicked). -->
   {#if showService}<ServicePanel bind:selectedId onpick={openPicked} />{/if}
@@ -294,7 +280,7 @@
   <OutputsPanel onopen={() => (view = "live")} />
   {/if}
   {#if showBar}
-    <StatusBar onscreens={() => (view = "screens")} onsettings={openSettings} onstream={() => (view = "stream")}
+    <StatusBar onscreens={() => (view = "screens")} onsettings={openSettings}
       oninteractive={() => (view = "interactive")} />
   {/if}
   <!-- Sem libmpv a música toca aqui; com ela, o programa toca (sound.rs). -->

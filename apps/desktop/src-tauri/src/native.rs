@@ -88,7 +88,7 @@ impl Native {
 
 /// Esta saída usa o renderizador nativo?
 pub fn wants_native(cfg: &OutputConfig, perf: &PerfSettings) -> bool {
-    perf.native_render && cfg.role == OutputRole::Presentation && !cfg.scenes && !cfg.transparent && !cfg.network && std::env::var("LUMEN_RENDER").as_deref() != Ok("web")
+    perf.native_render && cfg.role == OutputRole::Presentation && !cfg.scenes && !cfg.network && std::env::var("LUMEN_RENDER").as_deref() != Ok("web")
 }
 
 fn settings_for(app: &AppHandle, cfg: &OutputConfig) -> Settings {

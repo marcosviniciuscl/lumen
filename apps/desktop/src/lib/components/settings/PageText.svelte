@@ -144,8 +144,8 @@
 
     <section class="peritem">
       <h3><Icon name="star" size={18} /> Configurações por item</h3>
-      <p class="muted">Aqui ficam os padrões gerais, usados em todas as músicas, versículos e avisos — no telão, nas telas
-        pela rede e na letra do OBS.</p>
+      <p class="muted">Aqui ficam os padrões gerais, usados em todas as músicas, versículos e textos — no telão e nas
+        telas pela rede.</p>
       <p class="legend"><span class="bar"></span> = alterado do padrão</p>
     </section>
   </div>

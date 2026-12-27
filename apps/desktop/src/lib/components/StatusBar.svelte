@@ -1,5 +1,5 @@
 <script lang="ts">
-  // Barra de status embaixo da janela do operador: telões, som, celulares, transmissão, link do
+  // Barra de status embaixo da janela do operador: telões, som, celulares, link do
   // quiz, processador, bateria e hora. Ícone e pouco texto; a cor só aparece quando algo pede
   // atenção, e o balão (title) dá os detalhes. Os números vêm do `status_info` a cada 3 s, só
   // com a janela à vista. Não tem prancha no Penpot: segue as cores do design system (00).
@@ -8,14 +8,12 @@
   import { live } from "../live.svelte";
   import { sound } from "../sound.svelte";
   import { quizLink } from "../quizlink.svelte";
-  import { obs } from "../obs.svelte";
   import type { PageId } from "../settings";
   import Icon from "./Icon.svelte";
 
-  let { onscreens, onsettings, onstream, oninteractive }: {
+  let { onscreens, onsettings, oninteractive }: {
     onscreens: () => void;
     onsettings: (page: PageId) => void;
-    onstream: () => void;
     oninteractive: () => void;
   } = $props();
 
@@ -93,16 +91,6 @@
     ].join("\n"),
   );
 
-  // Transmissão: a do Lumen (com o tempo) ou a do OBS.
-  const streamSince = $derived(info?.stream_since_ms ?? null);
-  function clock(ms: number) {
-    const s = Math.max(0, Math.floor(ms / 1000));
-    const h = Math.floor(s / 3600);
-    const m = String(Math.floor((s % 3600) / 60)).padStart(h ? 2 : 1, "0");
-    const ss = String(s % 60).padStart(2, "0");
-    return h ? `${h}:${m}:${ss}` : `${m}:${ss}`;
-  }
-
   // Link público do quiz.
   const tunnel = $derived(quizLink.tunnel.state);
 
@@ -142,12 +130,6 @@
     <Icon name="phone" size={15} />
     {phones.length}
   </button>
-  {#if streamSince != null || obs.streaming}
-    <button class="sb-it sb-bad" title={streamSince != null ? "Transmitindo pelo Lumen" : "O OBS está transmitindo"} onclick={onstream}>
-      <Icon name="radio" size={15} />
-      {streamSince != null ? clock(now - streamSince) : "OBS"}
-    </button>
-  {/if}
   {#if tunnel === "on" || tunnel === "starting"}
     <button class={["sb-it", { "sb-ok": tunnel === "on" }]} title={tunnel === "on" ? `Link público do quiz ligado: ${quizLink.tunnel.url ?? ""}` : "Criando o link público do quiz…"} onclick={oninteractive}>
       <Icon name="globe" size={15} />

@@ -42,7 +42,6 @@
     layers = null,
     safeMargin = 0,
     textScale = 100,
-    transparent = false,
     interactive = null,
     textStyle = null,
     stack = null,
@@ -73,8 +72,6 @@
     safeMargin?: number;
     /** Escala do texto em %. */
     textScale?: number;
-    /** Sem papel de parede nem fundo preto (fonte Navegador do OBS). */
-    transparent?: boolean;
     /** Contagem, quiz ou sorteio por cima de tudo. */
     interactive?: Interactive | null;
     /** Estilo do texto (padrão: o de Configurações › Texto e slides). */
@@ -134,7 +131,7 @@
   );
   const verse = $derived(slide?.footer_kind === "reference");
   const ownBg = $derived(
-    showText && !slide?.image && (verse || ts.text_background_on !== false) && !transparent &&
+    showText && !slide?.image && (verse || ts.text_background_on !== false) &&
       !(mediaOnAir && above(stack, "media", "text")),
   );
   const ownBgFile = $derived(verse ? ts.bible_background : ts.text_background);
@@ -217,11 +214,11 @@
   });
 </script>
 
-<div class={["frame", { transparent }]} bind:clientWidth={width}>
+<div class="frame" bind:clientWidth={width}>
   <div class="stage" style:transform={`scale(${scale})`}>
     {#if mode !== "black"}
       <!-- nível 0 -->
-      {#if L.media && !transparent}<BgLayer background={ownBg ? textBg : wallpaper} motion={motion && videoBackground} />{/if}
+      {#if L.media}<BgLayer background={ownBg ? textBg : wallpaper} motion={motion && videoBackground} />{/if}
 
       <!-- nível 1 -->
       {#key camera}
@@ -307,7 +304,6 @@
     color: #fff;
     font-family: "Inter", system-ui, sans-serif;
   }
-  .frame.transparent, .frame.transparent .stage { background: transparent; }
   .layer { position: absolute; inset: 0; width: 100%; height: 100%; }
   .slideimg { background: #000; }
   .slideimg img { width: 100%; height: 100%; object-fit: contain; display: block; }

@@ -1,5 +1,5 @@
 // Central de notificações (o sino do cabeçalho): o que o Rust guarda
-// (src-tauri/src/notices.rs: celulares, telas, transmissão, recados do
+// (src-tauri/src/notices.rs: celulares, telas, recados do
 // launcher) e os erros que a interface mostrou. Na demonstração, só na memória.
 import { api, inTauri, onNotice, type Notice, type NoticeLevel } from "./api";
 import { live } from "./live.svelte";

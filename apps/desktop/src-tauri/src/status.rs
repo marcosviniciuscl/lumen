@@ -57,8 +57,6 @@ pub struct StatusInfo {
     phones: Vec<Phone>,
     /// Endereço para os celulares (`None` = controle pelo celular desligado).
     base_url: Option<String>,
-    /// Transmitindo desde (ms); `None` = não está transmitindo.
-    stream_since_ms: Option<u64>,
 }
 
 #[tauri::command]
@@ -91,7 +89,6 @@ pub fn status_info(app: AppHandle, sys: State<SysState>) -> StatusInfo {
         screens,
         phones,
         base_url: port.and_then(|p| crate::local_ip().map(|ip| format!("http://{ip}:{p}"))),
-        stream_since_ms: crate::stream::since(&app),
     }
 }
 

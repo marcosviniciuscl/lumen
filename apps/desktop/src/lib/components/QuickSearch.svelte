@@ -12,7 +12,7 @@
   import { dlog } from "../debug";
   import Icon from "./Icon.svelte";
 
-  export type GoTo = "live" | "songs" | "bible" | "media" | "scenes" | "interactive" | "stream" | "screens" | "plugins" | "settings";
+  export type GoTo = "live" | "songs" | "bible" | "media" | "scenes" | "interactive" | "screens" | "plugins" | "settings";
   type MediaTab = "videos" | "images" | "audios" | "presentations";
 
   let {
@@ -118,9 +118,8 @@
     { label: "Mídia › Imagens", icon: "image", view: "media", tab: "images", words: "foto" },
     { label: "Mídia › Áudios", icon: "music", view: "media", tab: "audios", words: "musica playback" },
     { label: "Mídia › Apresentações", icon: "file", view: "media", tab: "presentations", words: "powerpoint pdf slides" },
-    { label: "Cenas", icon: "camera", view: "scenes", words: "camera obs" },
+    { label: "Cenas", icon: "camera", view: "scenes", words: "camera câmera pastor" },
     { label: "Interativos", icon: "clock", view: "interactive", words: "quiz sorteio contagem" },
-    { label: "Transmissão", icon: "radio", view: "stream", words: "live youtube obs rtmp" },
     { label: "Telas e saídas", icon: "monitor", view: "screens", words: "telao projetor monitor" },
     { label: "Plugins", icon: "puzzle", view: "plugins", words: "modulos" },
     { label: "Configurações", icon: "settings", view: "settings", words: "ajustes" },

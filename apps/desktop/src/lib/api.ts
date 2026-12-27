@@ -249,7 +249,7 @@ export type LiveState = {
   cameras: Camera[];
   /** Câmera no ar (nível 1, no lugar da foto/vídeo). */
   live_camera: string | null;
-  /** Cena das saídas de transmissão. */
+  /** Cenas das saídas que seguem as cenas. */
   scene_set: SceneSet;
   buses: Bus[];
   interactive: Interactive;
@@ -294,10 +294,8 @@ export type OutputConfig = {
   text_scale: number;
   /** Tela pela rede (TV, celular, outro computador abre no navegador). */
   network: boolean;
-  /** Segue as cenas (saída de transmissão). */
+  /** Segue as cenas (tela Cenas). */
   scenes: boolean;
-  /** Fundo transparente (fonte Navegador do OBS). */
-  transparent: boolean;
 };
 export type PairedDevice = { token: string; name: string; paired_ms: number; last_ms: number; role?: Role | null };
 export type Pairing = { pin: string; require: boolean; devices: PairedDevice[] };
@@ -316,7 +314,6 @@ export type StatusInfo = {
   /** Endereço para os celulares (`null` = controle pelo celular desligado). */
   base_url: string | null;
   /** Transmitindo desde (ms). */
-  stream_since_ms: number | null;
 };
 export type SystemStats = {
   cpu: number;
@@ -464,12 +461,6 @@ export const api = {
   listPresentations: (query: string) => invoke<Presentation[]>("list_presentations", { query }),
   renamePresentation: (id: number, title: string) => invoke<void>("rename_presentation", { id, title }),
   deletePresentation: (id: number) => invoke<void>("delete_presentation", { id }),
-  audioInputs: () => invoke<{ id: string; name: string; default: boolean }[]>("audio_inputs"),
-  streamStart: (cfg: { url: string; key: string; monitor: number; audio: string | null; bitrate: number }) =>
-    invoke<void>("stream_start", { cfg }),
-  streamStop: () => invoke<void>("stream_stop"),
-  streamStatus: () => invoke<{ running: boolean; since_ms: number | null; error: string | null }>("stream_status"),
-  ndiRuntime: () => invoke<boolean>("ndi_runtime"),
   quizLink: () => invoke<{ url: string | null; qr: string | null }>("quiz_link"),
   /** Liga ou desliga o link público do quiz (túnel da Cloudflare). */
   quizTunnel: (on: boolean) => invoke<TunnelStatus>("quiz_tunnel", { on }),

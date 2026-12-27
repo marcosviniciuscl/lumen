@@ -509,7 +509,6 @@ impl Output {
         let media_on_air = l.media && normalish && (st.live_camera.is_some() || (visual.is_some() && !ended));
         let verse = slide.as_ref().is_some_and(|s| s.footer_kind == FooterKind::Reference);
         let own_bg = show_text
-            && !cfg.transparent
             && slide.as_ref().is_some_and(|s| s.image.is_none())
             && (verse || self.set.text.text_background_on)
             && !(media_on_air && st.above(Layer::Media, Layer::Text));
@@ -522,7 +521,7 @@ impl Output {
         let mut wall_end = 0;
         if mode != OutputMode::Black {
             // papel de parede
-            if l.media && !cfg.transparent {
+            if l.media {
                 let bg = if own_bg { text_background(&self.set.text, verse) } else { st.wallpaper.clone() };
                 self.wallpaper(&bg, &mut draws, &mut used_images, &mut wake, phys);
             }

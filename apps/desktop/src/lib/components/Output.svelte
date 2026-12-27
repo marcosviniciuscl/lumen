@@ -51,13 +51,6 @@
     api.closeScreen(id).catch(() => window.close());
   }
 
-  // Fundo transparente (OBS): a página inteira sem cor.
-  $effect(() => {
-    const t = !!cfg?.transparent && role === "presentation";
-    document.documentElement.style.background = t ? "transparent" : "";
-    document.body.style.background = t ? "transparent" : "";
-  });
-
   onMount(() => {
     showHint();
     return () => clearTimeout(timer);
@@ -70,7 +63,7 @@
   onmousemove={showHint} />
 
 <!-- svelte-ignore a11y_click_events_have_key_events, a11y_no_noninteractive_element_interactions -->
-<main class={{ "hide-cursor": !hint, transparent: !!cfg?.transparent && role === "presentation" }} ondblclick={() => role !== "technical" && exit()}
+<main class={{ "hide-cursor": !hint }} ondblclick={() => role !== "technical" && exit()}
   onclick={() => inNet && !full && fullscreen()}>
   {#if live.state && role === "preacher"}
     <div class="fit"><PreacherView textScale={cfg?.text_scale} /></div>
@@ -101,7 +94,6 @@
     position: relative;
   }
   main.hide-cursor { cursor: none; }
-  main.transparent { background: transparent; }
   .fit { width: min(100vw, calc(100vh * 16 / 9)); }
   .exit {
     position: absolute;

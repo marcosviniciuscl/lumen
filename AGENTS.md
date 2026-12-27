@@ -1,7 +1,7 @@
 # AGENTS.md: guia para agentes (e pessoas) que trabalham no Lumen
 
-O Lumen é um programa de apresentação para igrejas (letras, Bíblia, vídeos, telões, cenas de
-transmissão), parecido com o Holyrics. Tem o programa do computador e um app Android que serve de
+O Lumen é um programa de apresentação para igrejas (letras, Bíblia, vídeos, telões, cenas com
+câmera), parecido com o Holyrics. Tem o programa do computador e um app Android que serve de
 controle remoto e de tela extra. O repositório é público, com licença MIT:
 https://github.com/marcosviniciuscl/lumen
 
@@ -68,7 +68,7 @@ https://github.com/marcosviniciuscl/lumen
 crates/lumen-core/      Núcleo em Rust: estado ao vivo, comandos, banco SQLite, Bíblia, músicas,
                         cenas, interativos, pareamento, perfis de desempenho
 crates/lumen-server/    Servidor HTTP/WebSocket (axum), porta 7070: app Android, telas pela rede,
-                        overlay do OBS, página de votação do quiz
+                        página de votação do quiz
   examples/demo.rs      Servidor de demonstração sem interface (para testar o Android)
 crates/lumen-render/    Renderizador nativo dos telões HDMI (prancha 12): wgpu compõe as camadas,
                         libmpv toca os vídeos (carregada em tempo de execução, sem nada na compilação)
@@ -210,22 +210,21 @@ scripts/versao.sh       Muda a versão em todos os arquivos (`correcao`, `novida
   segue o celular; nome e ajustes do operador ficam. `Config::on_outputs` avisa o programa (evento
   `outputs`). O celular nunca mexe numa tela que não começa com `cel-`.
 - Porta e mDNS vêm de `general.network` (mudou, o programa reinicia o servidor).
-- Qualquer outro caminho serve a interface web (fallback `index.html`). Por isso `/overlay/letra`
-  e `#/output/<id>` funcionam pelo navegador.
+- Qualquer outro caminho serve a interface web (fallback `index.html`). Por isso `#/output/<id>`
+  funciona pelo navegador.
 - O servidor fica sempre ligado. Com o controle pelo celular desligado, só atende este computador.
 
 ### Programa do computador (`apps/desktop`)
 
 - `src/lib/api.ts`: único ponto de contato com o "backend". Tem três modos:
   - **`inTauri`**: dentro do app, chama os comandos Tauri;
-  - **`inNet`**: interface servida pela porta 7070 e aberta num navegador (TV, outro PC, OBS);
+  - **`inNet`**: interface servida pela porta 7070 e aberta num navegador (TV, outro PC);
   - **demonstração**: `npm run dev` num navegador comum. Usa `mock.ts`, que **reproduz a lógica do
     núcleo** em TypeScript (`applySceneCommand`, `runAutos`, `fillSlots` em `scenes.ts`;
     `applyInteractive` em `interactive.ts`). Ao mudar um comando no Rust, atualize o mock.
 - Roteamento em `App.svelte`:
   - `#/output` e `#/output/<id>`: telas de saída;
   - `#/identify/<n>`: identificar monitor;
-  - `/overlay/letra`: letra para o OBS;
   - qualquer outro: o operador (`Operator.svelte`).
 - Telas principais (`src/lib/components`):
 
@@ -240,7 +239,6 @@ scripts/versao.sh       Muda a versão em todos os arquivos (`correcao`, `novida
   | `PresentationsView`, `ImportView` | Mídia › Apresentações: lista e painel de importar | 09 |
   | `ScenesView`, `SceneEditor` | cenas; "Adicionar fonte" abre os tipos e a janela de configurar (`AddSource`); `AudioMixer` embaixo (vídeo, música e páginas) | 14, 15 |
   | `InteractiveView` | interativos, **uma coisa por vez** (pedido do usuário; a prancha mostra tudo junto): os três cartões à esquerda, as opções do escolhido no meio, a prévia à direita (no quiz, também QR e link público); abre no que está no telão, senão nenhum escolhido (o quiz fica em `QuizPanel`: 10 modelos e o banco de 160 perguntas de `src/lib/quizbank.ts`, quiz rápido sorteado, Manual/Automático, sala de espera) | 10 (a sala de espera não tem prancha; segue o estilo da 10) |
-  | `TransmissionView` | transmissão | 08 |
   | `PluginsView` | plugins | 04 |
   | `ScreensView` | telas e saídas | — |
   | `settings/SettingsView` | Configurações: barra lateral, busca, gravação automática; uma `Page*.svelte` por página | 13a, 13b, 13c |
@@ -255,7 +253,7 @@ scripts/versao.sh       Muda a versão em todos os arquivos (`correcao`, `novida
 - **Barra de status** embaixo do operador (`StatusBar.svelte`; `general.status_bar`, ligada por
   padrão; não tem prancha, segue o design system): telões abertos (laranja = esperando o
   projetor, `monitors::waiting`), som (aparelho ou "Mudo"; clique liga e desliga o mudo da mídia
-  no ar), celulares conectados, transmissão (Lumen ou OBS) e link do quiz só quando ligados,
+  no ar), celulares conectados, link do quiz só quando ligado,
   processador, bateria (só notebook) e hora. Detalhes no balão (`title`). Tudo vem de um comando
   só, `status_info` (`src-tauri/src/status.rs`), a cada 3 s com a janela à vista; os toasts e
   pedidos de aprovação sobem para não cobrir a barra.
@@ -318,8 +316,7 @@ scripts/versao.sh       Muda a versão em todos os arquivos (`correcao`, `novida
     tela pela rede): avisa uma vez e só avisa a saída se não voltar em 20 s; o vai e vem de novo em
     até 10 min vai só para o sino, sem o balão (`Presence::arrive`/`leave`). Hoje avisam: celular
     que conecta, sai, pareia ou erra o PIN (`lumen_server::NetEvent`, pelo `Config::on_event`),
-    tela pela rede, mídia e apresentação vindas do celular, telão que abriu na versão web,
-    transmissão (começou, encerrou, caiu: `stream.rs` confere sozinho a cada 2 s), os erros que a
+    tela pela rede, mídia e apresentação vindas do celular, telão que abriu na versão web, os erros que a
     interface mostra (`live.showError`) e os recados do launcher. Evento novo importante: chame
     `notices::add` (Rust) ou `notices.record` (interface);
   - `launch.rs`, `launcher_link.rs` e `bin/lumen-launcher/` (`main.rs` vigia, `install.rs`
@@ -437,12 +434,10 @@ scripts/versao.sh       Muda a versão em todos os arquivos (`correcao`, `novida
   - `hardware.rs`: detecção de placa de vídeo;
   - `status.rs`: o retrato da barra de status (`status_info`): estatísticas do sistema
     (`screens::stats`, as mesmas do retorno técnico), telões, celulares conectados (contados
-    pelos `NetEvent::DeviceIn`/`DeviceOut` em `net_notice`), endereço e transmissão
-    (`stream::since`, sem pegar o erro que é da tela Transmissão);
+    pelos `NetEvent::DeviceIn`/`DeviceOut` em `net_notice`) e endereço;
   - `battery.rs`: bateria do notebook (`/sys/class/power_supply` no Linux, sem contar mouse e
     teclado sem fio; `GetSystemPowerStatus` no Windows);
   - `present.rs`: comandos das apresentações (a conversão fica em `lumen_core::present`);
-  - `stream.rs`: transmissão RTMP direta via ffmpeg, entradas de áudio e detecção do NDI;
   - `tunnel.rs`: **link público do quiz** (botão em Interativos). Abre o `cloudflared tunnel --url`
     (túnel rápido da Cloudflare, grátis, sem conta; endereço `https://…trycloudflare.com` novo a
     cada vez) apontando para a porta só do quiz. Com `general.quiz_public` (padrão), "Começar quiz"
@@ -465,7 +460,6 @@ scripts/versao.sh       Muda a versão em todos os arquivos (`correcao`, `novida
   - `native.rs`: telões nativos. Uma thread do winit para todas as janelas (só pode haver um
     `EventLoop` por processo) e uma thread de desenho por telão, no ritmo da tela. Esc ou duplo
     clique fecham; se o nativo falhar, `screens::show` abre a versão web.
-- O controle do OBS (obs-websocket 5) roda no front: `src/lib/obs.svelte.ts`.
 - `modules.svelte.ts`: módulos ligáveis na tela Plugins (desligado = some do menu).
 - Configurações:
   - `src/lib/settings.ts`: padrões (`DEFAULT_*`), `normalizeGeneral` (completa configurações antigas),
@@ -662,7 +656,7 @@ dependências, HTTP na rede local, um recurso sem uso). Não crie avisos novos.
 
 ## Dependências externas (em tempo de execução)
 
-- **ffmpeg:** câmeras do computador e transmissão RTMP. Vai dentro do AppImage (`tools.rs`). Pode ser trocado pela variável `LUMEN_FFMPEG`.
+- **ffmpeg:** câmeras do computador. Vai dentro do AppImage (`tools.rs`). Pode ser trocado pela variável `LUMEN_FFMPEG`.
 - **poppler-utils** (`pdftoppm`, `pdftotext`): apresentações em PDF. Vai dentro do AppImage.
 - **LibreOffice** (`libreoffice-impress`): só para importar PowerPoint (.pptx, .ppt, .odp), no
   computador e o enviado pelo celular. Não vai junto (grande demais): sem ele, só essa importação
@@ -672,7 +666,6 @@ dependências, HTTP na rede local, um recurso sem uso). Não crie avisos novos.
   Sem ela, o telão usa a versão web. É GPL: os pacotes que a levam seguem a GPL (o código é MIT).
 - **GStreamer** (`gstreamer1.0-plugins-good`, `-bad`, `-libav`): vídeo na WebView no Linux (versão web
   dos telões). Os plugins vão dentro do AppImage.
-- **NDI Runtime:** só é detectado. O envio NDI ainda não existe.
 - **Electron** (navegador embutido): vem dentro dos pacotes (`scripts/vendor-electron.sh`, que o
   workflow roda). Sem ele o programa funciona e a parte Navegador avisa que não veio junto.
 - **cloudflared** (link público do quiz, Apache 2.0, ~40 MB): vem dentro dos pacotes
@@ -773,12 +766,12 @@ dependências, HTTP na rede local, um recurso sem uso). Não crie avisos novos.
   `lumen::comando` (cada comando, tempo e resumo do estado), `lumen::rede` (celulares e telas: quem
   conectou, cada comando e o que o porteiro decidiu), `lumen::telao`, `lumen::video` (libmpv),
   `lumen::camera` (também a captura de tela), `lumen::navegador` (o Electron: abrir, páginas,
-  o que ele escreve), `lumen::transmissao`, `lumen::config` (o que mudou nas configurações),
+  o que ele escreve), `lumen::config` (o que mudou nas configurações),
   `lumen::som` (aparelhos encontrados, quem toca o som do vídeo e cada som do quiz),
   `lumen::bandeja`, `lumen::tela` (vindo da interface), `lumen::relatorio` e `lumen::falha`
   (o programa travou: o panic vai ao log com o backtrace).
 - Texto caro de montar: confira antes com `tracing::enabled!(target: "...", tracing::Level::DEBUG)`.
-- Nunca anote segredos: a chave da transmissão vira "(chave escondida)"; configurações passam por
+- Nunca anote segredos: configurações passam por
   `debug::redact`/`debug::changes`.
 - Na interface, `src/lib/debug.ts`: `dlog()` só anota com o modo ligado (teclas, MIDI, busca, telas,
   chamadas que falharam); `elog()` e os erros do JavaScript vão sempre. Na demonstração, só o console.
@@ -804,7 +797,7 @@ dependências, HTTP na rede local, um recurso sem uso). Não crie avisos novos.
 - 05: Telas e saídas.
 - 06: retorno técnico (tela Wi-Fi/HDMI).
 - 07: retorno do pregador.
-- 08: Transmissão (OBS e NDI).
+- 08: Transmissão (OBS e NDI). A tela saiu do programa (veja "O que ainda não existe").
 - 09: Importar PowerPoint/PDF.
 - 10: Interativos (quiz, sorteio, contagem).
 - 11a a 11m: app Android:
@@ -825,6 +818,11 @@ Abra o PNG correspondente antes de mexer numa tela.
 
 ## O que ainda não existe (não finja que existe)
 
+- **Transmissão e OBS**: saíram a pedido do usuário (27/12/2026): a tela Transmissão (módulo
+  "Transmissão e OBS"), a transmissão direta por RTMP (`stream.rs`), a letra para o OBS
+  (`/overlay/letra`), o controle do OBS (obs-websocket), o "Fundo transparente" das telas
+  (`OutputConfig.transparent`) e a saída "Transmissão (OBS)". Voltam pelo histórico do git
+  (commit "Tira a transmissão e o OBS"). Configurações antigas com `transparent` abrem (ignorado).
 - **Aviso no telão** (a faixa "AVISO" no rodapé, `ShowAlert`/`HideAlert`): saiu a pedido do
   usuário (27/12/2026), junto com o item "Avisos" do menu. Volta pelo histórico do git
   (commit "Tira o aviso do telão"). Estados antigos com `alert` continuam abrindo (o campo é

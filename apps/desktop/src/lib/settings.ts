@@ -145,7 +145,6 @@ export type PageId =
   | "media"
   | "screens"
   | "remote"
-  | "stream"
   | "controls"
   | "plugins"
   | "backup"
@@ -168,7 +167,6 @@ export const PAGES: { group: string; items: { id: PageId; label: string; icon: s
     items: [
       { id: "screens", label: "Telas e saídas", icon: "monitor" },
       { id: "remote", label: "Controle remoto", icon: "phone" },
-      { id: "stream", label: "Transmissão", icon: "radio" },
     ],
   },
   {
@@ -238,7 +236,6 @@ export const SEARCH: { page: PageId; label: string; words?: string }[] = [
   { page: "remote", label: "Exigir PIN para novos aparelhos", words: "código parear" },
   { page: "remote", label: "Função padrão para novos aparelhos", words: "músico pregador operador" },
   { page: "remote", label: "Aparelhos e funções", words: "celular tablet" },
-  { page: "stream", label: "Controle do OBS", words: "obs websocket transmissão" },
   { page: "controls", label: "Atalhos de teclado", words: "teclas f1 f4" },
   { page: "controls", label: "Controle MIDI", words: "pedaleira teclado pedal" },
   { page: "plugins", label: "Módulos ligados", words: "cenas interativos importar" },
