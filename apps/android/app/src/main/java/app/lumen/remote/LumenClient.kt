@@ -47,6 +47,10 @@ class LumenClient(
     private val tokens: (Host) -> List<String> = { emptyList() },
     /** O computador aceitou este aparelho: quem ele é e a autorização que valeu (nulo = não pede). */
     private val onAuthorized: (Host, String?) -> Unit = { _, _ -> },
+    /** Função deste aparelho da última vez (até o computador dizer a de agora). */
+    lastRole: String? = null,
+    /** O computador disse a função (ao conectar e quando ela muda lá). */
+    private val onRole: (String?) -> Unit = {},
 ) {
     enum class Status { Connecting, Online, Offline }
 
@@ -84,8 +88,8 @@ class LumenClient(
     /** Avisos do computador que não são erro (ex.: "Enviado. Vai ao ar quando o computador aprovar."). */
     private val _notices = MutableStateFlow<String?>(null)
     val notices: StateFlow<String?> = _notices.asStateFlow()
-    /** Função deste aparelho, definida no computador (admin, operator, musician, preacher, display). */
-    private val _role = MutableStateFlow<String?>(null)
+    /** Função deste aparelho, definida no computador (admin, operator, musician, preacher, display, camera). */
+    private val _role = MutableStateFlow(lastRole)
     val role: StateFlow<String?> = _role.asStateFlow()
 
     private val _rtt = MutableStateFlow<Long?>(null)
@@ -262,6 +266,7 @@ class LumenClient(
                 }
                 _needsPin.value = required && !paired
                 _role.value = msg["role"]?.jsonPrimitive?.contentOrNull
+                onRole(_role.value)
             }
             "notice" -> _notices.value = msg["text"]?.jsonPrimitive?.content
             "paired" -> {
@@ -284,12 +289,14 @@ class LumenClient(
     }
 
     /** Manda o código mostrado no computador. */
-    fun pair(pin: String, deviceName: String) {
+    /** [camera]: entra como "Só câmera" (celular emprestado); mais acesso, só pelo computador. */
+    fun pair(pin: String, deviceName: String, camera: Boolean = false) {
         _pairError.value = null
         val ok = ws?.send(buildJsonObject {
             put("type", "pair")
             put("pin", pin)
             put("name", deviceName)
+            if (camera) put("camera", true)
         }.toString()) == true
         if (!ok) _pairError.value = "Sem conexão com o Lumen"
     }

@@ -38,6 +38,37 @@ class ModelTest {
     }
 
     @Test
+    fun eachRoleSeesOnlyWhatIsItsOwn() {
+        val full = listOf(Tab.Live, Tab.Bible, Tab.Scenes, Tab.Media, Tab.More)
+        for (role in listOf("admin", "operator", null)) assertEquals("$role", full, tabsFor(accessOf(role), scenes = true))
+        assertEquals(full - Tab.Scenes, tabsFor(accessOf("operator"), scenes = false))
+        assertEquals(listOf(Tab.Live, Tab.Songs, Tab.More), tabsFor(accessOf("musician"), scenes = true))
+        assertEquals(listOf(Tab.Preach, Tab.Bible, Tab.More), tabsFor(accessOf("preacher"), scenes = true))
+        assertEquals("Só câmera", roleLabel("camera"))
+    }
+
+    @Test
+    fun modeFollowsTheRoleAndStaysUntilThePersonLeaves() {
+        fun mode(role: String?, chosen: Mode) = modeFor(accessOf(role), chosen)
+        for (chosen in Mode.entries) {
+            // Só câmera e só tela: não importa o que estava escolhido.
+            assertEquals(Mode.Camera, mode("camera", chosen))
+            assertEquals(Mode.Screen, mode("display", chosen))
+            assertEquals(Mode.Control, mode("musician", chosen))
+            // Operador (e antes de o computador dizer a função): vale o escolhido, que fica.
+            for (role in listOf("operator", "admin", null)) {
+                assertEquals(chosen, mode(role, chosen))
+                assertTrue(keepsMode(accessOf(role), chosen))
+            }
+        }
+        assertEquals(Mode.Screen, mode("preacher", Mode.Screen))
+        assertEquals(Mode.Control, mode("preacher", Mode.Camera))
+        assertTrue(keepsMode(Access.Preacher, Mode.Screen))
+        // A função trocada esquece a câmera: devolvida, o celular volta para o controle.
+        for (role in listOf("camera", "display", "musician", "preacher")) assertFalse(role, keepsMode(accessOf(role), Mode.Camera))
+    }
+
+    @Test
     fun scenePhotoSurvivesTheQuickAdjust() {
         // Como o Rust manda a camada (números com ponto) e o que volta ao salvar.
         val json = """{"id":"s","name":"S","layers":[

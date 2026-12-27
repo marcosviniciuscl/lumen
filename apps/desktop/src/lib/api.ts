@@ -105,7 +105,7 @@ export type TextStyle = {
   /** Imagem atrás das músicas e textos (arquivo da mídia); null = fundo preto liso. */
   text_background: string | null;
 };
-export type Role = "admin" | "operator" | "musician" | "preacher" | "display";
+export type Role = "admin" | "operator" | "musician" | "preacher" | "display" | "camera";
 export type RemoteSettings = {
   allow_upload: boolean;
   control_others: boolean;

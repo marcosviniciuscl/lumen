@@ -4,16 +4,20 @@ import android.app.Application
 import android.os.Bundle
 import androidx.activity.ComponentActivity
 import androidx.activity.compose.setContent
+import androidx.compose.foundation.layout.Box
 import androidx.compose.foundation.layout.fillMaxSize
+import androidx.compose.foundation.layout.safeDrawingPadding
 import androidx.compose.material3.Surface
 import androidx.compose.runtime.Composable
 import androidx.compose.runtime.DisposableEffect
+import androidx.compose.runtime.LaunchedEffect
 import androidx.compose.runtime.getValue
 import androidx.compose.runtime.key
 import androidx.compose.runtime.mutableStateOf
-import androidx.compose.runtime.saveable.rememberSaveable
+import androidx.compose.runtime.remember
 import androidx.compose.runtime.setValue
 import androidx.compose.ui.Modifier
+import androidx.compose.ui.platform.LocalContext
 import androidx.lifecycle.AndroidViewModel
 import androidx.lifecycle.Lifecycle
 import androidx.lifecycle.LifecycleEventObserver
@@ -86,7 +90,13 @@ class AppModel(app: Application) : AndroidViewModel(app) {
     private fun open(h: Host, token: String? = null) {
         _client.value?.close()
         val app = getApplication<Application>()
-        val c = LumenClient(h, { (listOfNotNull(token) + Saved.tokens(app, it)).distinct() }) { computer, t -> Saved.authorized(app, computer, t) }
+        val c = LumenClient(
+            h,
+            tokens = { (listOfNotNull(token) + Saved.tokens(app, it)).distinct() },
+            onAuthorized = { computer, t -> Saved.authorized(app, computer, t) },
+            lastRole = Saved.role(app),
+            onRole = { Saved.setRole(app, it) },
+        )
         _client.value = c
         c.connect()
         search?.cancel()
@@ -136,32 +146,52 @@ class AppModel(app: Application) : AndroidViewModel(app) {
 
 @Composable
 fun App(vm: AppModel = viewModel()) {
+    val ctx = LocalContext.current
     val client by vm.client.collectAsStateWithLifecycle()
-    // Tela escolhida para "usar o celular como tela" (id da saída).
-    var screen by rememberSaveable { mutableStateOf<String?>(null) }
-    var camera by rememberSaveable { mutableStateOf(false) }
+    // Câmera ou tela: escolhido em Mais, fica até a pessoa sair pelo botão da própria tela, mesmo
+    // fechando o app (pedido do usuário).
+    var chosen by remember { mutableStateOf(Saved.mode(ctx)) }
+    val choose = { m: Mode ->
+        chosen = m
+        Saved.setMode(ctx, m)
+    }
     val c = client
+    // Conexão nova (o computador mudou de IP): a tela recomeça com ela.
+    key(c) {
+        if (c == null) ConnectScreen(onConnect = vm::connect)
+        else Connected(c, chosen, choose, onDisconnect = vm::disconnect)
+    }
+}
+
+/** O app ligado a um computador: a função do aparelho diz o que aparece, e muda na hora. */
+@Composable
+private fun Connected(client: LumenClient, chosen: Mode, choose: (Mode) -> Unit, onDisconnect: () -> Unit) {
+    val role by client.role.collectAsStateWithLifecycle()
+    val needsPin by client.needsPin.collectAsStateWithLifecycle()
+    val access = accessOf(role)
+    val mode = modeFor(access, chosen)
+    LaunchedEffect(role, chosen) { if (role != null && !keepsMode(access, chosen)) choose(Mode.Control) }
+
     // Em segundo plano o app desconecta (menos como tela ou câmera, que seguem trabalhando).
     val owner = LocalLifecycleOwner.current
-    val working = screen != null || camera
-    DisposableEffect(c, owner, working) {
+    val working = !needsPin && mode != Mode.Control
+    DisposableEffect(owner, working) {
         val obs = LifecycleEventObserver { _, e ->
             when (e) {
-                Lifecycle.Event.ON_STOP -> if (!working) c?.pauseSoon()
-                Lifecycle.Event.ON_START -> c?.resume()
+                Lifecycle.Event.ON_STOP -> if (!working) client.pauseSoon()
+                Lifecycle.Event.ON_START -> client.resume()
                 else -> {}
             }
         }
         owner.lifecycle.addObserver(obs)
         onDispose { owner.lifecycle.removeObserver(obs) }
     }
-    // Conexão nova (o computador mudou de IP): a tela recomeça com ela.
-    key(c) {
-        when {
-            c == null -> ConnectScreen(onConnect = vm::connect)
-            screen != null -> ScreenMode(c, screen!!, onExit = { screen = null })
-            camera -> CameraMode(c, onExit = { camera = false })
-            else -> ControlScreen(c, onDisconnect = vm::disconnect, onUseAsScreen = { screen = it }, onCamera = { camera = true })
+    when {
+        needsPin -> Box(Modifier.fillMaxSize().safeDrawingPadding()) {
+            PairScreen(client, onDisconnect) { camera -> choose(if (camera) Mode.Camera else Mode.Control) }
         }
+        mode == Mode.Camera -> CameraMode(client, locked = access == Access.Camera, onExit = { choose(Mode.Control) }, onDisconnect)
+        mode == Mode.Screen -> OwnScreen(client, access, onExit = { choose(Mode.Control) }, onDisconnect)
+        else -> ControlScreen(client, access, onDisconnect, onUse = choose)
     }
 }

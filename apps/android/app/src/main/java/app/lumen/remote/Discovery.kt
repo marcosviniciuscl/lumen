@@ -104,8 +104,18 @@ object Saved {
 
     fun forget(c: Context) {
         // Esquece só o último computador; as autorizações ficam.
-        prefs(c).edit().remove("name").remove("address").remove("port").remove("id").apply()
+        prefs(c).edit().remove("name").remove("address").remove("port").remove("id").remove("role").apply()
     }
+
+    /** Função que o computador deu a este celular: o app já abre no lugar certo, antes de conectar. */
+    fun role(c: Context): String? = prefs(c).getString("role", null)
+
+    fun setRole(c: Context, role: String?) = prefs(c).edit().putString("role", role).apply()
+
+    /** Modo escolhido (câmera, tela): fechar o app não sai dele. */
+    fun mode(c: Context): Mode = Mode.entries.firstOrNull { it.name == prefs(c).getString("mode", null) } ?: Mode.Control
+
+    fun setMode(c: Context, mode: Mode) = prefs(c).edit().putString("mode", mode.name).apply()
 
     /** "192.168.0.10" ou "192.168.0.10:7070" → Host. */
     fun parse(text: String): Host? {

@@ -8,8 +8,10 @@ import androidx.compose.foundation.layout.padding
 import androidx.compose.material.icons.Icons
 import androidx.compose.material.icons.automirrored.outlined.MenuBook
 import androidx.compose.material.icons.outlined.Image
+import androidx.compose.material.icons.outlined.MusicNote
 import androidx.compose.material.icons.outlined.PlayArrow
 import androidx.compose.material.icons.outlined.Settings
+import androidx.compose.material.icons.outlined.Timer
 import androidx.compose.material.icons.outlined.Videocam
 import androidx.compose.material3.CircularProgressIndicator
 import androidx.compose.material3.Icon
@@ -24,6 +26,7 @@ import androidx.compose.material3.TextButton
 import androidx.compose.runtime.Composable
 import androidx.compose.runtime.LaunchedEffect
 import androidx.compose.runtime.getValue
+import androidx.compose.runtime.key
 import androidx.compose.runtime.mutableStateOf
 import androidx.compose.runtime.remember
 import androidx.compose.runtime.saveable.rememberSaveable
@@ -37,30 +40,38 @@ import androidx.compose.ui.unit.dp
 import androidx.compose.ui.unit.sp
 import androidx.lifecycle.compose.collectAsStateWithLifecycle
 
-private enum class Tab(val label: String, val icon: ImageVector) {
+enum class Tab(val label: String, val icon: ImageVector) {
     Live("Ao vivo", Icons.Outlined.PlayArrow),
+    Songs("Músicas", Icons.Outlined.MusicNote),
+    Preach("Pregação", Icons.Outlined.Timer),
     Bible("Bíblia", Icons.AutoMirrored.Outlined.MenuBook),
     Scenes("Cenas", Icons.Outlined.Videocam),
     Media("Mídia", Icons.Outlined.Image),
     More("Mais", Icons.Outlined.Settings),
 }
 
+/** As abas de cada função. Cenas só aparece com algum telão seguindo as cenas (prancha 11l). */
+fun tabsFor(access: Access, scenes: Boolean): List<Tab> = when (access) {
+    Access.Musician -> listOf(Tab.Live, Tab.Songs, Tab.More)
+    Access.Preacher -> listOf(Tab.Preach, Tab.Bible, Tab.More)
+    else -> listOfNotNull(Tab.Live, Tab.Bible, Tab.Scenes.takeIf { scenes }, Tab.Media, Tab.More)
+}
+
 /**
  * Telas do app conectado (prancha 11b–11e): cada aba tem o próprio título, sem barra no topo.
  * A Bíblia fica sempre na barra, no lugar do Culto (pedido do usuário; as pranchas mostram o
- * Culto), que abre pelo Mais.
+ * Culto), que abre pelo Mais. A função do aparelho ([access]) diz que abas existem.
  */
 @Composable
-fun ControlScreen(client: LumenClient, onDisconnect: () -> Unit, onUseAsScreen: (String) -> Unit, onCamera: () -> Unit) {
+fun ControlScreen(client: LumenClient, access: Access, onDisconnect: () -> Unit, onUse: (Mode) -> Unit) {
     val state by client.state.collectAsStateWithLifecycle()
     val error by client.errors.collectAsStateWithLifecycle()
     val notice by client.notices.collectAsStateWithLifecycle()
-    val needsPin by client.needsPin.collectAsStateWithLifecycle()
-    var tab by rememberSaveable { mutableStateOf(Tab.Live) }
+    var picked by rememberSaveable { mutableStateOf(Tab.Live) }
     val outputs by client.outputs.collectAsStateWithLifecycle()
-    // A aba Cenas só aparece com algum telão seguindo as cenas (prancha 11l).
-    val scenes = outputs.any { it.scenes }
-    val tabs = Tab.entries.filter { scenes || it != Tab.Scenes }
+    val tabs = tabsFor(access, scenes = outputs.any { it.scenes })
+    // A aba aberta sumiu (função trocada no computador): vai para a primeira.
+    val tab = if (picked in tabs) picked else tabs.first()
     var serviceOpen by rememberSaveable { mutableStateOf(false) }
     // O que a aba Bíblia mostrava: trocar de aba e voltar não sai de onde estava.
     val bible = remember { BibleUi() }
@@ -86,7 +97,7 @@ fun ControlScreen(client: LumenClient, onDisconnect: () -> Unit, onUseAsScreen: 
                 tabs.forEach { t ->
                     NavigationBarItem(
                         selected = tab == t,
-                        onClick = { tab = t; serviceOpen = false },
+                        onClick = { picked = t; serviceOpen = false },
                         icon = { Icon(t.icon, null) },
                         label = { Text(t.label, fontSize = 12.sp, fontWeight = if (tab == t) FontWeight.Bold else FontWeight.Normal) },
                         colors = NavigationBarItemDefaults.colors(
@@ -103,22 +114,22 @@ fun ControlScreen(client: LumenClient, onDisconnect: () -> Unit, onUseAsScreen: 
             UpdateBanner(client)
             Box(Modifier.fillMaxSize()) {
                 val s = state
-                if (needsPin) {
-                    PairScreen(client, onDisconnect)
-                } else if (s == null) {
+                // Função trocada: o que estava aberto (janelas, páginas) não continua.
+                if (s == null) {
                     Waiting(client, onDisconnect, Modifier.align(Alignment.Center))
-                } else if (serviceOpen) {
-                    androidx.activity.compose.BackHandler { serviceOpen = false }
-                    ServiceTab(client, s)
-                } else when (if (tab in tabs) tab else Tab.Live) {
-                    Tab.Live -> LiveTab(client, s)
-                    Tab.Bible -> BibleTab(client, bible)
-                    Tab.Scenes -> ScenesTab(client, s)
-                    Tab.Media -> MediaTab(client)
-                    Tab.More -> MoreTab(
-                        client, s, onUseAsScreen = onUseAsScreen, onCamera = onCamera, onDisconnect = onDisconnect,
-                        onService = { serviceOpen = true },
-                    )
+                } else key(access) {
+                    if (serviceOpen && access == Access.Full) {
+                        androidx.activity.compose.BackHandler { serviceOpen = false }
+                        ServiceTab(client, s)
+                    } else when (tab) {
+                        Tab.Live -> LiveTab(client, s, access)
+                        Tab.Songs -> SongsTab(client, s)
+                        Tab.Preach -> PreachTab(client, s)
+                        Tab.Bible -> BibleTab(client, bible, access)
+                        Tab.Scenes -> ScenesTab(client, s)
+                        Tab.Media -> MediaTab(client)
+                        Tab.More -> MoreTab(client, s, access, onUse = onUse, onDisconnect = onDisconnect, onService = { serviceOpen = true })
+                    }
                 }
             }
         }
@@ -130,7 +141,7 @@ fun ControlScreen(client: LumenClient, onDisconnect: () -> Unit, onUseAsScreen: 
  * rede ([AppModel]); sempre dá para escolher outro (rede que bloqueia a busca: digitar o IP).
  */
 @Composable
-private fun Waiting(client: LumenClient, onDisconnect: () -> Unit, modifier: Modifier = Modifier) {
+fun Waiting(client: LumenClient, onDisconnect: () -> Unit, modifier: Modifier = Modifier) {
     val status by client.status.collectAsStateWithLifecycle()
     // Conectando pela primeira vez não é problema: só avisa depois de falhar.
     var lost by remember { mutableStateOf(false) }
@@ -152,10 +163,4 @@ private fun Waiting(client: LumenClient, onDisconnect: () -> Unit, modifier: Mod
         }
         TextButton(onClick = onDisconnect) { Text("Escolher outro computador") }
     }
-}
-
-fun roleLabel(role: String) = when (role) {
-    "preacher" -> "Pregador"
-    "technical" -> "Técnico"
-    else -> "Apresentação"
 }

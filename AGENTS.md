@@ -180,7 +180,11 @@ scripts/versao.sh       Muda a versão em todos os arquivos (`correcao`, `novida
   cópia que vai dentro do pacote (ao lado do executável) antes da do sistema; `LUMEN_<NOME>` troca.
   Programa de fora novo: chame por aqui e ponha no pacote.
 - `pairing.rs`: PIN, aparelhos autorizados e a função de cada um (`Role`: administrador, operador,
-  músico, pregador, só tela). `Role::allows` diz que comandos cada função pode mandar.
+  músico, pregador, só tela, só câmera). `Role::allows` diz que comandos cada função pode mandar;
+  `can_send_media`, `can_send_camera` e `can_ask` (consultas), o resto. "Só câmera" manda a imagem
+  e mais nada. O celular emprestado entra assim direto (`pair` com `camera: true`): só tira acesso,
+  quem dá mais é o computador. O app mostra só o que a função permite (`accessOf` no `Model.kt`);
+  função nova ou comando liberado: mude os dois.
   `server_id` é a identificação fixa deste Lumen (tabela `settings`): vai no `hello`, no `/info` e
   no anúncio mDNS (`id`), para o app reconhecer o computador em outra rede.
 - `style.rs`: estilo do texto do telão (`TextStyle`, perfis prontos). `TextStyle.bible_background`
@@ -220,7 +224,8 @@ scripts/versao.sh       Muda a versão em todos os arquivos (`correcao`, `novida
 - O app Android para instalar e atualizar (QR em Configurações › Controle remoto).
 - Porteiro (`AppState::gate`): cada comando de celular passa pela função do aparelho e pelas opções
   de Controle remoto. O resultado é aplicar, pedir aprovação (`ServerMsg::Notice` avisa quem enviou)
-  ou negar (`ServerMsg::Error`). A mensagem `auth` leva a função do aparelho.
+  ou negar (`ServerMsg::Error`). A mensagem `auth` leva a função do aparelho e vai de novo, na hora,
+  quando ela muda no computador; a câmera de quem deixou de poder filmar fecha junto.
 - Celular no modo tela: a consulta `register_screen` (`id` fixo do aparelho, sempre `cel-…`, e a
   função) cria ou acha a tela dele em Telas e saídas (tela pela rede) e responde com ela. A função
   segue o celular; nome e ajustes do operador ficam. `Config::on_outputs` avisa o programa (evento
@@ -564,6 +569,15 @@ scripts/versao.sh       Muda a versão em todos os arquivos (`correcao`, `novida
   - `Model.kt`: espelho dos tipos do Rust;
   - `ControlScreen.kt`: abas;
   - `LiveTab`, `CultoTab`, `BibliaTab`, `ScenesTab` e `MoreTab`: telas;
+  - **cada função vê só o que é dela** (pedido do usuário; `accessOf`, `modeFor` e `keepsMode` no
+    `Model.kt`, `tabsFor` no `ControlScreen`): administrador e operador, tudo; músico, Ao vivo (com a
+    cifra, só passa slides de música) e Músicas do culto; pregador, Pregação (cronômetro e o que
+    está no telão), Bíblia só para ler e o retorno; "Só tela" e "Só câmera" abrem direto nelas, sem
+    controle. Mudou no computador, a tela muda na hora (`Connected` em `MainActivity`). A última
+    função fica guardada, para abrir no lugar certo antes de conectar;
+  - **o modo escolhido fica** (pedido do usuário; `Mode`, `Saved.mode`): câmera e tela continuam ao
+    fechar o app e ao apertar voltar; sai só pelo botão da própria tela. Função trocada no
+    computador esquece o modo;
   - barra de baixo: Ao vivo, **Bíblia**, Cenas (só com algum telão seguindo as cenas), Mídia e
     Mais. O Culto abre pelo Mais (pedido do usuário; as pranchas 11b a 11e mostram o Culto na
     barra);
@@ -572,11 +586,13 @@ scripts/versao.sh       Muda a versão em todos os arquivos (`correcao`, `novida
     rolagem). Ela acompanha o versículo no ar (`bibleOnAir`): ao voltar, se ele mudou, e a cada
     Próximo, também quando passa de capítulo. Sem Bíblia no ar, fica onde a pessoa parou;
   - `CameraMode.kt`: o celular como câmera. Tela deitada e sem botão de projetar (quem filma não
-    mexe no telão); no ar (`LiveState.cameraOnAir`), borda vermelha;
+    mexe no telão); no ar (`LiveState.cameraOnAir`), borda vermelha. Não tem a seta de voltar da
+    prancha 11k: "Sair da câmera" (confirma) ou, na função "Só câmera", só trocar de computador;
   - `ScenesTab.kt`: as câmeras aparecem como foto trocada a cada 5 s (`CameraThumb`), não vídeo;
-  - `ScreenMode.kt`: o celular como tela. `ScreenSetup` (em `MoreTab.kt`) pede a tela ao
-    computador com `register_screen` (`ScreenPrefs.screenId`); computador antigo: usa uma tela que
-    já exista com a mesma função;
+  - `ScreenMode.kt`: o celular como tela (`OwnScreen`): pede a tela ao computador com
+    `register_screen` (`registerScreen`, `ScreenPrefs.screenId`) a cada abertura; computador antigo:
+    usa uma tela que já exista com a mesma função. Tocar nela mostra o botão de sair ("Só tela": o
+    das opções, `ScreenSetup` em `MoreTab.kt`);
   - `Ui.kt` e `Widgets.kt`: componentes;
   - `MainActivity.kt`: as teclas de volume passam slides.
 - **JSON (`LumenJson`):** `snake_case`, `ignoreUnknownKeys`, `explicitNulls = false` e

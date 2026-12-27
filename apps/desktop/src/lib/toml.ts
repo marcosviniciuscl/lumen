@@ -24,7 +24,7 @@ const COMMENTS: Record<string, string> = {
   "text.text_background_on": "fundo próprio atrás das músicas e textos (false = papel de parede)",
   "text.text_background": "imagem da mídia atrás das músicas e textos; vazio = preto liso",
   "remote.keep_days": "0 = sempre",
-  "remote.default_role": "admin | operator | musician | preacher | display",
+  "remote.default_role": "admin | operator | musician | preacher | display | camera",
 };
 
 /** As configurações como seções do arquivo. */

@@ -96,10 +96,10 @@ private fun bibleOnAir(s: LiveState): BibleAir? {
     return BibleAir(refs.substringBeforeLast(' '), ch, v, ver)
 }
 
-/** Aba "Bíblia" (prancha 11d). */
+/** Aba "Bíblia" (prancha 11d). O pregador só lê: sem Projetar, e ela não pula do que ele está lendo. */
 @OptIn(ExperimentalLayoutApi::class)
 @Composable
-fun BibleTab(client: LumenClient, ui: BibleUi) {
+fun BibleTab(client: LumenClient, ui: BibleUi, access: Access) {
     val ctx = LocalContext.current
     var versions by ui::versions
     var version by ui::version
@@ -117,9 +117,8 @@ fun BibleTab(client: LumenClient, ui: BibleUi) {
     // Versão: a escolhida por último em qualquer lugar (computador, Ctrl+K, outro celular), guardada
     // no computador (LiveState.bible_version). Escolheram lá: aqui acompanha.
     val chosen = live?.bibleVersion.orEmpty()
-    val role by client.role.collectAsStateWithLifecycle()
-    // Músico e pregador não mudam nada no computador (o porteiro negaria com um erro).
-    val canChoose = role == null || role == "admin" || role == "operator"
+    // Quem só lê não muda nada no computador (o porteiro negaria com um erro).
+    val canProject = access == Access.Full
     LaunchedEffect(chosen, versions) {
         val v = (live ?: LiveState()).bibleVersionIn(versions) ?: return@LaunchedEffect
         if (version.isBlank() || versions.any { it.abbrev.equals(chosen, ignoreCase = true) }) version = v
@@ -141,7 +140,7 @@ fun BibleTab(client: LumenClient, ui: BibleUi) {
     }
     val selRef = result?.let { r -> from?.let { "${r.bookName} ${r.chapter}:$it" } }
     fun project(preview: Boolean) {
-        val r = selRef ?: return
+        val r = selRef?.takeIf { canProject } ?: return
         recents = Recents.add(ctx, r)
         // O computador põe o capítulo inteiro no culto: o Próximo (ou o volume) passa os versículos.
         client.send(cmd("show_bible", "reference" to r, "version" to version, "preview" to preview))
@@ -163,7 +162,7 @@ fun BibleTab(client: LumenClient, ui: BibleUi) {
             from = a.verse
             val i = r.verses.indexOfFirst { v -> v.verse == a.verse }
             if (i >= 0) listState.animateScrollToItem(i)
-        } else {
+        } else if (canProject || r == null) {
             version = a.version
             ref = "${a.book} ${a.chapter}:${a.verse}"
         }
@@ -198,7 +197,7 @@ fun BibleTab(client: LumenClient, ui: BibleUi) {
             versions.forEach { v -> Pill(v.abbrev, on = v.abbrev == version, modifier = Modifier.width(64.dp)) {
                 version = v.abbrev
                 // Escolher aqui vale para todos (o computador guarda).
-                if (canChoose && !v.abbrev.equals(chosen, ignoreCase = true)) client.send(cmd("set_bible_version", "version" to v.abbrev))
+                if (canProject && !v.abbrev.equals(chosen, ignoreCase = true)) client.send(cmd("set_bible_version", "version" to v.abbrev))
             } }
         }
 
@@ -210,7 +209,8 @@ fun BibleTab(client: LumenClient, ui: BibleUi) {
             if (r == null) {
                 item {
                     Text(
-                        error ?: "Digite livro, capítulo e versículo e toque em Projetar. Depois, Próximo (ou o volume) passa para o versículo seguinte.",
+                        error ?: if (canProject) "Digite livro, capítulo e versículo e toque em Projetar. Depois, Próximo (ou o volume) passa para o versículo seguinte."
+                        else "Digite livro, capítulo e versículo para ler.",
                         color = if (error != null) C.live else C.mu, fontSize = 14.sp, modifier = Modifier.padding(vertical = 8.dp),
                     )
                 }
@@ -246,7 +246,7 @@ fun BibleTab(client: LumenClient, ui: BibleUi) {
                 }
             }
         }
-        if (r != null) {
+        if (r != null && canProject) {
             Row(Modifier.fillMaxWidth().padding(16.dp, 4.dp, 16.dp, 14.dp), horizontalArrangement = Arrangement.spacedBy(12.dp)) {
                 FlatButton("Prévia", Modifier.weight(1f), icon = Icons.Outlined.Visibility, enabled = selRef != null) { project(true) }
                 FlatButton("Projetar", Modifier.weight(1f), primary = true, icon = Icons.Filled.PlayArrow, enabled = selRef != null) { project(false) }

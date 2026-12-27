@@ -112,6 +112,10 @@ enum ClientMsg {
         pin: String,
         #[serde(default)]
         name: String,
+        /// Entra com a função "Só câmera" (celular emprestado). Só tira acesso: quem dá mais é o
+        /// computador.
+        #[serde(default)]
+        camera: bool,
     },
     /// Consulta com resposta (`reply` com o mesmo id).
     Request {
@@ -675,7 +679,7 @@ impl AppState {
 
     /// Tenta parear. Muitas tentativas erradas bloqueiam por um minuto
     /// (para ninguém descobrir o código tentando todos).
-    fn pair(&self, pin: &str, name: &str) -> Result<String, String> {
+    fn pair(&self, pin: &str, name: &str, camera: bool) -> Result<String, String> {
         let now = now_ms();
         let mut fails = self.fails.lock().map_err(|_| "erro interno".to_string())?;
         if now.saturating_sub(fails.1) > FAIL_WINDOW_MS {
@@ -688,6 +692,9 @@ impl AppState {
         let mut p = Pairing::load(&db).map_err(|e| e.to_string())?;
         match p.pair(pin, name, now) {
             Some(token) => {
+                if camera {
+                    p.set_role(&token, Some(Role::Camera));
+                }
                 p.save(&db).map_err(|e| e.to_string())?;
                 *fails = (0, now);
                 Ok(token)
@@ -1085,7 +1092,7 @@ async fn camera_publish(ws: WebSocketUpgrade, Query(q): Query<PublishQuery>, Sta
         return fail(StatusCode::UNAUTHORIZED, NOT_PAIRED);
     }
     let (role, _) = st.who(q.token.as_deref(), &st.general());
-    if !role.can_send_media() {
+    if !role.can_send_camera() {
         return fail(StatusCode::FORBIDDEN, format!("Sua função ({}) não envia câmera.", role.label()));
     }
     let id: String = q.id.chars().filter(|c| c.is_ascii_alphanumeric() || *c == '-').take(64).collect();
@@ -1111,6 +1118,7 @@ async fn publish(mut socket: WebSocket, st: AppState, id: String, name: String, 
         frames
     };
     st.cameras_changed();
+    let mut settings = st.settings.clone();
     let mut check = tokio::time::interval(std::time::Duration::from_secs(5));
     loop {
         tokio::select! {
@@ -1119,11 +1127,13 @@ async fn publish(mut socket: WebSocket, st: AppState, id: String, name: String, 
                 Some(Ok(Message::Close(_))) | None | Some(Err(_)) => break,
                 _ => {}
             },
-            // Removido no computador: para de transmitir na hora.
-            _ = check.tick() => if !st.authorized(token.as_deref()) {
-                let _ = socket.send(Message::Close(None)).await;
-                break;
-            },
+            // Removido no computador, ou a função mudou para uma que não filma: para na hora.
+            _ = async { tokio::select! { _ = check.tick() => {}, Ok(()) = settings.changed() => {} } } => {
+                if !st.authorized(token.as_deref()) || !st.who(token.as_deref(), &st.general()).0.can_send_camera() {
+                    let _ = socket.send(Message::Close(None)).await;
+                    break;
+                }
+            }
         }
     }
     drop(frames);
@@ -1326,7 +1336,7 @@ async fn client(socket: WebSocket, st: AppState, screen: Option<String>, mut tok
                 if let Ok(m) = serde_json::from_str::<ClientMsg>(&text) {
                     match m {
                         ClientMsg::Ping { t } => out.push(ServerMsg::Pong { t, now_ms: now_ms() }),
-                        ClientMsg::Pair { pin, name } => match st.pair(&pin, &name) {
+                        ClientMsg::Pair { pin, name, camera } => match st.pair(&pin, &name, camera) {
                             Ok(t) => {
                                 tracing::debug!(target: "lumen::rede", "pareou: “{name}”");
                                 token = Some(t.clone());
@@ -1349,6 +1359,8 @@ async fn client(socket: WebSocket, st: AppState, screen: Option<String>, mut tok
                             if !allowed(&token) {
                                 out.push(ServerMsg::Reply { id, result: None, error: Some(NOT_PAIRED.into()) });
                                 out.push(ServerMsg::Auth { required: true, paired: false, role: None });
+                            } else if !st.who(token.as_deref(), &st.general()).0.can_ask() {
+                                out.push(ServerMsg::Reply { id, result: None, error: Some("Este celular está como Só câmera.".into()) });
                             } else if method == "register_screen" {
                                 out.push(match st.register_screen(&token, params) {
                                     Ok(v) => ServerMsg::Reply { id, result: Some(v), error: None },
@@ -1939,6 +1951,58 @@ mod tests {
         assert_eq!(&ws.next().await.unwrap().unwrap().into_data()[..], b"copia");
         server.set_mirror("main", None);
         assert!(connect_async(url).await.is_err());
+    }
+
+    /// Celular emprestado: entra como "Só câmera", manda a imagem e mais nada; a função trocada no
+    /// computador vale na hora.
+    #[tokio::test]
+    async fn borrowed_phone_is_only_a_camera() {
+        let engine = Engine::new(Db::open_in_memory().unwrap());
+        let server = start(engine.clone(), Config::new("T", 0)).await.unwrap();
+        let pin = Pairing::load(&engine.db()).unwrap().pin;
+        let (mut ws, _) = connect_async(format!("ws://{}/ws", server.addr)).await.unwrap();
+        for _ in 0..4 {
+            next_msg(&mut ws).await;
+        }
+        ws.send(TMsg::Text(format!(r#"{{"type":"pair","pin":"{pin}","name":"Visita","camera":true}}"#).into())).await.unwrap();
+        let ServerMsg::Paired { token } = next_msg(&mut ws).await else { panic!() };
+        assert!(matches!(next_msg(&mut ws).await, ServerMsg::Auth { paired: true, role: Some(Role::Camera), .. }));
+
+        for cmd in [r#"{"type":"next"}"#, r#"{"type":"show_camera","id":"cel1"}"#, r#"{"type":"toggle_mode","mode":"black"}"#] {
+            ws.send(TMsg::Text(cmd.into())).await.unwrap();
+            let m = next_msg(&mut ws).await;
+            assert!(matches!(&m, ServerMsg::Error { message } if message.contains("Só câmera")), "{cmd}: {m:?}");
+        }
+        for method in ["search_songs", "register_screen"] {
+            ws.send(TMsg::Text(format!(r#"{{"type":"request","id":1,"method":"{method}","params":{{"id":"cel-1","role":"preacher"}}}}"#).into())).await.unwrap();
+            let m = next_msg(&mut ws).await;
+            assert!(matches!(&m, ServerMsg::Reply { error: Some(e), .. } if e.contains("Só câmera")), "{method}: {m:?}");
+        }
+
+        let (mut cam, _) = connect_async(format!("ws://{}/camera/publish?token={token}&id=cel1&name=Visita", server.addr)).await.unwrap();
+        let mut state = engine.subscribe();
+        while state.borrow_and_update().cameras.is_empty() {
+            state.changed().await.unwrap();
+        }
+        let change = |role: Role| {
+            let db = engine.db();
+            let mut p = Pairing::load(&db).unwrap();
+            p.set_role(&token, Some(role));
+            p.save(&db).unwrap();
+            drop(db);
+            server.settings_changed();
+        };
+        // Virou músico no computador: a câmera sai na hora, sem esperar a conferência de 5 s.
+        change(Role::Musician);
+        let gone = async { while !matches!(cam.next().await, None | Some(Err(_)) | Some(Ok(TMsg::Close(_)))) {} };
+        tokio::time::timeout(std::time::Duration::from_secs(2), gone).await.expect("a câmera devia fechar na hora");
+        loop {
+            if let ServerMsg::Auth { role, .. } = next_msg(&mut ws).await {
+                assert_eq!(role, Some(Role::Musician));
+                break;
+            }
+        }
+        assert!(connect_async(format!("ws://{}/camera/publish?token={token}&id=cel1&name=Visita", server.addr)).await.is_err());
     }
 
     #[tokio::test]

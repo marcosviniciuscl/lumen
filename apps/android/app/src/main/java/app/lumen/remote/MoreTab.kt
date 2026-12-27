@@ -1,7 +1,6 @@
 package app.lumen.remote
 
 import android.content.Context
-import android.os.Build
 import androidx.activity.compose.BackHandler
 import androidx.compose.foundation.background
 import androidx.compose.foundation.border
@@ -57,40 +56,43 @@ import androidx.compose.ui.unit.sp
 import androidx.lifecycle.compose.collectAsStateWithLifecycle
 import kotlinx.coroutines.delay
 import kotlinx.coroutines.launch
-import kotlinx.serialization.json.buildJsonObject
-import kotlinx.serialization.json.jsonObject
-import kotlinx.serialization.json.jsonPrimitive
-import kotlinx.serialization.json.put
 
-/** Aba "Mais" (prancha 11e). */
+/** Aba "Mais" (prancha 11e). Músico e pregador veem só o que a função deles usa. */
 @Composable
 fun MoreTab(
-    client: LumenClient, s: LiveState, onUseAsScreen: (String) -> Unit, onCamera: () -> Unit, onDisconnect: () -> Unit,
-    onService: () -> Unit,
+    client: LumenClient, s: LiveState, access: Access, onUse: (Mode) -> Unit, onDisconnect: () -> Unit, onService: () -> Unit,
 ) {
     var page by rememberSaveable { mutableStateOf("") }
     val role by client.role.collectAsStateWithLifecycle()
     if (page == "screen") {
-        ScreenSetup(client, onBack = { page = "" }, onStart = onUseAsScreen)
+        ScreenSetup(client, access, onBack = { page = "" }, onStart = { onUse(Mode.Screen) })
         return
     }
     var message by remember { mutableStateOf(false) }
-    var goal by remember { mutableStateOf(false) }
+    val full = access == Access.Full
 
     Column(Modifier.fillMaxSize().verticalScroll(rememberScrollState())) {
         ScreenTitle("Mais")
         Column(Modifier.padding(16.dp, 0.dp, 16.dp, 24.dp), verticalArrangement = Arrangement.spacedBy(12.dp)) {
-            PreachTimer(client, s) { goal = true }
-            MenuRow(Icons.AutoMirrored.Filled.List, C.warn, "Culto", "A ordem do culto e o que foi projetado") { onService() }
-            Interactives(client, s)
-            MenuRow(Icons.Outlined.DesktopWindows, C.ok, "Telas", "Usar este celular como tela") { page = "screen" }
-            MenuRow(
-                Icons.Outlined.Mic, C.live, "Mensagem ao pregador",
-                s.stage.message?.let { "Na tela dele: ${it.text}" } ?: "Enviar alerta discreto",
-            ) { message = true }
-            MenuRow(Icons.Outlined.Sensors, C.live, "Câmera do celular", "Mostrar a imagem do celular no telão") { onCamera() }
+            if (full) {
+                PreachTimer(client, s)
+                MenuRow(Icons.AutoMirrored.Filled.List, C.warn, "Culto", "A ordem do culto e o que foi projetado") { onService() }
+                Interactives(client, s)
+                MenuRow(Icons.Outlined.DesktopWindows, C.ok, "Telas", "Usar este celular como tela") { page = "screen" }
+                MenuRow(
+                    Icons.Outlined.Mic, C.live, "Mensagem ao pregador",
+                    s.stage.message?.let { "Na tela dele: ${it.text}" } ?: "Enviar alerta discreto",
+                ) { message = true }
+                MenuRow(Icons.Outlined.Sensors, C.live, "Câmera do celular", "Mostrar a imagem do celular no telão") { onUse(Mode.Camera) }
+            } else if (access == Access.Preacher) {
+                MenuRow(Icons.Outlined.DesktopWindows, C.warn, "Retorno do pregador", "Usar este celular como retorno") { page = "screen" }
+            }
             MenuRow(Icons.Filled.LinkOff, C.mu, "Trocar de computador",
                 listOfNotNull("Conectado a ${client.computer.name}", roleLabel(role)?.let { "função: $it" }).joinToString(" · ")) { onDisconnect() }
+            if (!full) Text(
+                "O que aparece aqui depende da função deste celular. Quem muda é o computador, em Configurações › Controle remoto.",
+                color = C.mu, fontSize = 13.sp, modifier = Modifier.padding(horizontal = 4.dp),
+            )
             Text(
                 "Lumen Remote ${BuildConfig.VERSION_NAME}", color = C.dim, fontSize = 12.sp,
                 modifier = Modifier.fillMaxWidth().padding(top = 8.dp), textAlign = androidx.compose.ui.text.style.TextAlign.Center,
@@ -121,28 +123,32 @@ fun MoreTab(
             },
         )
     }
-    if (goal) {
-        var min by remember { mutableStateOf((s.stage.preach.goalMs / 60000).takeIf { it > 0 }?.toString() ?: "") }
-        AlertDialog(
-            onDismissRequest = { goal = false },
-            title = { Text("Meta da pregação") },
-            text = {
-                OutlinedTextField(
-                    value = min, onValueChange = { v -> min = v.filter { it.isDigit() }.take(3) }, singleLine = true,
-                    label = { Text("Minutos (0 = sem meta)") }, keyboardOptions = KeyboardOptions(keyboardType = KeyboardType.Number),
+}
+
+/** Aba "Pregação" do pregador: a mensagem do operador, o que está no telão e o cronômetro. */
+@Composable
+fun PreachTab(client: LumenClient, s: LiveState) {
+    val general by client.general.collectAsStateWithLifecycle()
+    Column(Modifier.fillMaxSize().verticalScroll(rememberScrollState())) {
+        ScreenTitle("Pregação") { LatencyPill(client) }
+        Column(Modifier.padding(16.dp, 0.dp, 16.dp, 24.dp), verticalArrangement = Arrangement.spacedBy(12.dp)) {
+            s.stage.message?.let {
+                Text(
+                    it.text, color = C.warn, fontSize = 18.sp, fontWeight = FontWeight.Bold,
+                    modifier = Modifier.fillMaxWidth().clip(RoundedCornerShape(16.dp)).background(C.warn.copy(alpha = 0.14f)).padding(16.dp),
                 )
-            },
-            confirmButton = {
-                TextButton(onClick = { client.send(cmd("set_preach_goal", "minutes" to (min.toIntOrNull() ?: 0))); goal = false }) { Text("Salvar") }
-            },
-            dismissButton = { TextButton(onClick = { goal = false }) { Text("Cancelar") } },
-        )
+            }
+            StagePreview(client.host, s, general.text)
+            PreachTimer(client, s)
+        }
     }
 }
 
 /** Cartão do cronômetro da pregação. */
 @Composable
-private fun PreachTimer(client: LumenClient, s: LiveState, onGoal: () -> Unit) {
+fun PreachTimer(client: LumenClient, s: LiveState) {
+    var goal by remember { mutableStateOf(false) }
+    val onGoal = { goal = true }
     val t = s.stage.preach
     var now by remember { mutableLongStateOf(client.now()) }
     LaunchedEffect(t) {
@@ -174,6 +180,23 @@ private fun PreachTimer(client: LumenClient, s: LiveState, onGoal: () -> Unit) {
             TextButton(onClick = { client.send(cmd("preach_reset")) }, enabled = el > 0) { Text("Zerar", color = if (el > 0) C.prL else C.dim) }
         }
     }
+    if (goal) {
+        var min by remember { mutableStateOf((s.stage.preach.goalMs / 60000).takeIf { it > 0 }?.toString() ?: "") }
+        AlertDialog(
+            onDismissRequest = { goal = false },
+            title = { Text("Meta da pregação") },
+            text = {
+                OutlinedTextField(
+                    value = min, onValueChange = { v -> min = v.filter { it.isDigit() }.take(3) }, singleLine = true,
+                    label = { Text("Minutos (0 = sem meta)") }, keyboardOptions = KeyboardOptions(keyboardType = KeyboardType.Number),
+                )
+            },
+            confirmButton = {
+                TextButton(onClick = { client.send(cmd("set_preach_goal", "minutes" to (min.toIntOrNull() ?: 0))); goal = false }) { Text("Salvar") }
+            },
+            dismissButton = { TextButton(onClick = { goal = false }) { Text("Cancelar") } },
+        )
+    }
 }
 
 // ---------- Usar como tela (prancha 11f) ----------
@@ -184,7 +207,7 @@ object ScreenPrefs {
     fun keepOn(c: Context) = p(c).getBoolean("screen_keep_on", true)
     fun landscape(c: Context) = p(c).getBoolean("screen_landscape", true)
     fun bright(c: Context) = p(c).getBoolean("screen_bright", false)
-    fun role(c: Context) = p(c).getString("screen_role", "preacher") ?: "preacher"
+    fun role(c: Context, default: String = "preacher") = p(c).getString("screen_role", default) ?: default
     fun set(c: Context, key: String, v: Boolean) = p(c).edit().putBoolean(key, v).apply()
     fun setRole(c: Context, v: String) = p(c).edit().putString("screen_role", v).apply()
 
@@ -202,49 +225,37 @@ private val ROLES = listOf(
     RoleCard("technical", Icons.Outlined.Analytics, C.live, "Retorno técnico", "Estatísticas, latência e fila do culto"),
 )
 
+/** [onDisconnect]: com a função "Só tela" não há aba Mais; trocar de computador fica aqui. */
 @Composable
-private fun ScreenSetup(client: LumenClient, onBack: () -> Unit, onStart: (String) -> Unit) {
+fun ScreenSetup(
+    client: LumenClient, access: Access, onBack: () -> Unit, onStart: (String) -> Unit, onDisconnect: (() -> Unit)? = null,
+) {
     BackHandler(onBack = onBack)
     val ctx = LocalContext.current
     val scope = rememberCoroutineScope()
-    val outputs by client.outputs.collectAsStateWithLifecycle()
-    var chosen by remember { mutableStateOf(ScreenPrefs.role(ctx).takeIf { r -> ROLES.any { it.role == r } } ?: "presentation") }
+    // Pregador: só o retorno dele.
+    val roles = if (access == Access.Preacher) ROLES.filter { it.role == "preacher" } else ROLES
+    val last = ScreenPrefs.role(ctx, if (access == Access.Screen) "presentation" else "preacher")
+    var chosen by remember { mutableStateOf(last.takeIf { r -> roles.any { it.role == r } } ?: roles.first().role) }
     var keepOn by remember { mutableStateOf(ScreenPrefs.keepOn(ctx)) }
     var landscape by remember { mutableStateOf(ScreenPrefs.landscape(ctx)) }
     var bright by remember { mutableStateOf(ScreenPrefs.bright(ctx)) }
     var busy by remember { mutableStateOf(false) }
     var error by remember { mutableStateOf<String?>(null) }
 
-    // O computador cria a tela deste aparelho em "Telas e saídas" (ou acha a
-    // de antes) e devolve o id. Computador antigo, sem isso: usa uma tela que
-    // já exista com a mesma função.
     fun start() {
         busy = true
         error = null
         scope.launch {
-            val params = buildJsonObject {
-                put("id", ScreenPrefs.screenId(ctx))
-                put("role", chosen)
-                put("name", Build.MODEL ?: "Celular")
+            try {
+                val id = client.registerScreen(ctx, chosen)
+                ScreenPrefs.setRole(ctx, chosen)
+                onStart(id)
+            } catch (e: LumenException) {
+                error = e.message
+            } finally {
+                busy = false
             }
-            val id = try {
-                client.request("register_screen", params).jsonObject["id"]?.jsonPrimitive?.content
-            } catch (e: Exception) {
-                val old = outputs.filter { it.role == chosen }.sortedByDescending { it.network }.firstOrNull()
-                when {
-                    e.message.orEmpty().contains("desconhecida") && old != null -> old.id
-                    e.message.orEmpty().contains("desconhecida") -> {
-                        error = "Atualize o Lumen do computador, ou crie esta tela lá em Telas e saídas."
-                        null
-                    }
-                    else -> {
-                        error = e.message ?: "Não deu para falar com o computador."
-                        null
-                    }
-                }
-            }
-            busy = false
-            if (id != null) onStart(id)
         }
     }
 
@@ -256,12 +267,12 @@ private fun ScreenSetup(client: LumenClient, onBack: () -> Unit, onStart: (Strin
                 color = C.mu, fontSize = 15.sp,
             )
             SectionLabel("Função desta tela", modifier = Modifier.padding(top = 8.dp))
-            ROLES.forEach { rc ->
+            roles.forEach { rc ->
                 val on = chosen == rc.role
                 Row(
                     Modifier.fillMaxWidth().clip(RoundedCornerShape(16.dp)).background(C.s1)
                         .then(if (on) Modifier.border(2.dp, rc.color, RoundedCornerShape(16.dp)) else Modifier)
-                        .clickable { chosen = rc.role; ScreenPrefs.setRole(ctx, rc.role) }
+                        .clickable { chosen = rc.role }
                         .padding(12.dp),
                     verticalAlignment = Alignment.CenterVertically,
                     horizontalArrangement = Arrangement.spacedBy(12.dp),
@@ -290,6 +301,7 @@ private fun ScreenSetup(client: LumenClient, onBack: () -> Unit, onStart: (Strin
                 if (busy) "Ativando…" else "Ativar modo tela", Modifier.fillMaxWidth().padding(top = 8.dp).height(48.dp), primary = true,
                 icon = Icons.Outlined.DesktopWindows, enabled = !busy,
             ) { start() }
+            onDisconnect?.let { TextButton(onClick = it, modifier = Modifier.fillMaxWidth()) { Text("Trocar de computador", color = C.mu) } }
             Text(
                 "Funciona também em Android TV, TV Box e projetor com Android.", color = C.dim, fontSize = 13.sp,
                 modifier = Modifier.fillMaxWidth(), textAlign = androidx.compose.ui.text.style.TextAlign.Center,

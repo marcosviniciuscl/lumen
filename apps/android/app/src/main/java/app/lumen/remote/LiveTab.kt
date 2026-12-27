@@ -27,6 +27,7 @@ import androidx.compose.runtime.getValue
 import androidx.compose.runtime.rememberUpdatedState
 import androidx.compose.ui.Alignment
 import androidx.compose.ui.Modifier
+import androidx.compose.ui.draw.alpha
 import androidx.compose.ui.draw.clip
 import androidx.compose.ui.graphics.Color
 import androidx.compose.ui.text.font.FontFamily
@@ -36,15 +37,16 @@ import androidx.compose.ui.unit.dp
 import androidx.compose.ui.unit.sp
 import androidx.lifecycle.compose.collectAsStateWithLifecycle
 
-/** Aba "Ao vivo" (prancha 11b). */
+/** Aba "Ao vivo" (prancha 11b). O músico vê a cifra e só passa os slides de uma música. */
 @Composable
-fun LiveTab(client: LumenClient, s: LiveState) {
+fun LiveTab(client: LumenClient, s: LiveState, access: Access) {
     val general by client.general.collectAsStateWithLifecycle()
-    val role by client.role.collectAsStateWithLifecycle()
+    val full = access == Access.Full
+    val canPage = full || s.item(s.live?.item)?.kind == "song"
     // Botões de volume passam os slides enquanto esta aba está aberta.
     val current by rememberUpdatedState(client)
-    DisposableEffect(Unit) {
-        VolumeKeys.handler = { up -> current.send(cmd(if (up) "next" else "prev")) }
+    DisposableEffect(canPage) {
+        if (canPage) VolumeKeys.handler = { up -> current.send(cmd(if (up) "next" else "prev")) }
         onDispose { VolumeKeys.handler = null }
     }
 
@@ -70,7 +72,7 @@ fun LiveTab(client: LumenClient, s: LiveState) {
 
             // Músico (Configurações › Controle remoto): a cifra do que está no ar.
             val chords = s.liveSlide?.chords.orEmpty()
-            if (role == "musician" && chords.isNotEmpty()) ChordCard(chords, liveItem?.song)
+            if (access == Access.Musician && chords.isNotEmpty()) ChordCard(chords, liveItem?.song)
 
             // Próximo slide.
             SectionLabel("Próximo", Modifier.padding(top = 6.dp), C.prL)
@@ -95,7 +97,7 @@ fun LiveTab(client: LumenClient, s: LiveState) {
             }
 
             // Partes do item no ar (V1, PC, C…): toque vai direto.
-            if (liveItem != null && liveItem.media == null && liveItem.slides.size > 1) {
+            if (canPage && liveItem != null && liveItem.media == null && liveItem.slides.size > 1) {
                 val slides = liveItem.slides
                 val pills: @Composable (Modifier) -> Unit = { m ->
                     slides.forEachIndexed { i, sl ->
@@ -115,16 +117,16 @@ fun LiveTab(client: LumenClient, s: LiveState) {
 
             // Anterior / Próximo: os botões mais usados, os maiores da tela (sem
             // ocupar meia tela: o usuário achou os de 170 dp grandes demais).
-            Row(horizontalArrangement = Arrangement.spacedBy(12.dp)) {
+            Row(Modifier.alpha(if (canPage) 1f else 0.4f), horizontalArrangement = Arrangement.spacedBy(12.dp)) {
                 Column(
-                    Modifier.weight(1f).height(116.dp).clip(RoundedCornerShape(20.dp)).background(C.s2).clickable { client.send(cmd("prev")) },
+                    Modifier.weight(1f).height(116.dp).clip(RoundedCornerShape(20.dp)).background(C.s2).clickable(canPage) { client.send(cmd("prev")) },
                     horizontalAlignment = Alignment.CenterHorizontally, verticalArrangement = Arrangement.Center,
                 ) {
                     Icon(Icons.Filled.ChevronLeft, null, tint = C.tx, modifier = Modifier.size(30.dp))
                     Text("Anterior", color = C.mu, fontSize = 15.sp, fontWeight = FontWeight.SemiBold, modifier = Modifier.padding(top = 4.dp))
                 }
                 Column(
-                    Modifier.weight(1.85f).height(116.dp).clip(RoundedCornerShape(20.dp)).background(C.pr).clickable { client.send(cmd("next")) },
+                    Modifier.weight(1.85f).height(116.dp).clip(RoundedCornerShape(20.dp)).background(C.pr).clickable(canPage) { client.send(cmd("next")) },
                     horizontalAlignment = Alignment.CenterHorizontally, verticalArrangement = Arrangement.Center,
                 ) {
                     Icon(Icons.Filled.ChevronRight, null, tint = Color.White, modifier = Modifier.size(30.dp))
@@ -133,7 +135,9 @@ fun LiveTab(client: LumenClient, s: LiveState) {
                 }
             }
 
-            Row(horizontalArrangement = Arrangement.spacedBy(8.dp)) {
+            if (!canPage) Text("Anterior e Próximo funcionam com uma música no telão.", color = C.mu, fontSize = 13.sp)
+
+            if (full) Row(horizontalArrangement = Arrangement.spacedBy(8.dp)) {
                 listOf("clear" to "Limpar", "background" to "Fundo", "logo" to "Logo", "black" to "Preto").forEach { (mode, label) ->
                     val on = s.mode == mode
                     Box(
@@ -145,7 +149,7 @@ fun LiveTab(client: LumenClient, s: LiveState) {
             }
 
             // Vídeo ou música tocando: o mesmo controle de "Tocando agora".
-            if (s.liveMedia?.kind == "video" || s.liveAudio != null) {
+            if (full && (s.liveMedia?.kind == "video" || s.liveAudio != null)) {
                 Section(if (s.liveAudio != null && (s.liveMedia?.kind != "video" || s.playback.muted)) "Música" else "Vídeo no telão") {
                     MediaControls(client, s, showTitle = true)
                 }

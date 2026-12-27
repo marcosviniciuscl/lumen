@@ -131,6 +131,7 @@ export const ROLES: { id: Role; label: string; can: string }[] = [
   { id: "musician", label: "Músico", can: "ver a letra, passar slides da música" },
   { id: "preacher", label: "Pregador", can: "ver retorno, Bíblia e cronômetro" },
   { id: "display", label: "Só tela", can: "apenas exibir conteúdo" },
+  { id: "camera", label: "Só câmera", can: "apenas filmar para o telão" },
 ];
 export const roleLabel = (r: Role) => ROLES.find((x) => x.id === r)?.label ?? r;
 

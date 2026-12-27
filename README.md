@@ -257,7 +257,8 @@ barra laranja marca o que está diferente do padrão e cada cartão tem **Restau
   imagens** (ao terminar o vídeo: sumir ou ficar no último quadro; **saída de som**: alto-falante, HDMI do telão ou
   placa da mesa de som, com **Testar o som**) e **Telas e saídas**.
 - **Controle remoto:** a função de cada aparelho (Administrador, Operador, Músico, Pregador, Só
-  tela), conferida no computador a cada comando; mídia enviada do celular (enviar, mexer na de outros,
+  tela, Só câmera), conferida no computador a cada comando; o app mostra só o que ela permite e muda na
+  hora; mídia enviada do celular (enviar, mexer na de outros,
   avisar quem enviou, aprovar no computador antes de ir ao telão, por quantos dias guardar); PIN.
 - **Atalhos e MIDI:** troque a tecla de cada ação; controles MIDI (pedaleira, teclado musical, mesa)
   com **Aprender**. No Linux o Lumen lê o MIDI direto de `/dev/snd`, sem instalar nada; no Windows,

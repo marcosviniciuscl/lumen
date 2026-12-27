@@ -256,8 +256,53 @@ fun roleLabel(role: String?): String? = when (role) {
     "musician" -> "Músico"
     "preacher" -> "Pregador"
     "display" -> "Só tela"
+    "camera" -> "Só câmera"
     else -> null
 }
+
+/**
+ * O que a função do aparelho libera no app: cada um vê só o que pode usar. É só a aparência; quem
+ * manda é o computador, que confere cada comando (`Role::allows` no Rust).
+ */
+enum class Access {
+    /** Administrador e operador (e computador antigo, que não diz a função): tudo. */
+    Full,
+    /** Letra e cifra no ar, Anterior/Próximo e as músicas do culto. */
+    Musician,
+    /** Cronômetro, Bíblia só para ler e o retorno. */
+    Preacher,
+    /** Só tela: abre direto como tela. */
+    Screen,
+    /** Só câmera: abre direto na câmera. */
+    Camera,
+}
+
+fun accessOf(role: String?): Access = when (role) {
+    "musician" -> Access.Musician
+    "preacher" -> Access.Preacher
+    "display" -> Access.Screen
+    "camera" -> Access.Camera
+    else -> Access.Full
+}
+
+/** Em que o celular está sendo usado. Escolhido em Mais, fica guardado até a pessoa sair pela tela. */
+enum class Mode { Control, Camera, Screen }
+
+/** O modo de agora: a função manda; onde ela deixa escolher, vale o escolhido. */
+fun modeFor(access: Access, chosen: Mode): Mode = when (access) {
+    Access.Camera -> Mode.Camera
+    Access.Screen -> Mode.Screen
+    Access.Musician -> Mode.Control
+    Access.Preacher -> if (chosen == Mode.Screen) Mode.Screen else Mode.Control
+    Access.Full -> chosen
+}
+
+/**
+ * O modo escolhido continua valendo com esta função? Senão o app o esquece: se o computador
+ * devolver a função de antes, o celular volta para o controle, não para a câmera.
+ */
+fun keepsMode(access: Access, chosen: Mode): Boolean =
+    chosen == Mode.Control || ((access == Access.Full || access == Access.Preacher) && modeFor(access, chosen) == chosen)
 
 /** Parte do estilo do texto (Configurações › Texto e slides) que o app usa. Padrões iguais aos do Rust. */
 @Serializable

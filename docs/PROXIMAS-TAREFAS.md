@@ -2,6 +2,23 @@
 
 Leia antes o `AGENTS.md` (regras, estrutura, comandos).
 
+## Funções dos celulares e "Só câmera" (27/12/2026)
+
+Pedido do usuário: emprestar o celular de alguém só como câmera, cada função ver só o que é dela, o
+modo escolhido ficar até a pessoa trocar na tela, e a troca no computador valer na hora. Feito no app
+0.9.9 e no servidor (função `camera`). Os apps antigos continuam mostrando tudo (o computador recusa
+o que a função não permite).
+
+**Falta conferir (o usuário testa, com celular):**
+
+- entrar com o código escolhendo "Só câmera"; fechar e abrir o app;
+- trocar a função no computador com o app aberto, passando por todas;
+- câmera e tela escolhidas em Mais: o botão voltar não sai, e fechar o app também não;
+- na câmera "Só câmera", a versão nova do app aparece em cima dos botões (só fora do ar).
+
+**Cuidado:** um Lumen de antes desta mudança não conhece "Só câmera". Aberto com os mesmos dados, ele
+esquece os celulares autorizados e cria outro PIN (`Pairing::load` volta ao padrão).
+
 ## Mouse fora do telão (27/12/2026)
 
 Pedido do usuário: o mouse não aparecer no outro monitor. Com o telão aberto no projetor, ele para na

@@ -145,7 +145,8 @@
     <h3><Icon name="lock" size={20} /> Segurança</h3>
     <p class="muted">Só aparelhos aprovados com PIN conseguem se conectar. Quem é Administrador pode tirar uma mídia do telão a
       qualquer momento, mesmo que a opção “Controlar mídia de outros” esteja desligada. Telas que só mostram (TV, navegador)
-      nunca controlam nada. A função de cada aparelho é conferida no computador a cada comando.</p>
+      nunca controlam nada. A função de cada aparelho é conferida no computador a cada comando, e o app mostra só o que ela
+      permite. Mudou aqui, muda no celular na hora.</p>
     <p class="legend"><span class="lbar"></span> = diferente do padrão</p>
   </section>
 </div>

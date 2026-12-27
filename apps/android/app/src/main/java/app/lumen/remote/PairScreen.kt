@@ -3,6 +3,7 @@ package app.lumen.remote
 import android.os.Build
 import androidx.compose.foundation.layout.Arrangement
 import androidx.compose.foundation.layout.Column
+import androidx.compose.foundation.layout.Row
 import androidx.compose.foundation.layout.fillMaxSize
 import androidx.compose.foundation.layout.fillMaxWidth
 import androidx.compose.foundation.layout.height
@@ -32,12 +33,19 @@ import androidx.lifecycle.compose.collectAsStateWithLifecycle
 
 /** Primeira vez neste computador: digitar o código de 4 números. */
 @Composable
-fun PairScreen(client: LumenClient, onDisconnect: () -> Unit) {
+fun PairScreen(client: LumenClient, onDisconnect: () -> Unit, onPair: (camera: Boolean) -> Unit) {
     val error by client.pairError.collectAsStateWithLifecycle()
     var pin by rememberSaveable { mutableStateOf("") }
     var name by rememberSaveable { mutableStateOf(Build.MODEL ?: "Celular") }
+    // Celular emprestado para filmar: entra como "Só câmera" e não vê mais nada.
+    var camera by rememberSaveable { mutableStateOf(false) }
     val ready = pin.length == 4
-    val send = { if (ready) client.pair(pin, name) }
+    val send = {
+        if (ready) {
+            onPair(camera)
+            client.pair(pin, name, camera)
+        }
+    }
 
     Column(
         Modifier.fillMaxSize().verticalScroll(rememberScrollState()).padding(24.dp),
@@ -68,6 +76,18 @@ fun PairScreen(client: LumenClient, onDisconnect: () -> Unit) {
             label = { Text("Nome deste celular") },
             supportingText = { Text("Aparece na lista de celulares autorizados, no computador.") },
         )
+        Column(verticalArrangement = Arrangement.spacedBy(8.dp)) {
+            SectionLabel("Este celular vai")
+            Row(horizontalArrangement = Arrangement.spacedBy(10.dp)) {
+                Pill("Controlar", on = !camera, modifier = Modifier.weight(1f).height(46.dp)) { camera = false }
+                Pill("Só câmera", on = camera, modifier = Modifier.weight(1f).height(46.dp)) { camera = true }
+            }
+            Text(
+                if (camera) "Abre direto na câmera e não mexe em mais nada. Para liberar mais, só pelo computador."
+                else "O que ele pode fazer é escolhido no computador, em Configurações › Controle remoto.",
+                color = C.mu, fontSize = 13.sp,
+            )
+        }
         error?.let { Text(it, color = C.live) }
         Button(onClick = send, enabled = ready, modifier = Modifier.fillMaxWidth().height(46.dp)) { Text("Autorizar") }
         TextButton(onClick = onDisconnect, modifier = Modifier.fillMaxWidth()) { Text("Escolher outro computador") }

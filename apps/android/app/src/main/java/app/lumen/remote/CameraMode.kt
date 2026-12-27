@@ -18,26 +18,32 @@ import androidx.camera.lifecycle.ProcessCameraProvider
 import androidx.camera.view.PreviewView
 import androidx.compose.foundation.background
 import androidx.compose.foundation.border
+import androidx.compose.foundation.clickable
 import androidx.compose.foundation.layout.Arrangement
 import androidx.compose.foundation.layout.Box
 import androidx.compose.foundation.layout.Column
 import androidx.compose.foundation.layout.Row
 import androidx.compose.foundation.layout.fillMaxSize
 import androidx.compose.foundation.layout.fillMaxWidth
+import androidx.compose.foundation.layout.height
 import androidx.compose.foundation.layout.padding
 import androidx.compose.foundation.layout.safeDrawingPadding
 import androidx.compose.foundation.layout.size
+import androidx.compose.foundation.layout.widthIn
 import androidx.compose.foundation.shape.CircleShape
 import androidx.compose.foundation.shape.RoundedCornerShape
 import androidx.compose.material.icons.Icons
-import androidx.compose.material.icons.automirrored.filled.ArrowBack
 import androidx.compose.material.icons.filled.Cameraswitch
+import androidx.compose.material.icons.filled.Close
+import androidx.compose.material.icons.filled.LinkOff
+import androidx.compose.material3.AlertDialog
 import androidx.compose.material3.Button
 import androidx.compose.material3.FilterChip
 import androidx.compose.material3.Icon
 import androidx.compose.material3.IconButton
 import androidx.compose.material3.OutlinedButton
 import androidx.compose.material3.Text
+import androidx.compose.material3.TextButton
 import androidx.compose.runtime.Composable
 import androidx.compose.runtime.DisposableEffect
 import androidx.compose.runtime.LaunchedEffect
@@ -48,6 +54,7 @@ import androidx.compose.runtime.saveable.rememberSaveable
 import androidx.compose.runtime.setValue
 import androidx.compose.ui.Alignment
 import androidx.compose.ui.Modifier
+import androidx.compose.ui.draw.clip
 import androidx.compose.ui.graphics.Color
 import androidx.compose.ui.platform.LocalConfiguration
 import androidx.compose.ui.platform.LocalContext
@@ -58,6 +65,7 @@ import androidx.compose.ui.viewinterop.AndroidView
 import androidx.core.content.ContextCompat
 import androidx.lifecycle.compose.LocalLifecycleOwner
 import androidx.lifecycle.compose.collectAsStateWithLifecycle
+import kotlinx.coroutines.delay
 import java.util.concurrent.Executors
 
 /** Qualidade da transmissão: (rótulo, tamanho, quadros/s, JPEG). */
@@ -72,11 +80,16 @@ private enum class Quality(val label: String, val size: Size, val fps: Int, val 
  * no telão. A tela fica deitada (a imagem do telão é deitada) e não tem botão
  * de projetar: quem filma não mexe no que o operador está fazendo; só vê se a
  * câmera está no ar (selo e borda vermelha, prancha 11k). Funciona melhor num tripé.
+ *
+ * O botão voltar não sai daqui: só o botão da tela, que confirma. [locked] (função "Só câmera"): não
+ * há para onde sair; dá só para trocar de computador.
  */
 @Composable
-fun CameraMode(client: LumenClient, onExit: () -> Unit) {
+fun CameraMode(client: LumenClient, locked: Boolean, onExit: () -> Unit, onDisconnect: () -> Unit) {
     val ctx = LocalContext.current
-    BackHandler(onBack = onExit)
+    var leaving by remember { mutableStateOf(false) }
+    val leave = { leaving = true }
+    BackHandler(onBack = leave)
     // Deitada enquanto a câmera está aberta; ao sair, volta como estava.
     DisposableEffect(Unit) {
         val activity = ctx as? Activity
@@ -92,7 +105,7 @@ fun CameraMode(client: LumenClient, onExit: () -> Unit) {
 
     Box(Modifier.fillMaxSize().background(Color.Black)) {
         if (granted) {
-            CameraLive(client, onExit)
+            CameraLive(client, locked, leave)
         } else {
             Column(
                 Modifier.align(Alignment.Center).padding(32.dp),
@@ -101,14 +114,35 @@ fun CameraMode(client: LumenClient, onExit: () -> Unit) {
             ) {
                 Text("Para transmitir, o Lumen precisa usar a câmera.", color = Color.White, fontSize = 17.sp)
                 Button(onClick = { ask.launch(Manifest.permission.CAMERA) }) { Text("Permitir a câmera") }
-                OutlinedButton(onClick = onExit) { Text("Voltar") }
+                OutlinedButton(onClick = leave) { Text(if (locked) "Trocar de computador" else "Sair da câmera") }
             }
         }
+    }
+    if (leaving) {
+        val camId = remember { Saved.cameraId(ctx) }
+        val onAir = client.state.collectAsStateWithLifecycle().value?.cameraOnAir(camId) == true
+        AlertDialog(
+            onDismissRequest = { leaving = false },
+            title = { Text(if (locked) "Trocar de computador?" else "Sair da câmera?") },
+            text = {
+                Text(
+                    when {
+                        onAir -> "Sua câmera está no telão agora. Se você sair, ela some de lá."
+                        locked -> "Este celular está como Só câmera. Quem muda isso é o computador, em Configurações › Controle remoto."
+                        else -> "O celular volta a ser controle."
+                    },
+                )
+            },
+            confirmButton = {
+                TextButton(onClick = { leaving = false; if (locked) onDisconnect() else onExit() }) { Text(if (locked) "Trocar" else "Sair") }
+            },
+            dismissButton = { TextButton(onClick = { leaving = false }) { Text("Continuar filmando") } },
+        )
     }
 }
 
 @Composable
-private fun CameraLive(client: LumenClient, onExit: () -> Unit) {
+private fun CameraLive(client: LumenClient, locked: Boolean, onLeave: () -> Unit) {
     val ctx = LocalContext.current
     val owner = LocalLifecycleOwner.current
     val state by client.state.collectAsStateWithLifecycle()
@@ -126,8 +160,9 @@ private fun CameraLive(client: LumenClient, onExit: () -> Unit) {
     DisposableEffect(Unit) {
         stream.start()
         onDispose {
-            // Saiu da câmera: tira do telão se ela estava no ar.
-            if (client.state.value?.liveCamera == camId) client.send(cmd("hide_camera"))
+            // Saiu da câmera: tira do telão se ela estava no ar (quem não projeta não manda: o
+            // computador tira sozinho quando a imagem para).
+            if (client.state.value?.liveCamera == camId && accessOf(client.role.value) == Access.Full) client.send(cmd("hide_camera"))
             stream.stop()
             executor.shutdown()
         }
@@ -163,6 +198,14 @@ private fun CameraLive(client: LumenClient, onExit: () -> Unit) {
     }
 
     val onAir = state?.cameraOnAir(camId) == true
+    // Aqui não há a barra de avisos do controle: o problema aparece embaixo por uns segundos.
+    val problem by client.errors.collectAsStateWithLifecycle()
+    LaunchedEffect(problem) {
+        if (problem != null) {
+            delay(6000)
+            client.clearError()
+        }
+    }
 
     Box(Modifier.fillMaxSize()) {
         AndroidView({ preview }, Modifier.fillMaxSize())
@@ -174,9 +217,6 @@ private fun CameraLive(client: LumenClient, onExit: () -> Unit) {
             verticalAlignment = Alignment.CenterVertically,
             horizontalArrangement = Arrangement.spacedBy(8.dp),
         ) {
-            IconButton(onClick = onExit, Modifier.background(Color.Black.copy(alpha = 0.45f), CircleShape)) {
-                Icon(Icons.AutoMirrored.Filled.ArrowBack, "Voltar", tint = Color.White)
-            }
             val (dot, label) = when {
                 onAir -> C.live to "NO TELÃO"
                 status == CameraStream.Status.Live -> C.ok to "Transmitindo · $fps qps"
@@ -193,6 +233,21 @@ private fun CameraLive(client: LumenClient, onExit: () -> Unit) {
                 Text(label, color = Color.White, fontSize = 13.sp, fontWeight = if (onAir) FontWeight.Bold else FontWeight.Normal)
             }
             Box(Modifier.weight(1f))
+            if (locked) {
+                IconButton(onClick = onLeave, Modifier.background(Color.Black.copy(alpha = 0.45f), CircleShape)) {
+                    Icon(Icons.Filled.LinkOff, "Trocar de computador", tint = Color.White)
+                }
+            } else {
+                Row(
+                    Modifier.height(44.dp).clip(RoundedCornerShape(22.dp)).background(Color.Black.copy(alpha = 0.45f)).clickable(onClick = onLeave)
+                        .padding(horizontal = 16.dp),
+                    verticalAlignment = Alignment.CenterVertically,
+                    horizontalArrangement = Arrangement.spacedBy(8.dp),
+                ) {
+                    Icon(Icons.Filled.Close, null, tint = Color.White, modifier = Modifier.size(18.dp))
+                    Text("Sair da câmera", color = Color.White, fontSize = 14.sp, fontWeight = FontWeight.SemiBold)
+                }
+            }
             IconButton(onClick = { back = !back }, Modifier.background(Color.Black.copy(alpha = 0.45f), CircleShape)) {
                 Icon(Icons.Filled.Cameraswitch, "Trocar câmera", tint = Color.White)
             }
@@ -203,6 +258,8 @@ private fun CameraLive(client: LumenClient, onExit: () -> Unit) {
             verticalArrangement = Arrangement.spacedBy(10.dp),
             horizontalAlignment = Alignment.CenterHorizontally,
         ) {
+            // Só câmera nunca passa pelo controle, onde aparece a versão nova do app.
+            if (locked && !onAir) Box(Modifier.widthIn(max = 460.dp)) { UpdateBanner(client) }
             Row(horizontalArrangement = Arrangement.spacedBy(6.dp)) {
                 Quality.entries.forEach { q ->
                     FilterChip(
@@ -212,8 +269,8 @@ private fun CameraLive(client: LumenClient, onExit: () -> Unit) {
                 }
             }
             Text(
-                if (onAir) "Borda vermelha = sua câmera está no ar" else "O operador põe a câmera no telão pelo computador",
-                color = Color.White.copy(alpha = 0.75f), fontSize = 12.sp,
+                problem ?: if (onAir) "Borda vermelha = sua câmera está no ar" else "O operador põe a câmera no telão pelo computador",
+                color = if (problem != null) C.warn else Color.White.copy(alpha = 0.75f), fontSize = 12.sp,
             )
         }
     }

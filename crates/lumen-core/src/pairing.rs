@@ -51,6 +51,8 @@ pub enum Role {
     Preacher,
     /// Só mostra o telão.
     Display,
+    /// Só filma: o app abre direto na câmera e não mostra mais nada (celular emprestado).
+    Camera,
 }
 
 #[derive(Debug, Clone, PartialEq, Serialize, Deserialize)]
@@ -95,13 +97,23 @@ impl Role {
             },
             // O cronômetro da pregação.
             Role::Preacher => matches!(cmd, Command::PreachStart | Command::PreachPause | Command::PreachReset | Command::SetPreachGoal { .. }),
-            Role::Display => false,
+            Role::Display | Role::Camera => false,
         }
     }
 
-    /// Pode enviar fotos, vídeos e câmera.
+    /// Pode enviar e projetar fotos, vídeos e câmera.
     pub fn can_send_media(self) -> bool {
         matches!(self, Role::Admin | Role::Operator)
+    }
+
+    /// Pode mandar a imagem da câmera para o computador (quem a põe no telão é o operador).
+    pub fn can_send_camera(self) -> bool {
+        self == Role::Camera || self.can_send_media()
+    }
+
+    /// Pode consultar músicas, Bíblia e mídia, e virar uma tela.
+    pub fn can_ask(self) -> bool {
+        self != Role::Camera
     }
 
     pub fn label(self) -> &'static str {
@@ -111,6 +123,7 @@ impl Role {
             Role::Musician => "Músico",
             Role::Preacher => "Pregador",
             Role::Display => "Só tela",
+            Role::Camera => "Só câmera",
         }
     }
 }
@@ -242,6 +255,13 @@ mod tests {
         assert!(Role::Preacher.allows(&Command::PreachStart, &st));
         assert!(!Role::Preacher.allows(&Command::Next, &st));
         assert!(Role::Operator.can_send_media() && !Role::Musician.can_send_media());
+        // Só câmera: manda a imagem e mais nada, nem a própria câmera para o telão.
+        assert!(Role::Camera.can_send_camera() && !Role::Camera.can_send_media() && !Role::Camera.can_ask());
+        assert!(Role::Operator.can_send_camera() && !Role::Musician.can_send_camera() && !Role::Display.can_send_camera());
+        for cmd in [Command::Next, Command::ShowCamera { id: "c".into() }, Command::HideCamera, Command::ClearLive, Command::PreachStart] {
+            assert!(!Role::Camera.allows(&cmd, &st2), "{cmd:?}");
+        }
+        assert_eq!(serde_json::to_string(&Role::Camera).unwrap(), "\"camera\"");
 
         let mut p = Pairing { pin: "1234".into(), ..Default::default() };
         let t = p.pair("1234", "Tablet", 1).unwrap();

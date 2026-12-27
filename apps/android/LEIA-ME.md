@@ -24,7 +24,12 @@ App nativo (Kotlin + Jetpack Compose) que controla o Lumen do computador pela re
 - **Apresentações:** slides importados de PowerPoint/PDF aparecem como imagem na miniatura do telão.
 - **Mais:** cronômetro da pregação (iniciar/pausar, meta, zerar), Telas (usar este aparelho como
   tela: função, manter ligada, paisagem, brilho máximo), Mensagem ao pregador, Câmera do celular e
-  Trocar de computador.
+  Trocar de computador. Câmera e tela ficam até a pessoa sair pelo botão da própria tela, mesmo
+  fechando o app.
+- **Funções** (escolhidas no computador, valem na hora): administrador e operador veem tudo; músico, a
+  letra, a cifra e as músicas do culto; pregador, o cronômetro, a Bíblia para ler e o retorno; Só tela
+  e Só câmera abrem direto nelas. Celular emprestado para filmar: escolha **Só câmera** ao digitar o
+  código.
 - **Mídia › Do celular:** fotos, vídeos e músicas deste aparelho (pede permissão para ler a
   galeria; no Android 14 dá para liberar só algumas). Tocar envia e projeta na hora; segurar
   seleciona vários ("+ Ao culto" / "Projetar agora"). ✓ verde = o computador já tem (mesmo nome e

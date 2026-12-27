@@ -63,6 +63,15 @@ fun ServiceTab(client: LumenClient, s: LiveState) {
     }
 }
 
+/** Aba "Músicas" do músico: as do culto. Tocar abre os slides; tocar num slide o põe no telão. */
+@Composable
+fun SongsTab(client: LumenClient, s: LiveState) {
+    Column(Modifier.fillMaxSize()) {
+        ScreenTitle("Músicas do culto")
+        ServiceList(client, s, songsOnly = true)
+    }
+}
+
 /** Campo de busca do design: fundo escuro, lupa, sem borda. */
 @Composable
 fun SearchBox(value: String, onChange: (String) -> Unit, hint: String, modifier: Modifier = Modifier, trailing: @Composable () -> Unit = {}) {
@@ -88,16 +97,17 @@ fun SearchBox(value: String, onChange: (String) -> Unit, hint: String, modifier:
 }
 
 @Composable
-private fun ServiceList(client: LumenClient, s: LiveState) {
+private fun ServiceList(client: LumenClient, s: LiveState, songsOnly: Boolean = false) {
     var open by rememberSaveable { mutableStateOf<String?>(null) }
-    if (s.service.items.isEmpty()) {
-        Empty("A ordem do culto está vazia. Busque acima uma música, um versículo (ex.: Sl 23) ou uma mídia para adicionar.")
+    val list = if (songsOnly) s.service.items.filter { it.kind == "song" } else s.service.items
+    if (list.isEmpty()) {
+        Empty(if (songsOnly) "Nenhuma música no culto ainda. Quando o operador puser uma, ela aparece aqui." else "A ordem do culto está vazia. Busque acima uma música, um versículo (ex.: Sl 23) ou uma mídia para adicionar.")
         return
     }
     val liveId = s.live?.item ?: s.liveMediaItem ?: s.liveAudioItem
     val liveIdx = s.service.items.indexOfFirst { it.id == liveId }
     LazyColumn(contentPadding = PaddingValues(16.dp, 14.dp, 16.dp, 20.dp), verticalArrangement = Arrangement.spacedBy(10.dp)) {
-        items(s.service.items, key = { it.id }) { item ->
+        items(list, key = { it.id }) { item ->
             val idx = s.service.items.indexOf(item)
             val isLive = item.id == liveId
             val done = liveIdx >= 0 && idx < liveIdx
@@ -144,7 +154,7 @@ private fun ServiceList(client: LumenClient, s: LiveState) {
                         }
                     }
                     Row(Modifier.fillMaxWidth().padding(8.dp), horizontalArrangement = Arrangement.spacedBy(8.dp), verticalAlignment = Alignment.CenterVertically) {
-                        TextButton(onClick = { client.send(cmd("remove_item", "item" to item.id)) }) {
+                        if (!songsOnly) TextButton(onClick = { client.send(cmd("remove_item", "item" to item.id)) }) {
                             Icon(Icons.Filled.Delete, null, Modifier.size(16.dp), tint = C.mu)
                             Text(" Remover", fontSize = 13.sp, color = C.mu)
                         }
