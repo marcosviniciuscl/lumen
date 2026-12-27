@@ -177,7 +177,29 @@ data class SceneLayer(
     val enterMs: Int = 400,
     /** Corte da fonte (feito no computador); o celular só preserva ao salvar. */
     val crop: SceneCrop = SceneCrop(),
+    // Foto de fundo (type "photo"): o ajuste é feito no computador; o celular mostra e preserva.
+    /** Arquivo da foto, na mídia do computador. */
+    val file: String? = null,
+    /** Ampliação em %. */
+    val zoom: Int = 100,
+    /** Que parte aparece: 0 = esquerda/cima, 100 = direita/baixo. */
+    val panX: Float = 50f,
+    val panY: Float = 50f,
+    /** Quartos de volta no sentido horário. */
+    val turn: Int = 0,
+    /** Quanto escurece, em %. */
+    val dark: Int = 0,
 )
+
+/** Onde a foto [iw]×[ih] (já girada) fica numa caixa [bw]×[bh]: x, y, largura, altura (igual ao `photo_rect` do Rust). */
+fun photoRect(bw: Float, bh: Float, iw: Float, ih: Float, l: SceneLayer): FloatArray {
+    val kx = bw / iw.coerceAtLeast(1f)
+    val ky = bh / ih.coerceAtLeast(1f)
+    val k = (if (l.fit == "fit") minOf(kx, ky) else maxOf(kx, ky)) * l.zoom / 100f
+    val w = iw.coerceAtLeast(1f) * k
+    val h = ih.coerceAtLeast(1f) * k
+    return floatArrayOf((bw - w) * l.panX / 100f, (bh - h) * l.panY / 100f, w, h)
+}
 
 /** Corte de cada lado, em % da fonte (igual ao `Crop` do Rust). */
 @Serializable

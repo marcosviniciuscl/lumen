@@ -207,7 +207,9 @@
 
   async function remove(m: MediaItem) {
     menuFor = null;
-    if (!confirm(`Apagar “${m.name}” da biblioteca? O arquivo copiado para o Lumen também é apagado.`)) return;
+    const scenes = (live.state?.scene_set.scenes ?? []).filter((sc) => sc.layers.some((l) => l.type === "photo" && l.file === m.file));
+    const used = scenes.length ? ` É a foto de fundo de: ${scenes.map((sc) => sc.name).join(", ")}.` : "";
+    if (!confirm(`Apagar “${m.name}” da biblioteca? O arquivo copiado para o Lumen também é apagado.${used}`)) return;
     try {
       await api.deleteMedia(m.id);
       await load();

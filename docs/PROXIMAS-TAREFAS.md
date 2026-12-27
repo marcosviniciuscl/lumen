@@ -2,6 +2,30 @@
 
 Leia antes o `AGENTS.md` (regras, estrutura, comandos).
 
+## Converter vídeo e foto de fundo nas cenas (27/12/2026)
+
+Pedido do usuário. Nenhum dos dois tem prancha: seguem o estilo da Mídia e do editor de cena (15).
+
+- **Converter vídeo** (`convert.rs`): botão "Converter" em cima da miniatura dos vídeos em AV1 e
+  outros formatos pesados, com a porcentagem e Cancelar; "Voltar ao original" e "Apagar o original"
+  no menu ⋮. "Converter vídeos ao importar" em Configurações › Vídeos e imagens, desligado.
+- **Foto de fundo** nas cenas: editor › Adicionar › Foto de fundo (ou "Usar uma foto no lugar" no
+  fundo escuro). Ampliar, posição (ou arrastar), preencher/caber, girar, espelhar, escurecer, cortar
+  (Alt + borda) e "Usar em todas as cenas".
+- **Foto de celular em pé** saía deitada no telão nativo (faltava ler a posição anotada na foto):
+  corrigido para todas as imagens.
+- A limpeza da mídia vinda do celular não apaga mais a foto que é fundo de cena, papel de parede ou
+  fundo do texto.
+- **App Android 0.9.6:** mostra a foto na miniatura da cena e a preserva no ajuste rápido. O 0.9.5
+  apaga a foto ao salvar um ajuste.
+
+**Falta conferir (o usuário testa):**
+
+- Converter o vídeo em AV1 dele: a porcentagem, o som, e voltar ao original.
+- A foto de fundo no telão, comparada com o editor (ampliada, girada, escurecida).
+- Uma foto tirada com o celular em pé, projetada pela Mídia e como fundo de cena.
+- Instalar o app 0.9.6 e fazer um ajuste rápido numa cena com foto.
+
 ## Telão e janela mais leves (27/12/2026)
 
 Pedido do usuário: melhorar mais o desempenho ("faça do 1 ao 6"). Feito:

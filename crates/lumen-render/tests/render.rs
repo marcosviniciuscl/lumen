@@ -631,6 +631,53 @@ fn scene_switch_and_plain_projection() {
 }
 
 /// Legenda (lower third) com a referência e o texto; logo pequeno no canto.
+/// Foto de fundo: metade de cima vermelha, metade de baixo azul (400×200).
+#[test]
+fn scene_background_photo() {
+    let Some(g) = gpu() else { return };
+    let dir = tempdir().join("foto");
+    std::fs::create_dir_all(&dir).unwrap();
+    let img = image::RgbaImage::from_fn(400, 200, |_, y| if y < 100 { image::Rgba([220, 0, 0, 255]) } else { image::Rgba([0, 0, 220, 255]) });
+    img.save(dir.join("foto.png")).unwrap();
+    let photo = |zoom, pan_y, turn, dark| LayerKind::Photo { file: "foto.png".into(), zoom, pan_x: 50.0, pan_y, turn, dark };
+    let shot = |g: &Arc<Gpu>, layer: SceneLayer| {
+        let (_, st) = scene_output(g.clone(), vec![layer]);
+        let cfg = lumen_core::stage::OutputConfig { scenes: true, ..Default::default() };
+        let mut o = Output::new(g.clone(), Settings { cfg, media_dir: dir.clone(), ..Settings::default() }, Box::new(|_| None));
+        o.resize(640, 360);
+        o.set_state(st);
+        // A foto carrega em outra thread.
+        for _ in 0..300 {
+            let img = o.render_rgba();
+            if img.chunks(4).any(|p| p[0] > 90 || p[2] > 90) {
+                return img;
+            }
+            std::thread::sleep(std::time::Duration::from_millis(10));
+        }
+        panic!("a foto não carregou");
+    };
+    let full = |kind| scene_layer("foto", kind, 0.0, 0.0, 100.0, 100.0);
+    let i = shot(&g, full(photo(100, 50.0, 0, 0)));
+    is(px(&i, 640, 320, 60), [220, 0, 0], "em cima");
+    is(px(&i, 640, 320, 300), [0, 0, 220], "embaixo");
+    let i = shot(&g, full(photo(200, 0.0, 0, 0)));
+    is(px(&i, 640, 320, 300), [220, 0, 0], "ampliada, encostada em cima");
+    let i = shot(&g, full(photo(100, 50.0, 1, 0)));
+    is(px(&i, 640, 100, 180), [0, 0, 220], "girada: o de baixo vai para a esquerda");
+    is(px(&i, 640, 540, 180), [220, 0, 0], "girada: o de cima vai para a direita");
+    let mut l = full(photo(100, 50.0, 1, 0));
+    l.mirror = true;
+    let i = shot(&g, l);
+    is(px(&i, 640, 100, 180), [220, 0, 0], "girada e espelhada");
+    let i = shot(&g, full(photo(100, 50.0, 0, 50)));
+    is(px(&i, 640, 320, 60), [110, 0, 0], "escurecida");
+    let mut l = full(photo(100, 50.0, 0, 0));
+    l.fit = Fit::Fit;
+    let i = shot(&g, l);
+    is(px(&i, 640, 320, 10), [0, 0, 0], "cabe inteira: sobra preto em cima");
+    is(px(&i, 640, 320, 60), [220, 0, 0], "cabe inteira");
+}
+
 #[test]
 fn scene_caption_and_corner_logo() {
     let Some(g) = gpu() else { return };

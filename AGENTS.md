@@ -105,7 +105,14 @@ scripts/versao.sh       Muda a versão em todos os arquivos (`correcao`, `novida
 - `model.rs`: os tipos que trafegam entre as partes (`LiveState`, `ServiceItem`, `Slide`,
   `OutputConfig`…). O serde usa `snake_case`.
 - `scenes.rs`: cenas por camadas, com posição em % de um quadro 1920×1080.
-  - Camadas: câmera, projeção, legenda, nome, logo e fundo.
+  - Camadas: câmera, projeção, legenda, nome, logo, fundo escuro e foto.
+  - **Foto de fundo** (`LayerKind::Photo`: `file` da Mídia, `zoom`, `pan_x`/`pan_y`, `turn`, `dark`;
+    caber/preencher e espelhar são os da camada). As contas são as mesmas em quatro lugares:
+    `photo_rect` (`scenes.rs`, usado pelo telão), `photoRect` em `scenes.ts` (`PhotoLayer.svelte`) e
+    `photoRect` no `Model.kt`. No editor, arrastar a foto na tela inteira escolhe a parte que
+    aparece (`startPan`), "Usar em todas as cenas" pula as cobertas por câmera, projeção ou logo
+    (`coversAll`) e os layouts rápidos mantêm a foto (`withPhoto`). O telão deixa carregadas as
+    fotos da cena no ar, da prévia e das automações (`scene_photos`).
   - Camada de câmera: uma fonte fixa (`source`: qualquer câmera, tela, janela ou página) ou uma
     vaga (`slot`; `SLOTS = 3`). `SceneSet::camera_of` resolve. Câmera nova entra sozinha numa vaga
     livre. `cameras_on_air` diz que fontes aparecem agora (cenas no ar + câmera no telão).
@@ -456,6 +463,15 @@ scripts/versao.sh       Muda a versão em todos os arquivos (`correcao`, `novida
     `start` acompanha o estado e a página fora do ar fica muda. O volume entra pela
     `browser/preload.js` (em todos os quadros da página, qualquer site): multiplica o volume de cada
     `<video>`/`<audio>`; o mudo é o do Electron;
+  - `convert.rs`: **converter vídeos pesados** (AV1 e o que não for H.264, HEVC ou VP9:
+    `heavy_codec` em `lumen-core/media.rs`) para H.264 com o ffmpeg: NVENC e, se não der, x264. O
+    formato (`MediaItem.codec`) é visto ao abrir e ao importar (`look_at_new`, lendo o texto do
+    `ffmpeg -i`; o ffprobe não vai no pacote). Fila de um por vez, prioridade baixa, evento
+    `conversions`; o convertido só entra no lugar com o vídeo fora do ar
+    (`Engine::media_file_changed` troca no culto e no papel de parede) e o original fica em
+    `MediaItem.original` até "Apagar o original". `general.auto_convert` (desligado) converte
+    sozinho só o que acabou de ser importado, com o telão sem vídeo. Na interface:
+    `conversions.svelte.ts` e o botão em cima da miniatura (`MediaView`);
   - `media.rs`: biblioteca. `builtin_background` põe um fundo pronto da Bíblia na Mídia (as imagens
     vão dentro do programa com `include_bytes!`; a lista é a mesma de `src/lib/backgrounds.ts`);
   - `sound.rs`: saída de som (a libmpv recusa `seek` enquanto o arquivo carrega: abra já no ponto
@@ -771,6 +787,9 @@ dependências, HTTP na rede local, um recurso sem uso). Não crie avisos novos.
   (`black_video_thumbs` no Rust diz quais).
 - **libmpv:** `mpv_create` falha se `LC_NUMERIC` não for "C" (o GTK põe o do português). `mpv::api()`
   ajusta isso ao carregar; não chame `setlocale(LC_ALL, ...)` depois.
+- **Foto de celular:** vem deitada, com a posição certa anotada (EXIF). O navegador acerta sozinho; no
+  telão nativo quem acerta é `open_upright` (`output.rs`) e, no Android, o `ImageDecoder`
+  (`decodeUpright`). Imagem nova na tela: passe por eles.
 - **libmpv, vídeo gravado em pé:** o celular grava deitado e marca "girar 90°". Girar pela libmpv
   na API de software derruba o programa inteiro (`mp_image_crop: Assertion`, na 0.40). Por isso
   `video-rotate=no` e o giro na placa (`Player::turn`, `Gpu::turn`). Não tire.

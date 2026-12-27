@@ -39,6 +39,42 @@ pub enum LayerKind {
     Logo,
     /// Fundo escuro em degradê.
     Background,
+    /// Foto (uma imagem da Mídia), em geral atrás de tudo no lugar do fundo escuro. Caber ou
+    /// preencher e espelhar são os da camada (`fit`, `mirror`).
+    Photo {
+        /// Nome do arquivo na pasta da mídia.
+        file: String,
+        /// Ampliação em % (100 = só o que o enquadramento pede).
+        #[serde(default = "photo_zoom")]
+        zoom: u16,
+        /// Que parte aparece, como o `object-position` do CSS: 0 = esquerda/cima, 100 = direita/baixo.
+        #[serde(default = "middle")]
+        pan_x: f32,
+        #[serde(default = "middle")]
+        pan_y: f32,
+        /// Quartos de volta no sentido horário (0 a 3).
+        #[serde(default)]
+        turn: u8,
+        /// Quanto escurece, em % (o que está por cima lê melhor).
+        #[serde(default)]
+        dark: u8,
+    },
+}
+
+fn photo_zoom() -> u16 {
+    100
+}
+fn middle() -> f32 {
+    50.0
+}
+
+/// Onde a foto `iw`×`ih` (já girada) fica dentro da caixa `b` (x, y, w, h). `cover` preenche a
+/// caixa; senão a foto cabe inteira. Igual ao `photoRect` de `scenes.ts`.
+pub fn photo_rect(b: [f32; 4], iw: f32, ih: f32, cover: bool, zoom: u16, pan: (f32, f32)) -> [f32; 4] {
+    let (kx, ky) = (b[2] / iw.max(1.0), b[3] / ih.max(1.0));
+    let k = if cover { kx.max(ky) } else { kx.min(ky) } * zoom as f32 / 100.0;
+    let (w, h) = (iw.max(1.0) * k, ih.max(1.0) * k);
+    [b[0] + (b[2] - w) * pan.0 / 100.0, b[1] + (b[3] - h) * pan.1 / 100.0, w, h]
 }
 
 /// Como a imagem ocupa a camada.
@@ -269,6 +305,15 @@ pub fn templates() -> Vec<SceneDef> {
     ]
 }
 
+impl SceneDef {
+    pub fn photos(&self) -> impl Iterator<Item = &str> {
+        self.layers.iter().filter_map(|l| match &l.kind {
+            LayerKind::Photo { file, .. } => Some(file.as_str()),
+            _ => None,
+        })
+    }
+}
+
 impl SceneSet {
     pub fn get(&self, id: &str) -> Option<&SceneDef> {
         self.scenes.iter().find(|s| s.id == id)
@@ -302,6 +347,17 @@ impl SceneSet {
                 if source.as_ref().is_some_and(|x| x.trim().is_empty() || x.len() > 200) {
                     *source = None;
                 }
+            }
+            if let LayerKind::Photo { file, zoom, pan_x, pan_y, turn, dark } = &mut l.kind {
+                // Só arquivo da pasta da mídia, nunca um caminho.
+                if file.trim().is_empty() || file.len() > 255 || file.contains(['/', '\\']) || file.starts_with('.') {
+                    return Err("a foto de fundo não é da Mídia".into());
+                }
+                *zoom = (*zoom).clamp(100, 400);
+                *pan_x = pan_x.clamp(0.0, 100.0);
+                *pan_y = pan_y.clamp(0.0, 100.0);
+                *turn %= 4;
+                *dark = (*dark).min(95);
             }
         }
         scene.auto.dedup();
@@ -337,6 +393,11 @@ impl SceneSet {
             LayerKind::Camera { slot, .. } => self.slots.get(*slot as usize)?.as_deref(),
             _ => None,
         }
+    }
+
+    /// Arquivos das fotos usadas nas cenas (para não apagar da Mídia sozinho).
+    pub fn photos(&self) -> impl Iterator<Item = &str> {
+        self.scenes.iter().flat_map(|s| s.photos())
     }
 
     /// Corrige dados antigos/estranhos ao carregar.
@@ -437,6 +498,33 @@ mod tests {
         assert_eq!(fixed.kind, LayerKind::Camera { slot: 0, source: Some("pc-tela-0".into()) });
         let back: Layer = serde_json::from_value(serde_json::json!({"id":"p","type":"projection","x":0,"y":0,"w":100,"h":100})).unwrap();
         assert!(back.visible && back.enter_ms == 400);
+    }
+
+    #[test]
+    fn photo_layer_has_defaults_and_is_validated() {
+        // O app do celular não manda os campos que estão no padrão.
+        let l: Layer = serde_json::from_value(serde_json::json!({"id":"foto","type":"photo","file":"a.jpg","x":0,"y":0,"w":100,"h":100})).unwrap();
+        assert_eq!(l.kind, LayerKind::Photo { file: "a.jpg".into(), zoom: 100, pan_x: 50.0, pan_y: 50.0, turn: 0, dark: 0 });
+        let mut set = SceneSet::default();
+        let scene = |kind| SceneDef { id: "s".into(), name: "S".into(), layers: vec![layer("foto", kind, 0.0, 0.0, 100.0, 100.0)], auto: vec![], template: None };
+        set.save(scene(LayerKind::Photo { file: "a.jpg".into(), zoom: 9000, pan_x: -5.0, pan_y: 300.0, turn: 5, dark: 100 })).unwrap();
+        assert_eq!(set.get("s").unwrap().layers[0].kind, LayerKind::Photo { file: "a.jpg".into(), zoom: 400, pan_x: 0.0, pan_y: 100.0, turn: 1, dark: 95 });
+        assert_eq!(set.photos().collect::<Vec<_>>(), ["a.jpg"]);
+        for bad in ["", "../lumen.db", "/etc/passwd", "c:\\x.jpg", "..", ".oculto"] {
+            let kind = LayerKind::Photo { file: bad.into(), zoom: 100, pan_x: 50.0, pan_y: 50.0, turn: 0, dark: 0 };
+            assert!(set.save(scene(kind)).is_err(), "{bad}");
+        }
+    }
+
+    #[test]
+    fn photo_fills_fits_zooms_and_pans() {
+        let b = [100.0, 0.0, 200.0, 100.0];
+        // Foto quadrada: preenche (sobra em cima e embaixo) ou cabe (sobra dos lados).
+        assert_eq!(photo_rect(b, 50.0, 50.0, true, 100, (50.0, 50.0)), [100.0, -50.0, 200.0, 200.0]);
+        assert_eq!(photo_rect(b, 50.0, 50.0, false, 100, (50.0, 50.0)), [150.0, 0.0, 100.0, 100.0]);
+        // Ampliada 2× e encostada em cima, à esquerda.
+        assert_eq!(photo_rect(b, 200.0, 100.0, true, 200, (0.0, 0.0)), [100.0, 0.0, 400.0, 200.0]);
+        assert_eq!(photo_rect(b, 200.0, 100.0, true, 200, (100.0, 100.0)), [-100.0, -100.0, 400.0, 200.0]);
     }
 
     #[test]

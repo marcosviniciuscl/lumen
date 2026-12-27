@@ -17,7 +17,7 @@ use std::sync::Arc;
 use std::time::Instant;
 
 use lumen_core::model::{Camera, LiveState, OutputMode};
-use lumen_core::scenes::{Bus, Enter, Fit, Layer as SceneLayer, LayerKind, Strength};
+use lumen_core::scenes::{photo_rect, Bus, Enter, Fit, Layer as SceneLayer, LayerKind, Strength};
 
 use super::{sooner, Output, Wake};
 use crate::gpu::{fit, Clip, Compositor, Draw, Fill, Tex};
@@ -238,6 +238,23 @@ impl Output {
         out
     }
 
+    /// Fotos de fundo das cenas que podem aparecer (a do ar, a da prévia e as das automações
+    /// desta saída): já ficam carregadas, para a troca não mostrar o fundo vazio.
+    pub(super) fn scene_photos(&mut self, st: &LiveState, used: &mut HashSet<String>) {
+        let id = self.set.cfg.id.clone();
+        let bus = bus_of(st, &id);
+        let max = super::phys_cover(self.phys());
+        let soon = |s: &lumen_core::scenes::SceneDef| s.id == bus.program || s.id == bus.preview || s.auto.iter().any(|a| a.output == id);
+        for l in st.scene_set.scenes.iter().filter(|s| soon(s)).flat_map(|s| &s.layers) {
+            if let LayerKind::Photo { file, turn, .. } = &l.kind {
+                let path = self.set.media_dir.join(file);
+                if used.insert(super::Images::key(&path, *turn)) {
+                    self.images.get_turned(&path, max, *turn);
+                }
+            }
+        }
+    }
+
     /// Desenha a projeção numa textura do tamanho da tela.
     fn render_projection(&mut self, draws: &[Draw]) -> Arc<Tex> {
         let (pw, ph) = self.phys();
@@ -285,6 +302,17 @@ impl Output {
             LayerKind::Background => {
                 let fill = Fill::Radial { from: hex("#22223a"), to: hex("#0b0c12"), center: [0.3, 0.2], radii: [1.2, 0.9], stop: 0.7 };
                 out.push(Draw::at(src, fill, op).clipped(clip));
+            }
+            LayerKind::Photo { file, zoom, pan_x, pan_y, turn, dark } => {
+                let path = self.set.media_dir.join(file);
+                if let Some(t) = self.images.get_turned(&path, super::phys_cover(self.phys()), *turn) {
+                    let r = photo_rect(src, t.w as f32, t.h as f32, l.fit != Fit::Fit, *zoom, (*pan_x, *pan_y));
+                    let uv = if l.mirror { [1.0, 0.0, 0.0, 1.0] } else { [0.0, 0.0, 1.0, 1.0] };
+                    out.push(Draw::at(r, Fill::Tex { tex: t, uv, opaque: false }, op).clipped(clip));
+                    if *dark > 0 {
+                        out.push(Draw::at(r, Fill::Solid([0, 0, 0, 255]), op * *dark as f32 / 100.0).clipped(clip));
+                    }
+                }
             }
             LayerKind::Projection => {
                 if let Some(t) = proj {

@@ -1,6 +1,7 @@
 package app.lumen.remote
 
 import android.graphics.BitmapFactory
+import androidx.compose.foundation.Canvas
 import androidx.compose.foundation.Image
 import androidx.compose.foundation.background
 import androidx.compose.foundation.border
@@ -47,10 +48,13 @@ import androidx.compose.runtime.setValue
 import androidx.compose.ui.Alignment
 import androidx.compose.ui.Modifier
 import androidx.compose.ui.draw.clip
+import androidx.compose.ui.geometry.Offset
+import androidx.compose.ui.geometry.Size
 import androidx.compose.ui.graphics.Brush
 import androidx.compose.ui.graphics.Color
 import androidx.compose.ui.graphics.ImageBitmap
 import androidx.compose.ui.graphics.asImageBitmap
+import androidx.compose.ui.graphics.drawscope.withTransform
 import androidx.compose.ui.graphics.graphicsLayer
 import androidx.compose.ui.input.pointer.pointerInput
 import androidx.compose.ui.layout.ContentScale
@@ -58,10 +62,18 @@ import androidx.compose.ui.text.font.FontWeight
 import androidx.compose.ui.text.style.TextAlign
 import androidx.compose.ui.text.style.TextOverflow
 import androidx.compose.ui.unit.Dp
+import androidx.compose.ui.unit.IntOffset
+import androidx.compose.ui.unit.IntSize
 import androidx.compose.ui.unit.dp
 import androidx.compose.ui.unit.sp
 import androidx.compose.ui.window.Dialog
 import androidx.lifecycle.compose.collectAsStateWithLifecycle
+import java.util.concurrent.TimeUnit
+import kotlin.coroutines.resume
+import kotlin.math.roundToInt
+import kotlinx.coroutines.delay
+import kotlinx.coroutines.suspendCancellableCoroutine
+import kotlinx.coroutines.withTimeoutOrNull
 import kotlinx.serialization.json.encodeToJsonElement
 import okhttp3.OkHttpClient
 import okhttp3.Request
@@ -69,11 +81,6 @@ import okhttp3.Response
 import okhttp3.WebSocket
 import okhttp3.WebSocketListener
 import okio.ByteString
-import kotlinx.coroutines.delay
-import kotlinx.coroutines.suspendCancellableCoroutine
-import kotlinx.coroutines.withTimeoutOrNull
-import kotlin.coroutines.resume
-import java.util.concurrent.TimeUnit
 
 /** Aba Cenas (prancha 11l): No ar e Prévia de cada telão, câmeras e cenas. */
 @Composable
@@ -233,6 +240,7 @@ fun SceneThumb(client: LumenClient, s: LiveState, sc: SceneDef?, modifier: Modif
             ) {
                 when (l.type) {
                     "background" -> Box(Modifier.fillMaxSize().background(Brush.radialGradient(listOf(Color(0xFF22223A), Color(0xFF0B0C12)))))
+                    "photo" -> ScenePhoto(client.host, l)
                     "projection" -> {
                         val text = s.liveSlide?.text?.takeIf { s.mode == "normal" && it.isNotBlank() }
                         Box(
@@ -279,6 +287,32 @@ fun SceneThumb(client: LumenClient, s: LiveState, sc: SceneDef?, modifier: Modif
                 }
             }
         }
+    }
+}
+
+/** A foto de fundo da cena, com o corte, a ampliação, o giro e o escurecer feitos no computador. */
+@Composable
+private fun ScenePhoto(host: Host, l: SceneLayer) {
+    val img = netImage(l.file?.let { mediaUrl(host, it) }) ?: return
+    Canvas(Modifier.fillMaxSize()) {
+        val odd = l.turn % 2 == 1
+        // A fonte inteira: o corte esconde as bordas (a caixa já recorta).
+        val fw = (1f - (l.crop.left + l.crop.right) / 100f).coerceAtLeast(0.01f)
+        val fh = (1f - (l.crop.top + l.crop.bottom) / 100f).coerceAtLeast(0.01f)
+        val (bw, bh) = size.width / fw to size.height / fh
+        val (iw, ih) = if (odd) img.height to img.width else img.width to img.height
+        val (px, py, pw, ph) = photoRect(bw, bh, iw.toFloat(), ih.toFloat(), l)
+        val x = px - bw * l.crop.left / 100f
+        val y = py - bh * l.crop.top / 100f
+        val (w, h) = if (odd) ph to pw else pw to ph
+        withTransform({
+            translate(x + pw / 2, y + ph / 2)
+            scale(if (l.mirror) -1f else 1f, 1f, Offset.Zero)
+            rotate(l.turn * 90f, Offset.Zero)
+        }) {
+            drawImage(img, dstOffset = IntOffset((-w / 2).roundToInt(), (-h / 2).roundToInt()), dstSize = IntSize(w.roundToInt(), h.roundToInt()))
+        }
+        if (l.dark > 0) drawRect(Color.Black.copy(alpha = l.dark / 100f), Offset(x, y), Size(pw, ph))
     }
 }
 
@@ -349,7 +383,7 @@ private fun detect(sc: SceneDef): String {
     }
 }
 
-private fun rebuild(sc: SceneDef, layout: String, withName: Boolean, withProj: Boolean, withLogo: Boolean, source: String?): SceneDef {
+internal fun rebuild(sc: SceneDef, layout: String, withName: Boolean, withProj: Boolean, withLogo: Boolean, source: String?): SceneDef {
     val first = sc.layers.firstOrNull { it.type == "camera" }
     val camSlot = first?.slot ?: 0
     val cam = { x: Float, y: Float, w: Float, h: Float, r: Int, sh: String -> layerOf("camera", "camera", x, y, w, h, r, sh).copy(slot = camSlot, source = source) }
@@ -380,7 +414,10 @@ private fun rebuild(sc: SceneDef, layout: String, withName: Boolean, withProj: B
     val name = sc.layers.firstOrNull { it.type == "name" }
         ?: layerOf("nome", "name", if (layout == "side") 3.5f else 4f, if (layout == "side") 62f else 80f, 34f, 9f, enter = "slide_left")
     val logo = sc.layers.firstOrNull { it.type == "logo" && it.w < 50 } ?: layerOf("logo-canto", "logo", 88f, 4f, 9f, 16f)
-    return sc.copy(layers = main + kept + listOfNotNull(name.takeIf { withName }, logo.takeIf { withLogo }))
+    // A foto de fundo continua atrás de tudo, no lugar do fundo escuro do layout.
+    val photo = sc.layers.firstOrNull { it.type == "photo" }
+    val base = if (photo != null) listOf(photo) + main.filter { it.type != "background" } else main
+    return sc.copy(layers = base + kept + listOfNotNull(name.takeIf { withName }, logo.takeIf { withLogo }))
 }
 
 @OptIn(ExperimentalMaterial3Api::class)

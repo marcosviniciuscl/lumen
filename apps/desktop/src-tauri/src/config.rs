@@ -444,7 +444,15 @@ fn expire_phone_media(app: &AppHandle) {
     in_use.extend([&s.live_media, &s.preview_media, &s.live_audio].into_iter().flatten().map(|m| m.id));
     let gone = {
         let db = st.engine.db();
-        let days = GeneralSettings::load(&db).unwrap_or_default().remote.keep_days;
+        let general = GeneralSettings::load(&db).unwrap_or_default();
+        // Fotos que são fundo de cena, papel de parede ou fundo do texto também estão em uso.
+        let mut files: Vec<String> = s.scene_set.photos().map(str::to_string).collect();
+        files.extend([&general.text.bible_background, &general.text.text_background].into_iter().flatten().cloned());
+        if let lumen_core::model::Background::Image { file } | lumen_core::model::Background::Video { file, .. } = &s.wallpaper {
+            files.push(file.clone());
+        }
+        in_use.extend(db.list_media(lumen_core::media::MediaFilter::All, "").unwrap_or_default().iter().filter(|m| files.contains(&m.file)).map(|m| m.id));
+        let days = general.remote.keep_days;
         lumen_core::media::expire_phone_media(&db, days, lumen_core::engine::now_ms(), &in_use)
     };
     match gone {

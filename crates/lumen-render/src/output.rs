@@ -184,8 +184,27 @@ struct Decoded {
     rgba: Vec<u8>,
 }
 
+struct ImageJob {
+    key: String,
+    path: PathBuf,
+    max: (u32, u32),
+    /// Quartos de volta no sentido horário (foto de fundo das cenas).
+    turn: u8,
+}
+
+/// Abre a imagem em pé: foto de celular vem deitada, com a posição certa anotada (EXIF).
+/// O navegador já faz isso sozinho.
+fn open_upright(path: &Path) -> image::ImageResult<image::DynamicImage> {
+    use image::ImageDecoder;
+    let mut dec = image::ImageReader::open(path)?.with_guessed_format()?.into_decoder()?;
+    let orientation = dec.orientation().unwrap_or(image::metadata::Orientation::NoTransforms);
+    let mut img = image::DynamicImage::from_decoder(dec)?;
+    img.apply_orientation(orientation);
+    Ok(img)
+}
+
 struct Images {
-    tx: mpsc::Sender<(String, PathBuf, u32, u32)>,
+    tx: mpsc::Sender<ImageJob>,
     rx: mpsc::Receiver<Decoded>,
     ready: HashMap<String, Arc<Tex>>,
     pending: std::collections::HashSet<String>,
@@ -193,19 +212,25 @@ struct Images {
 
 impl Images {
     fn new() -> Self {
-        let (tx, jobs) = mpsc::channel::<(String, PathBuf, u32, u32)>();
+        let (tx, jobs) = mpsc::channel::<ImageJob>();
         let (done, rx) = mpsc::channel();
         std::thread::Builder::new()
             .name("lumen-imagens".into())
             .spawn(move || {
-                for (key, path, mw, mh) in jobs {
-                    let out = match image::open(&path) {
+                for ImageJob { key, path, max: (mw, mh), turn } in jobs {
+                    let out = match open_upright(&path) {
                         Ok(img) => {
                             // Reduz para o tamanho da tela (fotos de celular são enormes).
                             let img = if img.width() > mw || img.height() > mh {
                                 img.resize(mw, mh, image::imageops::FilterType::Triangle)
                             } else {
                                 img
+                            };
+                            let img = match turn % 4 {
+                                1 => img.rotate90(),
+                                2 => img.rotate180(),
+                                3 => img.rotate270(),
+                                _ => img,
                             };
                             let mut rgba = img.to_rgba8();
                             premultiply(&mut rgba);
@@ -227,12 +252,22 @@ impl Images {
 
     /// A textura, se já carregada (senão pede e devolve `None`).
     fn get(&mut self, path: &Path, max: (u32, u32)) -> Option<Arc<Tex>> {
-        let key = path.to_string_lossy().to_string();
+        self.get_turned(path, max, 0)
+    }
+
+    /// Chave da imagem girada `turn` quartos de volta (a mesma foto em pé e girada são duas).
+    fn key(path: &Path, turn: u8) -> String {
+        let p = path.to_string_lossy();
+        if turn == 0 { p.to_string() } else { format!("{p}\u{0}{turn}") }
+    }
+
+    fn get_turned(&mut self, path: &Path, max: (u32, u32), turn: u8) -> Option<Arc<Tex>> {
+        let key = Self::key(path, turn);
         if let Some(t) = self.ready.get(&key) {
             return Some(t.clone());
         }
         if self.pending.insert(key.clone()) {
-            let _ = self.tx.send((key, path.to_path_buf(), max.0, max.1));
+            let _ = self.tx.send(ImageJob { key, path: path.to_path_buf(), max, turn });
         }
         None
     }
@@ -928,6 +963,9 @@ impl Output {
             .collect();
         if self.layers.len() > 24 {
             self.layers.retain(|k, _| keep.contains(k) && (k.starts_with("text:") || k.starts_with("logo:")));
+        }
+        if self.scene_mode {
+            self.scene_photos(&st, &mut used_images);
         }
         self.images.keep(&used_images);
 

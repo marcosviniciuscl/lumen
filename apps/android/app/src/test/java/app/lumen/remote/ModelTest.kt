@@ -35,6 +35,34 @@ class ModelTest {
     }
 
     @Test
+    fun scenePhotoSurvivesTheQuickAdjust() {
+        // Como o Rust manda a camada (números com ponto) e o que volta ao salvar.
+        val json = """{"id":"s","name":"S","layers":[
+            {"id":"foto","type":"photo","file":"a.jpg","zoom":150,"pan_x":20.5,"pan_y":50.0,"turn":1,"dark":30,"x":0.0,"y":0.0,"w":100.0,"h":100.0},
+            {"id":"camera","type":"camera","slot":0,"x":2.0,"y":26.5,"w":47.0,"h":47.0},
+            {"id":"projecao","type":"projection","x":51.0,"y":26.5,"w":47.0,"h":47.0}],"auto":[],"template":null}"""
+        val sc = LumenJson.decodeFromString<SceneDef>(json)
+        for (layout in listOf("full", "side", "6040", "corner")) {
+            val out = rebuild(sc, layout, withName = false, withProj = true, withLogo = false, source = null)
+            assertEquals(layout, sc.layers[0], out.layers[0])
+            assertEquals(layout, 0, out.layers.count { it.type == "background" })
+        }
+        val back = LumenJson.encodeToString(SceneLayer.serializer(), sc.layers[0])
+        assertEquals(sc.layers[0], LumenJson.decodeFromString(SceneLayer.serializer(), back))
+        assertEquals(true, back.contains("\"pan_x\":20.5") && back.contains("\"file\":\"a.jpg\""))
+    }
+
+    @Test
+    fun scenePhotoFillsAndFits() {
+        val l = SceneLayer(id = "foto", type = "photo", x = 0f, y = 0f, w = 100f, h = 100f)
+        // `+ 0f`: -0.0 e 0.0 são o mesmo lugar.
+        fun rect(iw: Float, ih: Float, l: SceneLayer) = photoRect(200f, 100f, iw, ih, l).map { it + 0f }
+        assertEquals(listOf(0f, -50f, 200f, 200f), rect(50f, 50f, l))
+        assertEquals(listOf(50f, 0f, 100f, 100f), rect(50f, 50f, l.copy(fit = "fit")))
+        assertEquals(listOf(-200f, 0f, 400f, 200f), rect(200f, 100f, l.copy(zoom = 200, panX = 100f, panY = 0f)))
+    }
+
+    @Test
     fun parsesTypedAddresses() {
         assertEquals(Host("192.168.0.10", "192.168.0.10", 7070), Saved.parse(" 192.168.0.10 "))
         assertEquals(7071, Saved.parse("http://10.0.0.2:7071/#/output/main")!!.port)

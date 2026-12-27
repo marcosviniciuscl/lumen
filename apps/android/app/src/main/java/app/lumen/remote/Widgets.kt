@@ -1,6 +1,8 @@
 package app.lumen.remote
 
 import android.graphics.BitmapFactory
+import android.graphics.ImageDecoder
+import android.os.Build
 import android.util.LruCache
 import androidx.compose.foundation.Image
 import androidx.compose.foundation.background
@@ -36,6 +38,7 @@ import kotlinx.coroutines.withContext
 import okhttp3.OkHttpClient
 import okhttp3.Request
 import java.net.URLEncoder
+import java.nio.ByteBuffer
 
 private val imageHttp = OkHttpClient()
 private val imageCache = LruCache<String, ImageBitmap>(80)
@@ -43,23 +46,37 @@ private val imageCache = LruCache<String, ImageBitmap>(80)
 fun mediaUrl(host: Host, file: String): String =
     "${host.base}/media/" + URLEncoder.encode(file, "UTF-8").replace("+", "%20")
 
-/** Imagem da pasta de mídia do Lumen (miniaturas), com cache. */
+/** Abre a imagem em pé (foto de celular vem deitada, com a posição certa anotada). */
+private fun decodeUpright(bytes: ByteArray): ImageBitmap? {
+    // Miniaturas são pequenas; fotos grandes são reduzidas.
+    val sample = if (bytes.size > 1_500_000) 4 else 1
+    if (Build.VERSION.SDK_INT >= 28) {
+        return ImageDecoder.decodeBitmap(ImageDecoder.createSource(ByteBuffer.wrap(bytes))) { d, _, _ -> d.setTargetSampleSize(sample) }.asImageBitmap()
+    }
+    return BitmapFactory.decodeByteArray(bytes, 0, bytes.size, BitmapFactory.Options().apply { inSampleSize = sample })?.asImageBitmap()
+}
+
+/** Imagem da pasta de mídia do Lumen, com cache; `null` enquanto carrega. */
 @Composable
-fun NetImage(url: String?, modifier: Modifier = Modifier, scale: ContentScale = ContentScale.Crop) {
+fun netImage(url: String?): ImageBitmap? {
     val img by produceState(url?.let { imageCache.get(it) }, url) {
         if (url == null || value != null) return@produceState
         value = withContext(Dispatchers.IO) {
             runCatching {
                 imageHttp.newCall(Request.Builder().url(url).build()).execute().use { r ->
                     val bytes = r.body?.bytes() ?: return@use null
-                    // Miniaturas são pequenas; fotos grandes são reduzidas.
-                    val opts = BitmapFactory.Options().apply { inSampleSize = if (bytes.size > 1_500_000) 4 else 1 }
-                    BitmapFactory.decodeByteArray(bytes, 0, bytes.size, opts)?.asImageBitmap()
+                    decodeUpright(bytes)
                 }
             }.getOrNull()?.also { imageCache.put(url, it) }
         }
     }
-    img?.let { Image(it, null, modifier, contentScale = scale) } ?: Box(modifier.background(C.s3))
+    return img
+}
+
+/** A imagem da mídia (miniaturas) já na tela. */
+@Composable
+fun NetImage(url: String?, modifier: Modifier = Modifier, scale: ContentScale = ContentScale.Crop) {
+    netImage(url)?.let { Image(it, null, modifier, contentScale = scale) } ?: Box(modifier.background(C.s3))
 }
 
 /** Miniatura do que está no telão (texto por cima da mídia, modos). */

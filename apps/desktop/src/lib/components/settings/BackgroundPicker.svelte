@@ -1,5 +1,5 @@
 <script lang="ts">
-  // Escolha de uma imagem de fundo (Bíblia, músicas e textos): fundos prontos, imagens da Mídia e importar.
+  // Escolha de uma imagem de fundo (Bíblia, músicas, textos e cenas): fundos prontos, imagens da Mídia e importar.
   // Só imagem: vídeo atrás do texto tira a atenção de quem lê.
   import { onMount } from "svelte";
   import { api, onMedia, type MediaItem } from "../../api";
@@ -8,7 +8,10 @@
   import { BUILTIN_BACKGROUNDS, builtinOf } from "../../backgrounds";
   import Icon from "../Icon.svelte";
 
-  let { value, onpick }: { value: string | null; onpick: (file: string) => void } = $props();
+  /** `auto`: sem imagem escolhida, começa com o primeiro fundo pronto. `hint`: dica quando não há imagens. */
+  let { value, onpick, auto = true, hint = " Escura atrás do texto lê melhor." }: {
+    value: string | null; onpick: (file: string) => void; auto?: boolean; hint?: string;
+  } = $props();
 
   let images = $state<MediaItem[]>([]);
   const loadImages = () => api.listMedia("images", "").then((l) => (images = l)).catch(() => {});
@@ -16,7 +19,7 @@
     loadImages();
     onMedia(loadImages);
     // Abriu sem imagem escolhida: começa com o primeiro fundo pronto.
-    if (!value) void useBuiltin(BUILTIN_BACKGROUNDS[0].id);
+    if (auto && !value) void useBuiltin(BUILTIN_BACKGROUNDS[0].id);
   });
   // Fundos prontos que já entraram na Mídia não aparecem de novo em "Suas imagens".
   const own = $derived(images.filter((m) => !builtinOf(m.file)));
@@ -71,7 +74,7 @@
     <Icon name="upload" size={16} /><span>Importar</span>
   </button>
 </div>
-{#if !own.length}<p class="muted small">Importe uma foto aqui ou em Mídia › Imagens. Escura atrás do texto lê melhor.</p>{/if}
+{#if !own.length}<p class="muted small">Importe uma foto aqui ou em Mídia › Imagens.{hint}</p>{/if}
 
 <style>
   .small { font-size: 12px; line-height: 1.5; margin: 8px 0 4px; }

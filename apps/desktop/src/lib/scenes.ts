@@ -4,6 +4,20 @@ import type { LiveState } from "./api";
 
 export const SLOTS = 3;
 
+/** Foto da Mídia (em geral atrás de tudo). Os campos ausentes valem o padrão do Rust. */
+export type PhotoKind = {
+  type: "photo";
+  file: string;
+  /** Ampliação em % (100 a 400). */
+  zoom?: number;
+  /** Que parte aparece, 0 a 100 (0 = esquerda/cima). */
+  pan_x?: number;
+  pan_y?: number;
+  /** Quartos de volta no sentido horário. */
+  turn?: number;
+  /** Quanto escurece, em %. */
+  dark?: number;
+};
 export type LayerKind =
   /** Fonte fixa (`source`, id da câmera: celular, webcam, tela, janela, página…)
    * ou, sem ela, a câmera da vaga `slot`. */
@@ -12,7 +26,8 @@ export type LayerKind =
   | { type: "caption" }
   | { type: "name" }
   | { type: "logo" }
-  | { type: "background" };
+  | { type: "background" }
+  | PhotoKind;
 export type Fit = "fill" | "fit" | "crop";
 export type Strength = "none" | "soft" | "strong";
 export type Enter = "none" | "fade" | "slide_left" | "slide_up";
@@ -26,6 +41,24 @@ export function sourceBox(l: Pick<Layer, "x" | "y" | "w" | "h" | "crop">) {
   const w = l.w / Math.max(0.01, 1 - (c.left + c.right) / 100);
   const h = l.h / Math.max(0.01, 1 - (c.top + c.bottom) / 100);
   return { x: l.x - (w * c.left) / 100, y: l.y - (h * c.top) / 100, w, h };
+}
+
+/** Onde a foto `iw`×`ih` (já girada) fica numa caixa `bw`×`bh` (igual ao `photo_rect` do Rust). */
+export function photoRect(bw: number, bh: number, iw: number, ih: number, l: PhotoKind & { fit: Fit }) {
+  const kx = bw / Math.max(1, iw), ky = bh / Math.max(1, ih);
+  const k = ((l.fit === "fit" ? Math.min(kx, ky) : Math.max(kx, ky)) * (l.zoom ?? 100)) / 100;
+  const w = Math.max(1, iw) * k, h = Math.max(1, ih) * k;
+  return { x: ((bw - w) * (l.pan_x ?? 50)) / 100, y: ((bh - h) * (l.pan_y ?? 50)) / 100, w, h };
+}
+/** A foto aparece nesta cena? Câmera, projeção ou logo na tela inteira cobrem tudo. */
+export const coversAll = (sc: SceneDef) =>
+  sc.layers.some(
+    (l) => l.visible && (l.type === "camera" || l.type === "projection" || l.type === "logo") && l.radius === 0 &&
+      l.x <= 0 && l.y <= 0 && l.x + l.w >= 100 && l.y + l.h >= 100,
+  );
+/** A cena com a foto atrás de tudo, no lugar do fundo escuro (ou da foto que ela já tinha). */
+export function withPhoto(layers: Layer[], photo: Layer): Layer[] {
+  return [photo, ...layers.filter((l) => l.type !== "background" && l.type !== "photo")];
 }
 
 export type Layer = LayerKind & {
@@ -69,6 +102,7 @@ export const layerLabel: Record<LayerKind["type"], string> = {
   name: "Nome do pregador",
   logo: "Logo",
   background: "Fundo",
+  photo: "Foto de fundo",
 };
 export const slotLabel = (slot: number) => (slot === 0 ? "Câmera principal" : `Câmera ${slot + 1}`);
 /** Câmera que a camada mostra: a fonte fixa ou a da vaga. */
@@ -175,6 +209,10 @@ export function applySceneCommand(s: LiveState, cmd: { type: string } & Record<s
         if (l.type === "camera") {
           l.slot = clamp(l.slot ?? 0, 0, SLOTS - 1);
           if (!l.source?.trim()) delete l.source;
+        }
+        if (l.type === "photo") {
+          l.zoom = clamp(l.zoom ?? 100, 100, 400);
+          l.dark = clamp(l.dark ?? 0, 0, 95);
         }
       }
       const i = set.scenes.findIndex((x) => x.id === sc.id);

@@ -7,6 +7,7 @@
   import { cameraOf, hasCrop, layerTitle, NO_CROP, sourceBox, type Layer, type SceneDef } from "../scenes";
   import SlideView from "./SlideView.svelte";
   import CameraFeed from "./CameraFeed.svelte";
+  import PhotoLayer from "./PhotoLayer.svelte";
   import Icon from "./Icon.svelte";
 
   let {
@@ -98,6 +99,8 @@
             <div class="src" style={srcStyle(l)}>
             {#if l.type === "background"}
               <div class="bg"></div>
+            {:else if l.type === "photo"}
+              <PhotoLayer {l} w={sourceBox(l).w * 19.2} h={sourceBox(l).h * 10.8} placeholder={placeholders} />
             {:else if l.type === "projection"}
               <div class="proj" style:width={`${projWidth(l)}px`}>
                 <SlideView
