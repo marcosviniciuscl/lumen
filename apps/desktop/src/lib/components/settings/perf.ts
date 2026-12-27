@@ -5,7 +5,7 @@ import type { PerfSettings } from "../../perf";
 /** Campos que os perfis Leve/Equilibrado/Completo definem: mexer vira "personalizado". */
 const PROFILE_KEYS: (keyof PerfSettings)[] = [
   "transitions", "ui_animations", "text_effects", "live_thumbnails", "video_backgrounds",
-  "camera_preview_fps", "max_outputs", "output_resolution", "hw_decode", "max_cameras",
+  "camera_preview_fps", "max_outputs", "output_resolution", "hw_decode",
 ];
 
 export function tweakPerf(patch: Partial<PerfSettings>) {

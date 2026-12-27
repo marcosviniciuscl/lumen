@@ -383,8 +383,7 @@
   }
   /* Ponto piscando: lembra que o registro está crescendo. */
   .dbg { gap: 6px; flex-shrink: 0; }
-  .dbg i { width: 7px; height: 7px; border-radius: 50%; background: var(--warn); animation: dbg-blink 1.6s ease-in-out infinite; }
-  @keyframes dbg-blink { 50% { opacity: 0.25; } }
+  .dbg i { width: 7px; height: 7px; border-radius: 50%; background: var(--warn); }
 
   .corner { position: fixed; right: 20px; bottom: 20px; z-index: 20; display: flex; flex-direction: column; align-items: flex-end; gap: 8px; }
   .corner.sbar { bottom: 44px; }

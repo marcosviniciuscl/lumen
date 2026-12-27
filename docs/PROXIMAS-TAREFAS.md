@@ -2,6 +2,34 @@
 
 Leia antes o `AGENTS.md` (regras, estrutura, comandos).
 
+## Telão e janela mais leves (27/12/2026)
+
+Pedido do usuário: melhorar mais o desempenho ("faça do 1 ao 6"). Feito:
+
+- **Telão sem esperar o vídeo:** com vídeo tocando, tudo caía para 24 quadros por segundo e o
+  desenho parava até 0,2 s. Agora o desenho mais demorado leva 1,8 ms (teste
+  `video_keeps_its_own_pace`).
+- **Câmera a 30 quadros no telão** (era 20 a 24): teste `camera_shows_every_frame`.
+- **Prévia do telão e das câmeras** (Desempenho): a opção existia e não fazia nada; agora limita a
+  cópia do telão e as câmeras na janela (Leve 1, Equilibrado 10, Completo 15 por segundo).
+  "Câmeras ao mesmo tempo" não fazia nada e saiu.
+- **Monitor Ao vivo copiado do telão**, como no OBS: a janela não decodifica o vídeo e as câmeras
+  de novo.
+- **Cor do vídeo:** H.264 1080p30 de teste caiu de 54% para 12% de um núcleo; o HEVC do celular, de
+  52% para 15%. Continua no processador (a libmpv não entrega YUV por essa API): fazer na placa
+  exigiria trocar a forma de o vídeo chegar ao telão.
+- **Queda corrigida:** vídeo gravado com o celular em pé (H.264 com giro) derrubava o Lumen no telão
+  nativo.
+- **Depuração:** a bolinha não pisca mais (redesenhava a janela sem parar) e o `tauri dev` desenha
+  o telão com o código otimizado.
+
+**Falta conferir (o usuário testa):**
+
+- O vídeo do celular gravado em pé no telão: em pé, sem cair.
+- O monitor Ao vivo e o "No ar" de Cenas com o telão aberto (cópia) e fechado (desenho da janela).
+- Vídeo com som: imagem e som juntos, pausar, pular e repetir.
+- O processador na barra de status com câmera + projeção + vídeo.
+
 ## Cenas no telão nativo, sem versão web (27/12/2026)
 
 Pedido do usuário para a virada do ano: um telão só (dentro e fora da igreja), com cenas, e **nada

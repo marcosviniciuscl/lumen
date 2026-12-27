@@ -45,7 +45,8 @@ pub struct PerfSettings {
     pub live_thumbnails: bool,
     /// Vídeo como fundo de música.
     pub video_backgrounds: bool,
-    /// Quadros por segundo das prévias de câmera no operador e no celular (0 = desligado).
+    /// Quadros por segundo da cópia do telão e das prévias de câmera na janela do operador
+    /// (0 = desligado). O telão não muda.
     pub camera_preview_fps: u8,
     /// Quantas saídas podem estar abertas ao mesmo tempo (telão, retornos, transmissão).
     pub max_outputs: u8,
@@ -53,8 +54,6 @@ pub struct PerfSettings {
     pub output_resolution: Resolution,
     /// Usar a placa de vídeo para decodificar vídeos.
     pub hw_decode: bool,
-    /// Quantas câmeras podem estar ligadas ao mesmo tempo nas cenas.
-    pub max_cameras: u8,
     /// API gráfica do telão nativo.
     pub render_backend: RenderBackend,
     /// Quadros por segundo dos telões nativos (0 = igual ao monitor).
@@ -92,7 +91,6 @@ impl PerfSettings {
                 max_outputs: 2,
                 output_resolution: Resolution::P720,
                 hw_decode: false,
-                max_cameras: 1,
                 render_backend: RenderBackend::Auto,
                 output_fps: 0,
             },
@@ -103,11 +101,10 @@ impl PerfSettings {
                 text_effects: true,
                 live_thumbnails: true,
                 video_backgrounds: true,
-                camera_preview_fps: 5,
+                camera_preview_fps: 10,
                 max_outputs: 3,
                 output_resolution: Resolution::P1080,
                 hw_decode: true,
-                max_cameras: 2,
                 render_backend: RenderBackend::Auto,
                 output_fps: 0,
             },
@@ -122,7 +119,6 @@ impl PerfSettings {
                 max_outputs: 6,
                 output_resolution: Resolution::Native,
                 hw_decode: true,
-                max_cameras: 4,
                 render_backend: RenderBackend::Auto,
                 output_fps: 0,
             },
@@ -299,7 +295,7 @@ mod tests {
     fn light_turns_off_heavy_things() {
         let p = PerfSettings::for_profile(Profile::Light);
         assert!(!p.transitions && !p.video_backgrounds && !p.live_thumbnails);
-        assert_eq!(p.max_cameras, 1);
+        assert_eq!(p.camera_preview_fps, 1);
     }
 
     #[test]

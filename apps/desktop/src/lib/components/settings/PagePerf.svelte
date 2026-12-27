@@ -184,13 +184,9 @@
       <Row label="Sombra e brilho no texto do telão" hint="Desligado, a opção de Texto e slides também fica sem efeito." changed={pc("text_effects")}>
         <input type="checkbox" class="switch" checked={p.text_effects} onchange={(e) => tweakPerf({ text_effects: e.currentTarget.checked })} />
       </Row>
-      <Row label="Câmeras ao mesmo tempo" advanced changed={pc("max_cameras")}>
-        <Select value={p.max_cameras} onchange={(v) => tweakPerf({ max_cameras: v })}
-          options={[0, 1, 2, 3, 4].map((n) => ({ value: n, label: n === 0 ? "Nenhuma" : String(n) }))} />
-      </Row>
-      <Row label="Prévia das câmeras" hint="Quadros por segundo no operador e no celular." advanced changed={pc("camera_preview_fps")}>
+      <Row label="Prévia do telão e das câmeras" hint="Quadros por segundo nesta janela. Não muda o telão. Desligada: as câmeras não aparecem aqui." advanced changed={pc("camera_preview_fps")}>
         <Select value={p.camera_preview_fps} onchange={(v) => tweakPerf({ camera_preview_fps: v })}
-          options={[{ value: 0, label: "Desligada" }, ...[1, 5, 15, 30].map((n) => ({ value: n, label: `${n} por segundo` }))]} />
+          options={[{ value: 0, label: "Desligada" }, ...[1, 5, 10, 15, 30].map((n) => ({ value: n, label: `${n} por segundo` }))]} />
       </Row>
     </Card>
 

@@ -1,52 +1,36 @@
 <script lang="ts">
   // Câmera de um celular ao vivo. O servidor manda quadros JPEG pelo
   // WebSocket, sempre o mais novo (quem está lento pula quadros).
-  import { cameraSocketUrl } from "../api";
+  import { cameraSocketUrl, inNet } from "../api";
+  import { watchJpegs } from "../jpegs";
+  import { live as app } from "../live.svelte";
   import Icon from "./Icon.svelte";
 
-  let { id, live = true, cover = false }: { id: string; live?: boolean; cover?: boolean } = $props();
+  let { id, live = true, cover = false, full = false }: {
+    id: string;
+    live?: boolean;
+    cover?: boolean;
+    /** Todos os quadros, mesmo na janela do operador. */
+    full?: boolean;
+  } = $props();
 
   let src = $state("");
   let waiting = $state(true);
 
+  // Na janela do operador são só prévias: menos quadros (Desempenho › Prévia do telão e das
+  // câmeras). Telões, telas pela rede e a página em que se clica (`full`) recebem todos.
+  const fps = $derived(full || inNet || location.hash.startsWith("#/output") ? null : app.perf.camera_preview_fps);
+  const on = $derived(live && fps !== 0);
+
   $effect(() => {
-    if (!live) return;
-    const camId = id;
-    let ws: WebSocket | null = null;
-    let stopped = false;
-    let timer: ReturnType<typeof setTimeout> | undefined;
-    let current = "";
-    const open = async () => {
-      const url = await cameraSocketUrl(camId);
-      if (stopped) return;
-      if (!url) {
-        timer = setTimeout(open, 3000);
-        return;
-      }
-      ws = new WebSocket(url);
-      ws.binaryType = "blob";
-      ws.onmessage = (e) => {
-        if (!(e.data instanceof Blob) || e.data.size === 0) return;
-        const old = current;
-        current = URL.createObjectURL(e.data);
-        src = current;
-        waiting = false;
-        // O quadro anterior pode ainda estar sendo desenhado.
-        if (old) setTimeout(() => URL.revokeObjectURL(old), 1000);
-      };
-      ws.onclose = () => {
-        ws = null;
-        if (stopped) return;
-        waiting = true;
-        timer = setTimeout(open, 1500);
-      };
-    };
-    void open();
+    if (!on) return;
+    const camId = id, limit = fps;
+    const stop = watchJpegs(() => cameraSocketUrl(camId, limit), (s) => {
+      if (s) src = s;
+      waiting = !s;
+    });
     return () => {
-      stopped = true;
-      clearTimeout(timer);
-      ws?.close();
-      if (current) URL.revokeObjectURL(current);
+      stop();
       src = "";
       waiting = true;
     };
@@ -54,13 +38,13 @@
 </script>
 
 <div class="cam">
-  {#if live && src}
+  {#if on && src}
     <img class={{ cover }} {src} alt="" />
   {/if}
-  {#if !live || waiting}
+  {#if !on || waiting}
     <div class="msg">
       <Icon name="camera" size={48} />
-      {#if live}<span>Aguardando a câmera…</span>{/if}
+      {#if on}<span>Aguardando a câmera…</span>{/if}
     </div>
   {/if}
 </div>

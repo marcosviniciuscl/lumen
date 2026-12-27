@@ -117,7 +117,7 @@
     onpointerdown={down} onpointerup={up} onpointermove={move} onpointerleave={(e) => input({ type: "leave", ...at(e) })}
     onwheel={wheel} onkeydown={key} oncontextmenu={(e) => e.preventDefault()}>
     {#if src.on}
-      <CameraFeed id={src.camera} />
+      <CameraFeed id={src.camera} full />
     {:else}
       <div class="bc-off">Página desligada</div>
     {/if}

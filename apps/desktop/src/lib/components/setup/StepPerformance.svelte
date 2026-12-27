@@ -109,13 +109,9 @@
         <label class="field">Telas ao mesmo tempo
           <Select value={perf.max_outputs} onchange={(v) => tweak("max_outputs", v)} options={[1, 2, 3, 4, 6, 8].map((n) => ({ value: n, label: String(n) }))} />
         </label>
-        <label class="field">Câmeras ao mesmo tempo
-          <Select value={perf.max_cameras} onchange={(v) => tweak("max_cameras", v)}
-            options={[0, 1, 2, 3, 4].map((n) => ({ value: n, label: n === 0 ? "Nenhuma" : String(n) }))} />
-        </label>
-        <label class="field">Prévia das câmeras
+        <label class="field">Prévia do telão e das câmeras
           <Select value={perf.camera_preview_fps} onchange={(v) => tweak("camera_preview_fps", v)}
-            options={[{ value: 0, label: "Desligada" }, ...[1, 5, 15, 30].map((n) => ({ value: n, label: `${n} quadro${n > 1 ? "s" : ""}/s` }))]} />
+            options={[{ value: 0, label: "Desligada" }, ...[1, 5, 10, 15, 30].map((n) => ({ value: n, label: `${n} quadro${n > 1 ? "s" : ""}/s` }))]} />
         </label>
       </div>
     </div>

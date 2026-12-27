@@ -42,7 +42,6 @@ export function toDoc(g: GeneralSettings, p: PerfSettings, requirePin: boolean):
       live_thumbnails: p.live_thumbnails,
       ui_animations: p.ui_animations,
       max_outputs: p.max_outputs,
-      max_cameras: p.max_cameras,
       camera_preview_fps: p.camera_preview_fps,
     },
     network: {
@@ -156,7 +155,6 @@ export function apply(doc: Doc, g: GeneralSettings, p: PerfSettings, requirePin:
     live_thumbnails: (r("live_thumbnails") as boolean) ?? p.live_thumbnails,
     ui_animations: (r("ui_animations") as boolean) ?? p.ui_animations,
     max_outputs: (r("max_outputs") as number) ?? p.max_outputs,
-    max_cameras: (r("max_cameras") as number) ?? p.max_cameras,
     camera_preview_fps: (r("camera_preview_fps") as number) ?? p.camera_preview_fps,
   };
   const n = (k: string) => val("network", k);
