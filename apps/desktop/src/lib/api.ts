@@ -217,14 +217,16 @@ export type Background =
 export type Transition = "cut" | "fade";
 export type Camera = { id: string; name: string };
 /** Câmera ligada neste computador (webcam, placa de captura). */
-export type LocalCamera = { device: string; name: string; id: string; on: boolean };
+/** `device`: chave da fonte (não muda); `path`: onde o aparelho está agora. */
+export type LocalCamera = { device: string; path: string; name: string; id: string; on: boolean };
 /** Tela inteira ou janela deste computador que dá para capturar (`screencap.rs`). */
 export type ScreenSource = { key: string; kind: "screen" | "window"; name: string; detail: string; id: string; on: boolean };
 /** `note`: por que não dá para capturar aqui (Wayland, por exemplo). */
 export type ScreenSources = { list: ScreenSource[]; note: string | null };
 /** Página do navegador embutido (`browser.rs`). */
 /** Fonte guardada esperando voltar (janela de programa fechado, câmera desconectada). */
-export type WaitingSource = { device: string; name: string; camera: string };
+/** `note`: por que a webcam não está no ar ("desconectada", em uso por outro programa). */
+export type WaitingSource = { device: string; name: string; camera: string; note: string | null };
 export type BrowserDef = { id: string; name: string; url: string; muted: boolean; /** 0–100 (mixer). */ volume: number };
 export type BrowserPageState = { url: string; title: string; loading: boolean; can_back: boolean; can_forward: boolean; audible: boolean; video_only: boolean };
 /** `camera`: id da câmera no estado ao vivo; `state` só quando ligada. */

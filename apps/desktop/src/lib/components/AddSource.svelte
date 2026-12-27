@@ -12,7 +12,7 @@
 </script>
 
 <script lang="ts">
-  import { onDestroy } from "svelte";
+  import { onDestroy, untrack } from "svelte";
   import { api, type BrowserInfo, type LocalCamera, type ScreenSource } from "../api";
   import { live } from "../live.svelte";
   import { browsers } from "../browsers.svelte";
@@ -42,6 +42,8 @@
       .localCameras()
       .then((l) => {
         locals = l;
+        // Tiraram o cabo da escolhida.
+        if (picked && !l.some((c) => c.device === picked)) picked = null;
         // Uma câmera só (e ainda desligada): já vem escolhida.
         const free = l.filter((c) => !c.on);
         if (l.length === 1 && free.length === 1 && !picked) choose(free[0].device);
@@ -83,8 +85,22 @@
 
   const phones = $derived((live.state?.cameras ?? []).filter((c) => sourceKind(c.id) === "phone"));
 
+  // Webcam ligada com esta janela aberta aparece sozinha.
+  function watchLocals() {
+    let on = true, t: ReturnType<typeof setTimeout> | undefined;
+    const next = async () => {
+      await loadLocals();
+      if (on) t = setTimeout(next, 2000);
+    };
+    void next();
+    return () => {
+      on = false;
+      clearTimeout(t);
+    };
+  }
+
   $effect(() => {
-    if (kind === "camera") loadLocals();
+    if (kind === "camera") return untrack(watchLocals);
     else if (kind === "screen" || kind === "window") loadScreens();
     else if (kind === "browser") void browsers.load();
   });
@@ -164,13 +180,13 @@
         {#if locals === null}
           <p class="muted">Procurando…</p>
         {:else if !locals.length}
-          <p class="muted">Nenhuma webcam ou placa de captura encontrada. Ligue o cabo e toque em Atualizar.</p>
+          <p class="muted">Nenhuma webcam ou placa de captura encontrada. Ligue o cabo: ela aparece aqui sozinha.</p>
         {:else}
           <div class="list">
             {#each locals as c (c.device)}
               <button type="button" class={["row pick", { on: picked === c.device }]} disabled={c.on} onclick={() => choose(c.device)}>
                 <Icon name="camera" size={16} />
-                <span class="grow ell">{c.name} <span class="muted small">{c.device === "test" ? "" : c.device}</span></span>
+                <span class="grow ell">{c.name} <span class="muted small">{c.path === "test" ? "" : c.path}</span></span>
                 {#if c.on}<span class="tag">já adicionada</span>{/if}
               </button>
             {/each}

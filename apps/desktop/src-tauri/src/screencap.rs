@@ -146,7 +146,7 @@ pub async fn set_screen_source(app: AppHandle, key: String, name: String, on: bo
             let found = sys::list()?;
             let f = found.iter().find(|f| f.key == key).ok_or("Essa janela fechou. Atualize a lista.")?;
             let device = window_device(&capture::saved(&a), |d| capture::is_on(&a, d), &f.app, &f.title);
-            capture::Saved { device, name: name.clone(), app: f.app.clone(), title: f.title.clone() }
+            capture::Saved { device, name: name.clone(), app: f.app.clone(), title: f.title.clone(), ..Default::default() }
         };
         start(&a, &key, &saved.device, &name)?;
         capture::remember(&a, saved);
@@ -1081,7 +1081,7 @@ mod tests {
         Found { key: key.into(), window: true, name: title.into(), app: app.into(), title: title.into(), minimized, ..Found::default() }
     }
     fn saved_win(device: &str, app: &str, title: &str) -> capture::Saved {
-        capture::Saved { device: device.into(), name: title.into(), app: app.into(), title: title.into() }
+        capture::Saved { device: device.into(), name: title.into(), app: app.into(), title: title.into(), ..Default::default() }
     }
 
     #[test]
@@ -1136,7 +1136,7 @@ mod tests {
             // As já adicionadas estão capturando (como ao adicionar uma por uma).
             let device = window_device(&saved, |d| saved.iter().any(|s| s.device == d), &f.app, &f.title);
             eprintln!("{} · programa “{}” · {} → {device}", f.key, f.app, f.title);
-            let s = capture::Saved { device, name: f.name.clone(), app: f.app.clone(), title: f.title.clone() };
+            let s = capture::Saved { device, name: f.name.clone(), app: f.app.clone(), title: f.title.clone(), ..Default::default() };
             let again = find_window(&found, &s, &[]).expect("achar de novo");
             assert_eq!(again.title, f.title);
             saved.push(s);

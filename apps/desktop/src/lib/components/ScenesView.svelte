@@ -82,15 +82,26 @@
   // Fontes guardadas que ainda não voltaram (janela de um programa fechado,
   // câmera desconectada): voltam sozinhas; aqui dá para esquecer.
   let waiting = $state<WaitingSource[]>([]);
+  const loadWaiting = () => {
+    if (!inNet) api.waitingSources().then((w) => (waiting = w)).catch(() => {});
+  };
   $effect(() => {
     void (s?.cameras ?? []).map((c) => c.id).join();
-    if (!inNet) api.waitingSources().then((w) => (waiting = w)).catch(() => {});
+    loadWaiting();
+  });
+  // Enquanto falta alguma, o motivo muda (o cabo voltou, mas outro programa está usando).
+  const missing = $derived(waiting.length > 0);
+  $effect(() => {
+    if (!missing) return;
+    const t = setInterval(loadWaiting, 3000);
+    return () => clearInterval(t);
   });
   const waitingText = (w: WaitingSource) =>
     w.device.startsWith("janela:") ? "esperando a janela abrir (volta sozinha)"
     : w.device.startsWith("tela:") ? "esperando a tela (volta sozinha)"
     : w.device.startsWith("web:") ? "a página não abriu"
-    : "a câmera não abriu";
+    : w.note === "desconectada" ? "desconectada (volta sozinha ao ligar o cabo)"
+    : (w.note ?? "abrindo a câmera…");
   async function retry(w: WaitingSource) {
     try {
       if (w.device.startsWith("web:")) await api.browserSetOn(w.device.slice(4), true);
@@ -319,7 +330,7 @@
             </div>
           </div>
           <div class="src-act">
-            {#if !w.device.startsWith("janela:") && !w.device.startsWith("tela:")}
+            {#if !w.device.startsWith("janela:") && !w.device.startsWith("tela:") && w.note !== "desconectada"}
               <button class="sm" onclick={() => retry(w)}>Tentar de novo</button>
             {/if}
             <button class="sm ghost" title="Não volta mais sozinha" onclick={() => forgetSource(w)}>Esquecer</button>

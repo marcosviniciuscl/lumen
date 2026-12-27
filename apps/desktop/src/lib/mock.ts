@@ -737,7 +737,7 @@ export const mock = {
         return d;
       }
       case "local_cameras":
-        return [{ device: "test", name: "Imagem de teste", id: "pc-test", on: state.cameras.some((c) => c.id === "pc-test") }];
+        return [{ device: "test", path: "test", name: "Imagem de teste", id: "pc-test", on: state.cameras.some((c) => c.id === "pc-test") }];
       case "set_local_camera": {
         state.cameras = state.cameras.filter((c) => c.id !== "pc-test");
         if (args?.on) state.cameras.push({ id: "pc-test", name: "Imagem de teste (computador)" });

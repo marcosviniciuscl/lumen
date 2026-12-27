@@ -17,6 +17,7 @@
     screen: "monitor",
     stream: "radio",
     media: "image",
+    camera: "camera",
     crash: "alert",
     error: "alert",
     launcher: "restart",

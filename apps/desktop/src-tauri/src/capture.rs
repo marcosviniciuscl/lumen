@@ -7,23 +7,33 @@
 //! Como no OBS, as fontes ficam: o que estava ligado volta sozinho ao abrir o
 //! Lumen (`restore`, lista `pc_sources` das configurações). Só sai da lista
 //! quem o operador desliga; janela que fechou ou programa que saiu, não.
+//!
+//! Webcam sem o cabo (`watch_cameras`): sai do ar na hora, com aviso, e volta
+//! sozinha quando é ligada de novo, com o mesmo id (as cenas não mudam). Ela é
+//! reconhecida pelo aparelho (`Saved::hw`): ao religar, o Linux costuma dar
+//! outro número (`/dev/video2` vira `/dev/video8`).
 
-use std::collections::HashMap;
+use std::collections::{BTreeMap, BTreeSet, HashMap};
 use std::io::Read;
 use std::process::{Child, Command, Stdio};
 use std::sync::atomic::{AtomicBool, Ordering};
-use std::sync::{Arc, Mutex};
+use std::sync::{Arc, Condvar, Mutex};
+use std::time::{Duration, Instant};
 
 use lumen_server::{watch, Bytes};
 use serde::{Deserialize, Serialize};
 use tauri::{AppHandle, Manager};
 
+use crate::notices::{self, Level};
 use crate::{AppState, CmdResult};
 
 #[derive(Debug, Clone, Serialize)]
 pub struct LocalCamera {
-    /// Aparelho (ex.: `/dev/video0`, nome no Windows, `test`).
+    /// Chave da fonte: o caminho que o aparelho tinha quando foi ligado pela primeira vez
+    /// (ex.: `/dev/video0`, nome no Windows, `test`). Continua a mesma se ele mudar de número.
     pub device: String,
+    /// Onde o aparelho está agora.
+    pub path: String,
     pub name: String,
     /// Id da câmera no estado ao vivo.
     pub id: String,
@@ -100,8 +110,33 @@ fn ffmpeg() -> std::ffi::OsString {
     lumen_core::tools::program("ffmpeg")
 }
 
+/// Aparelho de vídeo ligado neste computador agora.
+#[derive(Debug, Clone, PartialEq)]
+struct Found {
+    /// Como abrir agora (muda quando o aparelho é religado).
+    path: String,
+    name: String,
+    /// Quem ele é ([`Saved::hw`]).
+    hw: String,
+}
+
+impl Found {
+    fn named(path: &str, name: &str) -> Self {
+        Self { path: path.into(), name: name.into(), hw: format!("nome:{name}") }
+    }
+}
+
+/// Fabricante, modelo e número de série de uma webcam USB (`dir`: pasta dela no `/sys`).
+#[cfg(target_os = "linux")]
+fn usb_id(dir: &std::path::Path) -> Option<String> {
+    // `device` é a parte de vídeo; o aparelho USB é a pasta de cima.
+    let video = std::fs::canonicalize(dir.join("device")).ok()?;
+    let read = |f: &str| std::fs::read_to_string(video.parent()?.join(f)).ok().map(|s| s.trim().to_string());
+    Some(format!("usb:{}:{}:{}", read("idVendor")?, read("idProduct")?, read("serial").unwrap_or_default()))
+}
+
 /// Aparelhos de vídeo deste computador.
-fn devices() -> Vec<(String, String)> {
+fn devices() -> Vec<Found> {
     let mut out = vec![];
     #[cfg(target_os = "linux")]
     if let Ok(dir) = std::fs::read_dir("/sys/class/video4linux") {
@@ -113,9 +148,12 @@ fn devices() -> Vec<(String, String)> {
             if std::fs::read_to_string(p.join("index")).map(|s| s.trim() != "0").unwrap_or(false) {
                 continue;
             }
-            let name = std::fs::read_to_string(p.join("name")).unwrap_or_default();
-            let name = name.trim().split(':').next().unwrap_or("Câmera").trim().to_string();
-            out.push((format!("/dev/{}", e.file_name().to_string_lossy()), name));
+            let full = std::fs::read_to_string(p.join("name")).unwrap_or_default();
+            let full = full.trim();
+            let mut f = Found::named(&format!("/dev/{}", e.file_name().to_string_lossy()), full.split(':').next().unwrap_or("Câmera").trim());
+            // O nome vai junto: há webcam com duas imagens (a comum e a infravermelha).
+            f.hw = usb_id(&p).map_or_else(|| format!("nome:{full}"), |id| format!("{id}:{full}"));
+            out.push(f);
         }
     }
     #[cfg(any(windows, target_os = "macos"))]
@@ -141,14 +179,14 @@ fn devices() -> Vec<(String, String)> {
                     if video {
                         if let Some(name) = line.rsplit("] ").next().filter(|_| line.matches('[').count() >= 2) {
                             if !name.starts_with("Capture screen") {
-                                out.push((name.to_string(), name.to_string()));
+                                out.push(Found::named(name, name));
                             }
                         }
                     }
                 } else if line.contains("(video)") {
                     // [dshow @ 0x..] "USB Video" (video)
                     if let Some(name) = line.split('"').nth(1) {
-                        out.push((name.to_string(), name.to_string()));
+                        out.push(Found::named(name, name));
                     }
                 }
             }
@@ -156,9 +194,52 @@ fn devices() -> Vec<(String, String)> {
     }
     // Imagem de teste para conferir sem câmera (só no desenvolvimento).
     if cfg!(debug_assertions) {
-        out.push(("test".into(), "Imagem de teste".into()));
+        out.push(Found::named("test", "Imagem de teste"));
     }
     out
+}
+
+/// É câmera (tela, janela e página têm prefixo).
+fn is_camera(device: &str) -> bool {
+    !["tela:", "janela:", "web:"].iter().any(|p| device.starts_with(p))
+}
+
+/// A chave de cada aparelho ligado: a da fonte guardada que é ele, mesmo que tenha mudado de
+/// número ou de porta; senão, o caminho de agora.
+fn keys(found: &[Found], saved: &[Saved]) -> Vec<String> {
+    // Da regra mais certa para a menos. `hw` vazio: guardada antes de o Lumen anotar o aparelho.
+    let rules: [fn(&Found, &Saved) -> bool; 5] = [
+        |f, s| s.hw == f.hw && s.device == f.path,
+        |f, s| s.hw == f.hw,
+        |f, s| s.hw.is_empty() && s.name == f.name && s.device == f.path,
+        |f, s| s.hw.is_empty() && s.name == f.name,
+        |f, s| s.hw.is_empty() && s.device == f.path,
+    ];
+    let mut out: Vec<Option<String>> = vec![None; found.len()];
+    let mut left: Vec<&Saved> = saved.iter().filter(|s| is_camera(&s.device)).collect();
+    for rule in rules {
+        left.retain(|s| match (0..found.len()).find(|&i| out[i].is_none() && rule(&found[i], s)) {
+            Some(i) => {
+                out[i] = Some(s.device.clone());
+                false
+            }
+            None => true,
+        });
+    }
+    let taken = |k: &str| saved.iter().any(|s| s.device == k);
+    found
+        .iter()
+        .zip(out)
+        .map(|(f, k)| {
+            // Aparelho novo com o número que era de outra fonte guardada: não toma o lugar dela.
+            k.unwrap_or_else(|| {
+                if !taken(&f.path) {
+                    return f.path.clone();
+                }
+                (2..).map(|n| format!("{}#{n}", f.path)).find(|k| !taken(k)).expect("infinito")
+            })
+        })
+        .collect()
 }
 
 /// Como abrir a câmera, do mais leve ao que sempre funciona (`start` tenta nessa ordem).
@@ -380,6 +461,9 @@ pub struct Saved {
     pub app: String,
     #[serde(default, skip_serializing_if = "String::is_empty")]
     pub title: String,
+    /// Webcam: qual aparelho é (USB: fabricante, modelo e série; senão, o nome).
+    #[serde(default, skip_serializing_if = "String::is_empty")]
+    pub hw: String,
 }
 
 pub fn saved(app: &AppHandle) -> Vec<Saved> {
@@ -424,16 +508,8 @@ pub fn restore(app: &AppHandle) {
     if !list.is_empty() {
         tracing::debug!(target: "lumen::camera", "religando {} fonte(s) deste computador", list.len());
     }
-    let (pages, cams): (Vec<Saved>, Vec<Saved>) =
-        list.into_iter().filter(|s| !s.device.starts_with("tela:") && !s.device.starts_with("janela:")).partition(|s| s.device.starts_with("web:"));
-    let a = app.clone();
-    tauri::async_runtime::spawn(async move {
-        for s in cams {
-            if let Err(e) = set_local_camera(a.clone(), s.device.clone(), s.name.clone(), true).await {
-                tracing::debug!(target: "lumen::camera", "não religou a câmera “{}”: {e}", s.name);
-            }
-        }
-    });
+    let pages: Vec<Saved> = list.into_iter().filter(|s| s.device.starts_with("web:")).collect();
+    watch_cameras(app);
     let a = app.clone();
     tauri::async_runtime::spawn(async move {
         // Uma de cada vez (o navegador embutido abre uma vez só).
@@ -447,6 +523,185 @@ pub fn restore(app: &AppHandle) {
     crate::screencap::watch_saved(app);
 }
 
+// ---------- Webcam que sai e volta ----------
+
+/// Sem quadro novo por este tempo, a câmera travou (com o cabo ligado): reabre.
+const FROZEN: Duration = Duration::from_secs(5);
+/// Procurar no Linux é ler uma pasta; no Windows e no Mac abre o ffmpeg.
+const SCAN: Duration = Duration::from_secs(if cfg!(target_os = "linux") { 2 } else { 5 });
+/// Câmera que está ligada mas não abriu (em uso por outro programa).
+const RETRY: Duration = Duration::from_secs(5);
+/// Cabo com mau contato: um aviso por câmera neste intervalo.
+const QUIET: Duration = Duration::from_secs(30);
+
+/// Por que cada fonte guardada não está no ar (mostrado em Cenas › Fontes).
+static TROUBLE: Mutex<BTreeMap<String, String>> = Mutex::new(BTreeMap::new());
+/// O programa está fechando: não religa mais nada.
+static CLOSING: AtomicBool = AtomicBool::new(false);
+
+fn set_trouble(device: &str, why: Option<&str>) {
+    let mut t = TROUBLE.lock().unwrap_or_else(|e| e.into_inner());
+    match why {
+        Some(w) => t.insert(device.into(), w.into()),
+        None => t.remove(device),
+    };
+}
+
+/// Câmeras abrindo agora: o operador e a vigia não abrem a mesma ao mesmo tempo.
+static OPENING: (Mutex<BTreeSet<String>>, Condvar) = (Mutex::new(BTreeSet::new()), Condvar::new());
+struct Opening(String);
+
+impl Opening {
+    fn wait(device: &str) -> Self {
+        let mut busy = OPENING.0.lock().unwrap_or_else(|e| e.into_inner());
+        while busy.contains(device) {
+            busy = OPENING.1.wait(busy).unwrap_or_else(|e| e.into_inner());
+        }
+        busy.insert(device.into());
+        Self(device.into())
+    }
+}
+
+impl Drop for Opening {
+    fn drop(&mut self) {
+        OPENING.0.lock().unwrap_or_else(|e| e.into_inner()).remove(&self.0);
+        OPENING.1.notify_all();
+    }
+}
+
+/// Abre a câmera `device` no aparelho `f` e põe no servidor. `back`: é a vigia religando (se o
+/// operador a desligou enquanto abria, desiste). Espera o primeiro quadro: não chame na interface.
+fn open(app: &AppHandle, device: &str, name: &str, f: &Found, back: bool) -> Result<bool, String> {
+    let _busy = Opening::wait(device);
+    if is_on(app, device) {
+        return Ok(true);
+    }
+    let (child, frames) = start(&f.path)?;
+    let label = format!("{name} (computador)");
+    let quit = CLOSING.load(Ordering::Relaxed);
+    if quit || (back && !saved(app).iter().any(|s| s.device == device)) {
+        drop(Running { name: label, worker: Worker::Ffmpeg(child), frames });
+        return Ok(false);
+    }
+    remember(app, Saved { device: device.into(), name: name.into(), hw: f.hw.clone(), ..Saved::default() });
+    add(app, device.into(), label, Worker::Ffmpeg(child), frames);
+    set_trouble(device, None);
+    Ok(true)
+}
+
+/// Situação de uma câmera ligada, pelos quadros que chegam.
+#[derive(Debug, PartialEq)]
+enum Pulse {
+    Ok,
+    /// O leitor terminou: cabo solto ou aparelho desligado.
+    Gone,
+    Frozen,
+}
+
+struct Watch {
+    frames: watch::Receiver<Bytes>,
+    last: Instant,
+}
+
+impl Watch {
+    fn check(&mut self, now: Instant, frozen: Duration) -> Pulse {
+        match self.frames.has_changed() {
+            Err(_) => Pulse::Gone,
+            Ok(true) => {
+                self.frames.mark_unchanged();
+                self.last = now;
+                Pulse::Ok
+            }
+            Ok(false) if now.duration_since(self.last) > frozen => Pulse::Frozen,
+            Ok(false) => Pulse::Ok,
+        }
+    }
+}
+
+/// Vigia as webcams: tira do ar a que parou e religa as guardadas que voltaram (também ao abrir o
+/// Lumen com ela ainda fora da tomada).
+fn watch_cameras(app: &AppHandle) {
+    let app = app.clone();
+    let spawned = std::thread::Builder::new().name("webcams".into()).spawn(move || {
+        let mut on: HashMap<String, Watch> = HashMap::new();
+        let mut told: HashMap<String, Instant> = HashMap::new();
+        let mut retry: HashMap<String, Instant> = HashMap::new();
+        let mut scan = Instant::now();
+        while !CLOSING.load(Ordering::Relaxed) {
+            let now = Instant::now();
+            // Quem parou de mandar imagem.
+            let running: Vec<(String, watch::Receiver<Bytes>)> = match app.state::<Captures>().0.lock() {
+                Ok(m) => m.iter().filter(|(_, r)| matches!(r.worker, Worker::Ffmpeg(_))).map(|(d, r)| (d.clone(), r.frames.clone())).collect(),
+                Err(_) => vec![],
+            };
+            on.retain(|d, w| running.iter().any(|(x, rx)| x == d && w.frames.same_channel(rx)));
+            for (device, frames) in running {
+                let w = on.entry(device.clone()).or_insert_with(|| Watch { frames, last: now });
+                let why = match w.check(now, FROZEN) {
+                    Pulse::Ok => continue,
+                    Pulse::Gone => "desconectada",
+                    Pulse::Frozen => "a imagem travou; reabrindo",
+                };
+                on.remove(&device);
+                set_trouble(&device, Some(why));
+                remove(&app, &device);
+                scan = now;
+                let name = saved(&app).into_iter().find(|s| s.device == device).map_or_else(|| "Câmera".into(), |s| s.name);
+                tracing::debug!(target: "lumen::camera", "“{name}” ({device}) saiu: {why}");
+                if told.get(&device).is_none_or(|t| now.duration_since(*t) > QUIET) {
+                    told.insert(device, now);
+                    if why == "desconectada" {
+                        notices::add(&app, Level::Warn, "camera", &format!("“{name}” desconectou"), "Confira o cabo. Ela volta sozinha quando for ligada de novo.", true);
+                    } else {
+                        notices::add(&app, Level::Warn, "camera", &format!("“{name}” parou de mandar imagem"), "O Lumen está abrindo a câmera de novo.", true);
+                    }
+                }
+            }
+            // Quem voltou.
+            if now >= scan {
+                scan = now + SCAN;
+                let list = saved(&app);
+                let out: Vec<&Saved> = list.iter().filter(|s| is_camera(&s.device) && !is_on(&app, &s.device)).collect();
+                if !out.is_empty() {
+                    let found = devices();
+                    let keys = keys(&found, &list);
+                    for s in out {
+                        let Some(i) = keys.iter().position(|k| *k == s.device) else {
+                            retry.remove(&s.device);
+                            set_trouble(&s.device, Some("desconectada"));
+                            continue;
+                        };
+                        if retry.get(&s.device).is_some_and(|t| now < *t) {
+                            continue;
+                        }
+                        match open(&app, &s.device, &s.name, &found[i], true) {
+                            Ok(true) => {
+                                retry.remove(&s.device);
+                                tracing::debug!(target: "lumen::camera", "“{}” religou em {}", s.name, found[i].path);
+                                if told.contains_key(&s.device) {
+                                    notices::add(&app, Level::Ok, "camera", &format!("“{}” voltou", s.name), "", true);
+                                }
+                            }
+                            Ok(false) => {}
+                            Err(e) => {
+                                if TROUBLE.lock().is_ok_and(|t| t.get(&s.device) != Some(&e)) {
+                                    tracing::debug!(target: "lumen::camera", "não religou a câmera “{}”: {e}", s.name);
+                                }
+                                set_trouble(&s.device, Some(&e));
+                                retry.insert(s.device.clone(), Instant::now() + RETRY);
+                            }
+                        }
+                    }
+                }
+            }
+            std::thread::sleep(Duration::from_millis(500));
+        }
+    });
+    if let Err(e) = spawned {
+        tracing::warn!("vigia das webcams: {e}");
+    }
+}
+
 /// Fonte guardada que não está no ar agora (janela de um programa fechado,
 /// câmera desconectada, página que não abriu).
 #[derive(Debug, Clone, Serialize)]
@@ -455,14 +710,17 @@ pub struct Waiting {
     pub name: String,
     /// Id da câmera quando voltar.
     pub camera: String,
+    /// Webcam: por que não está no ar ("desconectada", em uso por outro programa).
+    pub note: Option<String>,
 }
 
 #[tauri::command]
 pub fn waiting_sources(app: AppHandle) -> Vec<Waiting> {
+    let trouble = TROUBLE.lock().map(|t| t.clone()).unwrap_or_default();
     saved(&app)
         .into_iter()
         .filter(|s| !is_on(&app, &s.device))
-        .map(|s| Waiting { camera: camera_id(&s.device), device: s.device, name: s.name })
+        .map(|s| Waiting { camera: camera_id(&s.device), note: trouble.get(&s.device).cloned(), device: s.device, name: s.name })
         .collect()
 }
 
@@ -488,10 +746,12 @@ pub fn register_all(app: &AppHandle) {
 #[tauri::command]
 pub async fn local_cameras(app: AppHandle) -> Vec<LocalCamera> {
     let list = tauri::async_runtime::spawn_blocking(devices).await.unwrap_or_default();
+    let keys = keys(&list, &saved(&app));
     let caps = app.state::<Captures>();
     let on = caps.0.lock().map(|m| m.keys().cloned().collect::<Vec<_>>()).unwrap_or_default();
     list.into_iter()
-        .map(|(device, name)| LocalCamera { id: camera_id(&device), on: on.contains(&device), device, name })
+        .zip(keys)
+        .map(|(f, device)| LocalCamera { id: camera_id(&device), on: on.contains(&device), device, path: f.path, name: f.name })
         .collect()
 }
 
@@ -502,18 +762,18 @@ pub async fn set_local_camera(app: AppHandle, device: String, name: String, on: 
         remove(&app, &device);
         return Ok(());
     }
-    if is_on(&app, &device) {
-        return Ok(());
-    }
-    let dev = device.clone();
-    let (child, frames) = tauri::async_runtime::spawn_blocking(move || start(&dev)).await.map_err(crate::err)??;
-    remember(&app, Saved { device: device.clone(), name: name.clone(), ..Saved::default() });
-    add(&app, device, format!("{name} (computador)"), Worker::Ffmpeg(child), frames);
-    Ok(())
+    tauri::async_runtime::spawn_blocking(move || {
+        let found = devices();
+        let i = keys(&found, &saved(&app)).iter().position(|k| *k == device).ok_or("A câmera não está conectada.")?;
+        open(&app, &device, &name, &found[i], false).map(|_| ())
+    })
+    .await
+    .map_err(crate::err)?
 }
 
 /// Desliga todas (ao fechar o programa).
 pub fn stop_all(app: &AppHandle) {
+    CLOSING.store(true, Ordering::Relaxed);
     // Solta a trava antes de desligar: quem desliga pode precisar dela.
     let all = app.state::<Captures>().0.lock().map(|mut m| std::mem::take(&mut *m)).unwrap_or_default();
     drop(all);
@@ -552,11 +812,62 @@ mod tests {
 
     #[test]
     fn saved_sources_round_trip() {
-        let s = Saved { device: "janela:google-chrome".into(), name: "Janela: Live".into(), app: "Google-chrome".into(), title: "Live - YouTube".into() };
+        let s = Saved { device: "janela:google-chrome".into(), name: "Janela: Live".into(), app: "Google-chrome".into(), title: "Live - YouTube".into(), ..Saved::default() };
         let back: Vec<Saved> = serde_json::from_str(&serde_json::to_string(&vec![s.clone()]).unwrap()).unwrap();
         assert_eq!(back, vec![s]);
         let cam: Saved = serde_json::from_str(r#"{"device":"/dev/video0","name":"Webcam"}"#).unwrap();
         assert!(cam.app.is_empty() && !serde_json::to_string(&cam).unwrap().contains("app"));
+    }
+
+    fn cam(path: &str, name: &str, hw: &str) -> Found {
+        Found { path: path.into(), name: name.into(), hw: hw.into() }
+    }
+    fn kept(device: &str, name: &str, hw: &str) -> Saved {
+        Saved { device: device.into(), name: name.into(), hw: hw.into(), ..Saved::default() }
+    }
+
+    /// Caso real: a webcam saiu da USB como `/dev/video2` e voltou como `/dev/video8`.
+    #[test]
+    fn webcam_keeps_its_key_when_the_number_changes() {
+        let list = [kept("/dev/video0", "Do notebook", "usb:a"), kept("/dev/video2", "Do púlpito", "usb:b"), kept("tela:1", "Tela", "")];
+        let found = [cam("/dev/video0", "HD", "usb:a"), cam("/dev/video8", "GENERAL", "usb:b")];
+        assert_eq!(keys(&found, &list), ["/dev/video0", "/dev/video2"]);
+        // Ao ligar o computador os números podem trocar entre si.
+        let found = [cam("/dev/video0", "GENERAL", "usb:b"), cam("/dev/video2", "HD", "usb:a")];
+        assert_eq!(keys(&found, &list), ["/dev/video2", "/dev/video0"]);
+        // Outra câmera com o número da que saiu não entra no lugar dela.
+        let found = [cam("/dev/video2", "Nova", "usb:c"), cam("/dev/video4", "Outra", "usb:d")];
+        assert_eq!(keys(&found, &list), ["/dev/video2#2", "/dev/video4"]);
+        assert_eq!(camera_id("/dev/video2#2"), "pc-dev-video2-2");
+    }
+
+    #[test]
+    fn two_equal_webcams_and_old_lists() {
+        let list = [kept("/dev/video0", "A", "usb:x"), kept("/dev/video2", "B", "usb:x")];
+        let found = [cam("/dev/video2", "Cam", "usb:x"), cam("/dev/video6", "Cam", "usb:x")];
+        assert_eq!(keys(&found, &list), ["/dev/video2", "/dev/video0"], "a que não mudou fica com a chave dela");
+        // Guardadas por uma versão antiga, sem o aparelho anotado: nome, depois caminho.
+        let old = [kept("/dev/video0", "HD WebCam", ""), kept("/dev/video2", "GENERAL WEBCAM", "")];
+        let found = [cam("/dev/video0", "HD WebCam", "usb:a"), cam("/dev/video8", "GENERAL WEBCAM", "usb:b")];
+        assert_eq!(keys(&found, &old), ["/dev/video0", "/dev/video2"]);
+        let renamed = [kept("/dev/video0", "Do notebook", "")];
+        assert_eq!(keys(&found[..1], &renamed), ["/dev/video0"]);
+    }
+
+    #[test]
+    fn camera_without_frames_is_noticed() {
+        let (tx, rx) = watch::channel(Bytes::new());
+        let t = Instant::now();
+        let mut w = Watch { frames: rx, last: t };
+        let s = Duration::from_secs;
+        tx.send_replace(Bytes::from_static(b"1"));
+        assert_eq!(w.check(t + s(4), s(5)), Pulse::Ok);
+        assert_eq!(w.check(t + s(8), s(5)), Pulse::Ok, "4 s sem quadro ainda não é travada");
+        assert_eq!(w.check(t + s(10), s(5)), Pulse::Frozen);
+        tx.send_replace(Bytes::from_static(b"2"));
+        assert_eq!(w.check(t + s(11), s(5)), Pulse::Ok);
+        drop(tx);
+        assert_eq!(w.check(t + s(12), s(5)), Pulse::Gone, "o cabo saiu");
     }
 
     #[test]
