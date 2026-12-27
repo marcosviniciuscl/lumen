@@ -148,10 +148,25 @@
     </div>
 
     <div class="row-head"><span class="label prev-l">Próximo / prévia</span></div>
-    <div class="monitor prev-m">
-      <!-- Prévia: como vai ficar (texto entra por cima da mídia que já está no ar). -->
-      <SlideView slide={s.preview_slide} wallpaper={s.wallpaper} effects={live.perf.text_effects}
-        media={s.preview_media ?? (s.preview_slide?.text && (!s.live_media_item || s.live_media?.looped) ? s.live_media : null)} playback={s.playback} />
+    <!-- Metade da largura, como na prancha 16a; ao lado, o resumo do que vem (a prancha põe o
+         retorno do palco, que não fica neste painel). -->
+    <div class="prev-row">
+      <div class="monitor prev-m">
+        <!-- Prévia: como vai ficar (texto entra por cima da mídia que já está no ar). -->
+        <SlideView slide={s.preview_slide} wallpaper={s.wallpaper} effects={live.perf.text_effects}
+          media={s.preview_media ?? (s.preview_slide?.text && (!s.live_media_item || s.live_media?.looped) ? s.live_media : null)} playback={s.playback} />
+      </div>
+      <div class="prev-info">
+        {#if s.preview_slide}
+          {#if s.preview_slide.label}<b>{s.preview_slide.label}</b>{/if}
+          <p>{s.preview_slide.text || "Slide sem texto"}</p>
+        {:else if s.preview_media}
+          <b>{s.preview_media.kind === "video" ? "Vídeo" : s.preview_media.kind === "audio" ? "Áudio" : "Imagem"}</b>
+          <p>{s.preview_media.name}</p>
+        {:else}
+          <p class="prev-none">Nada na prévia</p>
+        {/if}
+      </div>
     </div>
 
     <LiveTools />
@@ -178,7 +193,13 @@
   .mode { background: color-mix(in srgb, var(--live) 18%, transparent); color: var(--live); font-size: 11px; font-weight: 700; padding: 3px 8px; border-radius: 999px; }
   .monitor { border-radius: 12px; overflow: hidden; }
   .live-m { box-shadow: 0 0 0 2px var(--live); cursor: pointer; }
-  .prev-m { box-shadow: 0 0 0 2px var(--pr); width: 70%; }
+  .prev-row { display: grid; grid-template-columns: minmax(0, 1fr) minmax(0, 1fr); gap: 12px; align-items: start; }
+  .prev-m { box-shadow: 0 0 0 2px var(--pr); }
+  .prev-info { min-width: 0; display: flex; flex-direction: column; gap: 4px; padding-top: 2px; }
+  .prev-info b { font-size: 12px; font-weight: 700; color: var(--pr-l); }
+  .prev-info p { margin: 0; font-size: 13px; line-height: 1.35; white-space: pre-line; overflow: hidden;
+    display: -webkit-box; -webkit-line-clamp: 4; line-clamp: 4; -webkit-box-orient: vertical; }
+  .prev-info .prev-none { color: var(--dim); }
   .sc-warn { display: flex; align-items: center; flex-wrap: wrap; gap: 6px 8px; padding: 8px 10px; border-radius: 10px; font-size: 12.5px;
     line-height: 1.35; background: color-mix(in srgb, var(--warn) 14%, transparent); color: var(--tx); }
   .sc-warn > :global(svg) { color: var(--warn); flex-shrink: 0; }

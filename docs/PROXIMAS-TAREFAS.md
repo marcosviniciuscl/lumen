@@ -71,6 +71,13 @@ interativos, celular) e depois a correção do que apareceu. Feito:
     abaixo); **falta conferir no aparelho** se parou.
   - `ShowCamera` continua tirando o texto do ar (regra antiga, mantida).
 
+## Prévia do Próximo menor (27/12/2026)
+
+Pedido do usuário: a prévia "Próximo / prévia" do painel da direita era grande demais (70% da
+largura). Agora tem metade, como na prancha 16a, e ao lado o resumo do que vem (rótulo e começo do
+texto; a prancha põe ali o retorno do palco, que não fica neste painel). Passou o svelte-check;
+falta o usuário conferir no app, também em janela pequena.
+
 ## Controle rápido flutuante e Ao vivo sem imagem repetida (26/12/2026)
 
 Pedido do usuário: o Ao vivo é o lugar de controlar tudo o que está no ar; fora dele, os botões
