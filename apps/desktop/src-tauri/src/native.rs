@@ -11,6 +11,10 @@
 //! Placa de vídeo: a API escolhida em Desempenho (padrão: Vulkan, DirectX 12 ou
 //! Metal); não abrindo, tenta também o OpenGL e, por fim, o desenho feito pelo
 //! processador (lavapipe, llvmpipe, WARP), mais lento, e avisa no sino.
+//!
+//! Cada telão manda uma cópia pequena do que desenha (`Mirror`) para a prévia da
+//! janela do operador, pelo servidor local (`/screen/watch`): a janela não precisa
+//! decodificar o vídeo e as câmeras de novo, como no OBS.
 
 use std::collections::HashMap;
 use std::sync::mpsc;
@@ -70,6 +74,58 @@ pub struct Native {
     open: Arc<Mutex<Vec<String>>>,
     /// A placa de vídeo não abriu (nem pelo processador): não tenta de novo.
     broken: Mutex<Option<String>>,
+    /// Cópias dos telões abertos (JPEG), para a prévia da janela.
+    mirrors: Mutex<HashMap<String, Frames>>,
+}
+
+type Frames = lumen_server::watch::Receiver<lumen_server::Bytes>;
+
+/// Põe (ou tira) a cópia de um telão no servidor local.
+fn set_mirror(app: &AppHandle, id: &str, frames: Option<Frames>) {
+    if let Ok(mut m) = app.state::<Native>().mirrors.lock() {
+        match &frames {
+            Some(f) => m.insert(id.to_string(), f.clone()),
+            None => m.remove(id),
+        };
+    }
+    if let Ok(srv) = app.state::<AppState>().server.lock() {
+        if let Some(s) = srv.as_ref() {
+            s.set_mirror(id, frames);
+        }
+    }
+}
+
+/// Servidor novo (abriu ou trocou de porta): recebe as cópias dos telões abertos.
+pub fn register_mirrors(app: &AppHandle) {
+    let list: Vec<(String, Frames)> =
+        app.state::<Native>().mirrors.lock().map(|m| m.iter().map(|(k, v)| (k.clone(), v.clone())).collect()).unwrap_or_default();
+    if let Ok(srv) = app.state::<AppState>().server.lock() {
+        if let Some(s) = srv.as_ref() {
+            for (id, f) in list {
+                s.set_mirror(&id, Some(f));
+            }
+        }
+    }
+}
+
+/// Comprime as cópias do telão fora da linha de desenho. Termina quando o telão fecha.
+fn mirror_encoder(id: &str) -> (mpsc::Sender<Vec<u8>>, Frames) {
+    use lumen_render::mirror::{MIRROR_H, MIRROR_W};
+    let (tx, rx) = mpsc::channel::<Vec<u8>>();
+    let (out, frames) = lumen_server::watch::channel(lumen_server::Bytes::new());
+    let _ = std::thread::Builder::new().name(format!("lumen-espelho-{id}")).spawn(move || {
+        while let Ok(mut rgba) = rx.recv() {
+            // Atrasou: só a mais nova interessa.
+            while let Ok(newer) = rx.try_recv() {
+                rgba = newer;
+            }
+            let jpg = lumen_frames::encode_jpeg(&lumen_frames::rgba_to_rgb(&rgba), MIRROR_W, MIRROR_H);
+            if !jpg.is_empty() {
+                out.send_replace(jpg.into());
+            }
+        }
+    });
+    (tx, frames)
 }
 
 impl Native {
@@ -124,6 +180,7 @@ fn settings_for(app: &AppHandle, cfg: &OutputConfig) -> Settings {
         dpi: 1.0,
         fps: perf.output_fps,
         end_hold: general.video_end_hold,
+        mirror_fps: if perf.live_thumbnails { perf.camera_preview_fps } else { 0 },
         text: general.text,
     }
 }
@@ -288,6 +345,7 @@ impl Handler {
             if let Some(t) = s.thread.take() {
                 let _ = t.join();
             }
+            set_mirror(&self.app, &s.id, None);
             drop(s);
             self.sync_open();
             let _ = self.app.emit("screens", ());
@@ -355,9 +413,11 @@ impl Handler {
         let cams = camera_opener(self.app.clone());
         let win = window.clone();
         let state = self.state.clone();
+        let (mirror, frames) = mirror_encoder(&id);
+        set_mirror(&self.app, &id, Some(frames));
         let thread = std::thread::Builder::new()
             .name(format!("lumen-telão-{id}"))
-            .spawn(move || draw_loop(win, surface, gpu, settings, cams, state, rx))
+            .spawn(move || draw_loop(win, surface, gpu, settings, cams, state, rx, mirror))
             .map_err(|e| e.to_string())?;
         self.screens.insert(window.id(), Screen { id, window, tx, thread: Some(thread), last_click: None });
         self.sync_open();
@@ -474,6 +534,7 @@ fn camera_opener(app: AppHandle) -> lumen_render::CameraOpener {
     })
 }
 
+#[allow(clippy::too_many_arguments)]
 fn draw_loop(
     window: Arc<Window>,
     surface: wgpu::Surface<'static>,
@@ -482,6 +543,8 @@ fn draw_loop(
     cams: lumen_render::CameraOpener,
     state: Option<LiveState>,
     rx: mpsc::Receiver<Draw>,
+    // Cópias prontas do telão, para comprimir.
+    mirror: mpsc::Sender<Vec<u8>>,
 ) {
     let fullscreen = window.fullscreen().is_some();
     let size = window.inner_size();
@@ -529,6 +592,8 @@ fn draw_loop(
     }
     let mut wake = Wake::Now;
     let mut hint_was = false;
+    // Desenhar mesmo sem novidade (o primeiro quadro, ou a janela recusou o anterior).
+    let mut force = true;
     loop {
         let timeout = match wake {
             Wake::Now => Duration::ZERO,
@@ -542,6 +607,16 @@ fn draw_loop(
             Err(mpsc::RecvTimeoutError::Disconnected) => return,
         }
         msgs.extend(rx.try_iter());
+        if let Some(rgba) = out.take_mirror() {
+            let _ = mirror.send(rgba);
+        }
+        // Acordou no tempo: sem quadro novo de câmera ou vídeo nem animação, não redesenha.
+        if msgs.is_empty() && !force {
+            if let Some(d) = out.idle() {
+                wake = Wake::In(d);
+                continue;
+            }
+        }
         for m in msgs {
             match m {
                 Draw::Stop => {
@@ -570,17 +645,20 @@ fn draw_loop(
             wgpu::CurrentSurfaceTexture::Success(f) | wgpu::CurrentSurfaceTexture::Suboptimal(f) => f,
             wgpu::CurrentSurfaceTexture::Outdated | wgpu::CurrentSurfaceTexture::Lost => {
                 lost += 1;
+                force = true;
                 surface.configure(&gpu.device, &config);
                 wake = Wake::In(Duration::from_millis(16));
                 continue;
             }
             other => {
                 lost += 1;
+                force = true;
                 tracing::trace!(target: "lumen::telao", "“{name}”: sem quadro ({other:?})");
                 wake = Wake::In(Duration::from_millis(100));
                 continue;
             }
         };
+        force = false;
         let drawing = std::time::Instant::now();
         let view = frame.texture.create_view(&wgpu::TextureViewDescriptor { format: Some(format), ..Default::default() });
         wake = out.render(&view, format);

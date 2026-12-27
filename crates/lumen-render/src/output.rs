@@ -33,7 +33,12 @@ use crate::mpv::{self, Player, PlayerOptions};
 use crate::paint::{hex, rgba, Canvas};
 use crate::text::{Shadow, Style};
 use cosmic_text::Align;
+use crate::mirror::Mirror;
 use crate::{H, W};
+
+/// Com câmera ou vídeo na tela, de quanto em quanto tempo olhar se chegou quadro novo (só olha,
+/// não desenha).
+const LOOK: Duration = Duration::from_millis(4);
 
 /// Quadros JPEG de uma câmera.
 pub trait FrameSource: Send {
@@ -77,6 +82,8 @@ pub struct Settings {
     pub fps: u16,
     /// Vídeo que não repete fica no último quadro ao terminar.
     pub end_hold: bool,
+    /// Cópia para a prévia da janela do operador: quadros por segundo no máximo (0 = sem cópia).
+    pub mirror_fps: u8,
 }
 
 impl Default for Settings {
@@ -98,6 +105,7 @@ impl Default for Settings {
             text: TextStyle::default(),
             fps: 0,
             end_hold: false,
+            mirror_fps: 0,
         }
     }
 }
@@ -268,6 +276,8 @@ struct Video {
     player: Player,
     /// Uma textura por arquivo: a do vídeo que sai continua com o último quadro.
     tex: Option<Arc<Tex>>,
+    /// Vídeo girado (celular em pé): o quadro como veio; `tex` é ele já em pé.
+    raw: Option<Tex>,
     file: String,
     follow: crate::sound::Follow,
 }
@@ -275,7 +285,7 @@ struct Video {
 impl Video {
     fn new(api: Arc<mpv::Api>, audio: bool, hwdec: bool, device: Option<String>) -> Option<Self> {
         match Player::new(api, &PlayerOptions { audio, hwdec, video: true, device }) {
-            Ok(player) => Some(Self { player, tex: None, file: String::new(), follow: Default::default() }),
+            Ok(player) => Some(Self { player, tex: None, raw: None, file: String::new(), follow: Default::default() }),
             Err(e) => {
                 tracing::warn!("player de vídeo: {e}");
                 None
@@ -305,13 +315,16 @@ impl Video {
         if !self.player.render(max) {
             return false;
         }
-        let (w, h) = (self.player.frame_w, self.player.frame_h);
+        let (fw, fh) = (self.player.frame_w, self.player.frame_h);
+        let turn = self.player.turn();
+        let (w, h) = if turn % 2 == 1 { (fh, fw) } else { (fw, fh) };
         if self.tex.is_none() {
             tracing::info!(
-                "vídeo {}: {}×{} na tela, decodificação {}",
+                "vídeo {}: {}×{} (girado {}°), decodificação {}",
                 self.file.rsplit(['/', '\\']).next().unwrap_or(""),
                 w,
                 h,
+                turn as u32 * 90,
                 self.player.get_string("hwdec-current").filter(|h| !h.is_empty() && h != "no").unwrap_or_else(|| "na CPU".into())
             );
         }
@@ -323,7 +336,18 @@ impl Video {
                 t
             }
         };
-        tex.upload(gpu, self.player.frame(), self.player.stride);
+        if turn == 0 {
+            self.raw = None;
+            tex.upload(gpu, self.player.frame(), self.player.stride);
+        } else {
+            let raw = match self.raw.take() {
+                Some(t) if t.w == fw && t.h == fh => t,
+                _ => Tex::new(gpu, fw, fh),
+            };
+            raw.upload(gpu, self.player.frame(), self.player.stride);
+            gpu.turn(&raw, &tex, turn);
+            self.raw = Some(raw);
+        }
         true
     }
 
@@ -331,6 +355,7 @@ impl Video {
         self.player.stop();
         self.file.clear();
         self.tex = None;
+        self.raw = None;
     }
 }
 
@@ -338,6 +363,8 @@ impl Video {
 
 struct Cam {
     src: Box<dyn FrameSource>,
+    /// Quadro que chegou e ainda não foi para a tela.
+    next: Option<Vec<u8>>,
     yuv: Option<YuvTex>,
     tex: Option<Arc<Tex>>,
     /// Apareceu neste quadro (senão fecha no fim dele).
@@ -421,6 +448,14 @@ pub struct Output {
     f_text: Fader,
     f_it: Fader,
     hint_until: Option<Instant>,
+    /// Quando algo além da câmera e do vídeo pede outro desenho (`None` = não pede).
+    due: Option<Instant>,
+    /// O que está na tela e traz quadros novos: câmera, vídeo e vídeo do papel de parede.
+    look_cam: bool,
+    look_video: bool,
+    look_bg: bool,
+    /// Cópia pequena para a prévia da janela do operador.
+    mirror: Option<Mirror>,
 }
 
 /// Uma camada desenhada na CPU, identificada pelo conteúdo.
@@ -435,6 +470,7 @@ enum Cpu<'a> {
 
 impl Output {
     pub fn new(gpu: Arc<Gpu>, set: Settings, cams: CameraOpener) -> Self {
+        let mirror = (set.mirror_fps > 0).then(|| Mirror::new(gpu.clone(), set.mirror_fps));
         Self {
             comp: Compositor::new(gpu),
             set,
@@ -459,6 +495,11 @@ impl Output {
             f_text: Fader::default(),
             f_it: Fader::default(),
             hint_until: None,
+            due: None,
+            look_cam: false,
+            look_video: false,
+            look_bg: false,
+            mirror,
         }
     }
 
@@ -475,6 +516,7 @@ impl Output {
         let reset = set.hw_decode != self.set.hw_decode || set.audible != self.set.audible || set.audio_device != self.set.audio_device;
         let rescale = set.max_height != self.set.max_height;
         self.set = set;
+        self.set_mirror(self.set.mirror_fps);
         if reset {
             self.video = None;
             self.bg_video = None;
@@ -514,10 +556,71 @@ impl Output {
 
     /// Desenha o quadro em `target`.
     pub fn render(&mut self, target: &wgpu::TextureView, format: wgpu::TextureFormat) -> Wake {
-        let (draws, wake) = self.frame();
+        let (draws, mut wake) = self.frame();
         let (w, h) = self.size;
         self.comp.render(target, format, w, h, &draws);
+        if let Some(m) = &mut self.mirror {
+            let now = Instant::now();
+            m.drew(&draws, now);
+            if let Some(d) = m.due(now) {
+                sooner(Wake::In(d), &mut wake);
+            }
+        }
         wake
+    }
+
+    /// Liga a cópia para a prévia da janela, no máximo a `fps` por segundo (0 = desliga).
+    fn set_mirror(&mut self, fps: u8) {
+        match (&mut self.mirror, fps) {
+            (m, 0) => *m = None,
+            (Some(m), _) => m.set_fps(fps),
+            (m, _) => *m = Some(Mirror::new(self.comp.gpu().clone(), fps)),
+        }
+    }
+
+    /// Cópia do telão que ficou pronta (RGBA, `MIRROR_W` × `MIRROR_H`).
+    pub fn take_mirror(&mut self) -> Option<Vec<u8>> {
+        self.mirror.as_mut()?.take()
+    }
+
+    /// Acordou no tempo: há algo novo para desenhar? `Some(espera)` = nada mudou, olhe de novo
+    /// depois disso. Assim a câmera e o vídeo andam cada um no seu passo, sem redesenhar à toa.
+    pub fn idle(&mut self) -> Option<Duration> {
+        let now = Instant::now();
+        let mut wait = Duration::from_secs(3600);
+        if let Some(d) = self.due {
+            wait = d.saturating_duration_since(now);
+            if wait.is_zero() {
+                return None;
+            }
+        }
+        if let Some(m) = &self.mirror {
+            if m.wants_draw(now) {
+                return None;
+            }
+            wait = wait.min(m.due(now).unwrap_or(wait));
+        }
+        if self.look_cam {
+            for c in self.cams_live.values_mut() {
+                if let Some(f) = c.src.poll() {
+                    c.next = Some(f);
+                }
+                if c.next.is_some() {
+                    return None;
+                }
+            }
+            wait = wait.min(LOOK);
+        }
+        for (look, v) in [(self.look_video, &mut self.video), (self.look_bg, &mut self.bg_video)] {
+            if let Some(v) = v.as_mut().filter(|_| look) {
+                match v.player.ready_in() {
+                    Some(d) if d.is_zero() => return None,
+                    Some(d) => wait = wait.min(d),
+                    None => wait = wait.min(LOOK),
+                }
+            }
+        }
+        Some(wait)
     }
 
     /// Desenha fora da tela e devolve os pixels (testes).
@@ -537,6 +640,8 @@ impl Output {
         for c in self.cams_live.values_mut() {
             c.used = false;
         }
+        (self.look_cam, self.look_video, self.look_bg) = (false, false, false);
+        self.due = None;
         let bus = self.set.cfg.scenes.then(|| scene::bus_of(&st, &self.set.cfg.id));
         self.scene_mode = bus.is_some();
         // A projeção roda sempre, mesmo fora da cena no ar: o vídeo continua tocando (e o som).
@@ -554,6 +659,15 @@ impl Output {
             sooner(Wake::In(self.hint_until.unwrap().saturating_duration_since(now) + Duration::from_millis(20)), &mut wake);
         }
         self.cams_live.retain(|_, c| c.used);
+        // Conta do começo do quadro: o tempo de desenhar não atrasa o próximo.
+        self.due = match wake {
+            Wake::Now => Some(now),
+            Wake::In(d) => Some(now + d),
+            Wake::Idle => None,
+        };
+        if self.look_cam || self.look_video || self.look_bg {
+            sooner(Wake::In(LOOK), &mut wake);
+        }
         (draws, wake)
     }
 
@@ -561,12 +675,13 @@ impl Output {
     fn camera(&mut self, id: &str) -> Option<Arc<Tex>> {
         if !self.cams_live.contains_key(id) {
             let src = (self.cams)(id)?;
-            self.cams_live.insert(id.to_string(), Cam { src, yuv: None, tex: None, used: true });
+            self.cams_live.insert(id.to_string(), Cam { src, next: None, yuv: None, tex: None, used: true });
         }
         let gpu = self.comp.gpu().clone();
         let c = self.cams_live.get_mut(id)?;
         c.used = true;
-        if let Some(jpeg) = c.src.poll() {
+        if let Some(jpeg) = c.src.poll().or_else(|| c.next.take()) {
+            c.next = None;
             let target = |c: &mut Cam, w: u32, h: u32| match &c.tex {
                 Some(t) if t.w == w && t.h == h => t.clone(),
                 _ => Arc::new(Tex::new(&gpu, w, h)),
@@ -663,7 +778,7 @@ impl Output {
             self.f_cam.set(camera.as_ref().map(|c| format!("cam:{c}")), now, dur);
             if let Some(id) = &camera {
                 self.camera(id);
-                sooner(Wake::In(Duration::from_millis(33)), &mut wake);
+                self.look_cam = true;
             }
             for (key, op) in self.f_cam.items(now) {
                 let tex = key.strip_prefix("cam:").and_then(|id| self.camera_last(id));
@@ -693,11 +808,10 @@ impl Output {
                             self.media_tex.insert(key.clone(), (t.clone(), true));
                         }
                     }
-                    if pb.playing {
-                        sooner(Wake::Now, &mut wake);
-                    } else {
-                        sooner(Wake::In(Duration::from_millis(100)), &mut wake);
-                    }
+                    // Tocando, cada quadro acorda o telão (`idle`). O resto (fim do vídeo, acertar
+                    // com o estado, tirar do mudo) é conferido 10 vezes por segundo.
+                    self.look_video = pb.playing && self.video.is_some();
+                    sooner(Wake::In(Duration::from_millis(100)), &mut wake);
                 } else {
                     if let Some(vid) = &mut self.video {
                         vid.stop();
@@ -861,7 +975,8 @@ impl Output {
                             draws.push(Draw::at(r, Fill::Tex { tex: t, uv, opaque: true }, 1.0));
                         }
                     }
-                    *wake = Wake::Now;
+                    self.look_bg = self.bg_video.is_some();
+                    sooner(Wake::In(Duration::from_millis(500)), wake);
                     return;
                 }
                 if let Some(th) = thumb {

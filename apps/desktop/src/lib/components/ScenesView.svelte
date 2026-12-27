@@ -13,6 +13,7 @@
   import { busOf, layer, slotLabel, usesCamera, type SceneDef } from "../scenes";
   import Icon from "./Icon.svelte";
   import SceneRender from "./SceneRender.svelte";
+  import ScreenCopy from "./ScreenCopy.svelte";
   import CameraFeed from "./CameraFeed.svelte";
   import SceneEditor from "./SceneEditor.svelte";
   import Select from "./Select.svelte";
@@ -206,7 +207,11 @@
       </div>
       <div class="col">
         <div class="cap"><span class="lbl air">No ar · {out.name}</span> {program?.name ?? "—"}</div>
-        <div class="screen air"><SceneRender scene={program} cfg={out} motion audible={false} /></div>
+        <div class="screen air">
+          <ScreenCopy id={out.scenes && !out.network && screens.open.includes(out.id) ? out.id : null}>
+            <SceneRender scene={program} cfg={out} motion audible={false} />
+          </ScreenCopy>
+        </div>
       </div>
     </div>
 

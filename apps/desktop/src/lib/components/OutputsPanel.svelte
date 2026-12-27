@@ -13,7 +13,8 @@
   import { sound } from "../sound.svelte";
   import { keyLabel, keysFor, type ActionId } from "../controls.svelte";
   import type { OutputMode } from "../api";
-  import { projectionScene, sceneCover, sceneOutput } from "../onair";
+  import { copiedScreen, projectionScene, sceneCover, sceneOutput } from "../onair";
+  import ScreenCopy from "./ScreenCopy.svelte";
   import SceneRender from "./SceneRender.svelte";
 
   let { onopen }: { onopen?: () => void } = $props();
@@ -43,6 +44,9 @@
   const onlyProjection = $derived(s ? projectionScene(s) : null);
   // Telão seguindo as cenas: o monitor mostra a cena no ar, como o telão (câmera + projeção).
   const onScene = $derived(s ? sceneOutput(s, screens.list, screens.open) : null);
+
+  // Telão aberto: o monitor é uma cópia dele. Fechado, a janela desenha.
+  const copied = $derived(s && !monitorSound ? copiedScreen(s, screens.list, screens.open) : null);
 
   const modeLabel: Record<string, string> = {
     clear: "Texto oculto",
@@ -97,15 +101,17 @@
     </div>
     <div class="monitor live-m" role="button" tabindex="0" title="Abrir a tela Ao vivo"
       onclick={() => onopen?.()} onkeydown={(e) => e.key === "Enter" && onopen?.()}>
-      {#if onScene}
-        <SceneRender scene={onScene.scene} cfg={onScene.cfg} motion={live.perf.live_thumbnails} />
-      {:else}
-        <SlideView interactive={s.interactive} stack={s.stack} audible={monitorSound} slide={s.live_slide} wallpaper={s.wallpaper} mode={s.mode}
-          animate={s.transition === "fade" && live.perf.transitions} durationMs={s.transition_ms}
-          effects={live.perf.text_effects} logoText={live.general?.church_name}
-          media={s.live_media} camera={s.live_camera} playback={s.playback}
-          motion={live.perf.live_thumbnails || monitorSound} videoBackground={live.perf.video_backgrounds} />
-      {/if}
+      <ScreenCopy id={copied}>
+        {#if onScene}
+          <SceneRender scene={onScene.scene} cfg={onScene.cfg} motion={live.perf.live_thumbnails} />
+        {:else}
+          <SlideView interactive={s.interactive} stack={s.stack} audible={monitorSound} slide={s.live_slide} wallpaper={s.wallpaper} mode={s.mode}
+            animate={s.transition === "fade" && live.perf.transitions} durationMs={s.transition_ms}
+            effects={live.perf.text_effects} logoText={live.general?.church_name}
+            media={s.live_media} camera={s.live_camera} playback={s.playback}
+            motion={live.perf.live_thumbnails || monitorSound} videoBackground={live.perf.video_backgrounds} />
+        {/if}
+      </ScreenCopy>
     </div>
 
     {#if sceneOff}

@@ -427,14 +427,21 @@ export async function onMediaUploaded(cb: (m: MediaItem) => void) {
 /**
  * Endereço para assistir a câmera de um celular. No computador, o servidor
  * de rede deste mesmo computador; numa tela pela rede, o computador de onde
- * ela veio. `null` sem servidor (controle pelo celular desligado ou demonstração).
+ * ela veio. `fps` limita os quadros por segundo. `null` sem servidor (controle pelo celular desligado ou demonstração).
  */
-export async function cameraSocketUrl(id: string): Promise<string | null> {
-  const q = `/camera/watch?id=${encodeURIComponent(id)}`;
+export async function cameraSocketUrl(id: string, fps: number | null = null): Promise<string | null> {
+  const q = `/camera/watch?id=${encodeURIComponent(id)}${fps ? `&fps=${fps}` : ""}`;
   if (inNet) return `${location.protocol === "https:" ? "wss" : "ws"}://${location.host}${q}`;
+  return localSocketUrl(q);
+}
+
+/** Endereço da cópia de um telão aberto neste computador (a prévia da janela). */
+export const screenSocketUrl = (id: string) => localSocketUrl(`/screen/watch?id=${encodeURIComponent(id)}`);
+
+async function localSocketUrl(path: string): Promise<string | null> {
   if (!inTauri) return null;
   const port = await invoke<number | null>("server_port").catch(() => null);
-  return port ? `ws://127.0.0.1:${port}${q}` : null;
+  return port ? `ws://127.0.0.1:${port}${path}` : null;
 }
 
 export const api = {

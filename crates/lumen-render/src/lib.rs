@@ -1,8 +1,9 @@
 //! Renderizador nativo dos telões (prancha 12): wgpu desenha as camadas e a
 //! libmpv toca os vídeos. Usado nas telas HDMI; as telas pela rede (TV,
-//! navegador, OBS) continuam com a interface web.
+//! navegador) continuam com a interface web.
 
 pub mod gpu;
+pub mod mirror;
 pub mod mpv;
 pub mod output;
 pub mod paint;
@@ -26,6 +27,9 @@ pub fn instance() -> wgpu::Instance {
 pub fn instance_with(backends: Option<wgpu::Backends>) -> wgpu::Instance {
     let mut desc = wgpu::InstanceDescriptor::new_without_display_handle_from_env();
     desc.backends = backends.unwrap_or(wgpu::Backends::PRIMARY).with_env();
+    // Sem as camadas de validação do driver no desenvolvimento: deixam cada quadro bem mais lento.
+    // `WGPU_VALIDATION=1` liga de volta.
+    desc.flags = wgpu::InstanceFlags::empty().with_env();
     wgpu::Instance::new(desc)
 }
 pub use wgpu;

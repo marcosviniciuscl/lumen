@@ -410,6 +410,7 @@ async fn restart_server(app: AppHandle) {
                 *slot = Some(server);
             }
             capture::register_all(&app);
+            native::register_mirrors(&app);
             // Link público ligado: aponta para a porta do quiz nova.
             tunnel::server_changed(&app);
         }

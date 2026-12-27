@@ -14,7 +14,7 @@
 
 use std::collections::{HashMap, HashSet};
 use std::sync::Arc;
-use std::time::{Duration, Instant};
+use std::time::Instant;
 
 use lumen_core::model::{Camera, LiveState, OutputMode};
 use lumen_core::scenes::{Bus, Enter, Fit, Layer as SceneLayer, LayerKind, Strength};
@@ -231,7 +231,7 @@ impl Output {
                 if moving {
                     sooner(Wake::Now, wake);
                 }
-                self.scene_layer(&st, l, op * e, (dx, dy), proj_tex.as_ref(), &mut out, &mut used, wake);
+                self.scene_layer(&st, l, op * e, (dx, dy), proj_tex.as_ref(), &mut out, &mut used);
             }
         }
         self.scene.tex.retain(|k, _| used.contains(k));
@@ -262,7 +262,6 @@ impl Output {
         proj: Option<&Arc<Tex>>,
         out: &mut Vec<Draw>,
         used: &mut HashSet<String>,
-        wake: &mut Wake,
     ) {
         let mv = |r: [f32; 4]| [r[0] + dx, r[1] + dy, r[2], r[3]];
         let b = mv(pct(l.x, l.y, l.w, l.h));
@@ -299,7 +298,7 @@ impl Output {
                 let id = st.scene_set.camera_of(&l.kind).filter(|id| st.cameras.iter().any(|c| c.id == *id)).map(str::to_string);
                 if let Some(id) = id {
                     let tex = self.camera(&id);
-                    sooner(Wake::In(Duration::from_millis(33)), wake);
+                    self.look_cam = true;
                     let cover = l.fit != Fit::Fit;
                     if !cover || tex.is_none() {
                         out.push(Draw::at(src, Fill::Solid([0, 0, 0, 255]), op).clipped(clip));

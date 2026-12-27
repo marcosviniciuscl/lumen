@@ -1,6 +1,8 @@
 //! Quadros das fontes do Lumen (captura de tela e de janela): BGRA → RGB
 //! reduzido → JPEG, o formato que as câmeras usam em todas as telas.
 //!
+//! Também separa os JPEGs que a webcam manda e comprime a cópia do telão.
+//!
 //! Fica num pacote à parte para sair otimizado também no desenvolvimento
 //! (`[profile.dev.package.lumen-frames]`): sem isso cada quadro em 1080p leva
 //! meio segundo.
@@ -20,6 +22,32 @@ pub fn encode_jpeg(rgb: &[u8], w: u32, h: u32) -> Vec<u8> {
         Ok(()) => out,
         Err(_) => vec![],
     }
+}
+
+/// RGBA → RGB, do mesmo tamanho (a cópia do telão).
+pub fn rgba_to_rgb(rgba: &[u8]) -> Vec<u8> {
+    let mut out = vec![0u8; rgba.len() / 4 * 3];
+    for (d, p) in out.as_chunks_mut::<3>().0.iter_mut().zip(rgba.as_chunks::<4>().0) {
+        *d = [p[0], p[1], p[2]];
+    }
+    out
+}
+
+/// Tira de `buf` o primeiro JPEG inteiro (o ffmpeg manda um atrás do outro). `None` = ainda não
+/// chegou inteiro; o que sobrou fica para a próxima leitura.
+pub fn next_jpeg(buf: &mut Vec<u8>) -> Option<Vec<u8>> {
+    let Some(start) = buf.windows(2).position(|w| w == [0xFF, 0xD8]) else {
+        buf.clear();
+        return None;
+    };
+    let Some(end) = buf[start + 2..].windows(2).position(|w| w == [0xFF, 0xD9]) else {
+        buf.drain(..start);
+        return None;
+    };
+    let end = start + 2 + end + 2;
+    let jpg = buf[start..end].to_vec();
+    buf.drain(..end);
+    Some(jpg)
 }
 
 /// BGRA → RGB, reduzindo para caber em `max_w`×`max_h` (média dos pontos de
@@ -89,6 +117,22 @@ mod tests {
         let (rgb, w, h) = to_rgb(&img, 2, 1);
         assert_eq!((w, h), (2, 1));
         assert_eq!(rgb, vec![50, 50, 50, 120, 120, 120]);
+    }
+
+    #[test]
+    fn splits_concatenated_jpegs_across_reads() {
+        let mut buf = vec![0x00, 0xFF, 0xD8, 1, 2, 0xFF, 0xD9, 0xFF, 0xD8, 3];
+        assert_eq!(next_jpeg(&mut buf), Some(vec![0xFF, 0xD8, 1, 2, 0xFF, 0xD9]));
+        assert_eq!(next_jpeg(&mut buf), None);
+        assert_eq!(buf, vec![0xFF, 0xD8, 3], "o pedaço do próximo fica para a próxima leitura");
+        buf.extend([4, 0xFF, 0xD9]);
+        assert_eq!(next_jpeg(&mut buf), Some(vec![0xFF, 0xD8, 3, 4, 0xFF, 0xD9]));
+        assert!(buf.is_empty());
+    }
+
+    #[test]
+    fn drops_the_alpha() {
+        assert_eq!(rgba_to_rgb(&[1, 2, 3, 255, 4, 5, 6, 0]), vec![1, 2, 3, 4, 5, 6]);
     }
 
     #[test]

@@ -264,23 +264,6 @@ pub fn with_dht(jpg: Bytes) -> Bytes {
     jpg
 }
 
-/// Separa os JPEGs que o ffmpeg manda um atrás do outro.
-pub fn split_jpegs(buf: &mut Vec<u8>, mut emit: impl FnMut(Bytes)) {
-    loop {
-        let Some(start) = buf.windows(2).position(|w| w == [0xFF, 0xD8]) else {
-            buf.clear();
-            return;
-        };
-        let Some(end) = buf[start + 2..].windows(2).position(|w| w == [0xFF, 0xD9]) else {
-            buf.drain(..start);
-            return;
-        };
-        let end = start + 2 + end + 2;
-        emit(Bytes::copy_from_slice(&buf[start..end]));
-        buf.drain(..end);
-    }
-}
-
 fn spawn(device: &str, mode: Mode) -> std::io::Result<Child> {
     let mut args: Vec<String> = ["-hide_banner", "-loglevel", "error"].map(String::from).to_vec();
     args.extend(input_args(device, mode));
@@ -330,12 +313,13 @@ fn start(device: &str) -> Result<(Child, watch::Receiver<Bytes>), String> {
                     break;
                 }
                 buf.extend_from_slice(&chunk[..n]);
-                split_jpegs(&mut buf, |jpg| {
+                while let Some(jpg) = lumen_frames::next_jpeg(&mut buf) {
+                    let jpg = Bytes::from(jpg);
                     tx.send_replace(if mode == Mode::Copy { with_dht(jpg) } else { jpg });
                     if let Some(f) = first.take() {
                         let _ = f.send(());
                     }
-                });
+                }
                 if buf.len() > 8 * 1024 * 1024 {
                     buf.clear();
                 }
@@ -538,19 +522,6 @@ pub fn stop_all(app: &AppHandle) {
 #[cfg(test)]
 mod tests {
     use super::*;
-
-    #[test]
-    fn splits_concatenated_jpegs_across_reads() {
-        let mut buf = vec![0x00, 0xFF, 0xD8, 1, 2, 0xFF, 0xD9, 0xFF, 0xD8, 3];
-        let mut got = vec![];
-        split_jpegs(&mut buf, |b| got.push(b.to_vec()));
-        assert_eq!(got, vec![vec![0xFF, 0xD8, 1, 2, 0xFF, 0xD9]]);
-        assert_eq!(buf, vec![0xFF, 0xD8, 3], "o pedaço do próximo fica para a próxima leitura");
-        buf.extend([4, 0xFF, 0xD9]);
-        split_jpegs(&mut buf, |b| got.push(b.to_vec()));
-        assert_eq!(got[1], vec![0xFF, 0xD8, 3, 4, 0xFF, 0xD9]);
-        assert!(buf.is_empty());
-    }
 
     #[test]
     fn mjpeg_without_huffman_table_gets_the_standard_one() {

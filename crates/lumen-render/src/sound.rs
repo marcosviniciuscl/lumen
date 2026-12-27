@@ -78,11 +78,12 @@ impl Follow {
 /// - o mudo: o sistema de som (PipeWire) lembra o mudo por tipo de som, e os vídeos mudos da
 ///   tela (prévia do operador, telão web) marcam "vídeo = mudo", que ele aplica no player.
 pub fn heal(player: &mut Player, should_play: bool, audible: bool) {
-    if should_play && player.position_ms().is_some() && player.get_flag("pause") == Some(true) && player.get_flag("eof-reached") != Some(true) {
+    // A posição por último: perguntar espera a libmpv.
+    if should_play && player.flag("pause") == Some(true) && player.flag("eof-reached") != Some(true) && player.position_ms().is_some() {
         tracing::debug!(target: "lumen::video", "a libmpv pausou sozinha: tocando de novo");
         player.set_paused(false);
     }
-    if audible && player.get_flag("ao-mute") == Some(true) {
+    if audible && player.flag("ao-mute") == Some(true) {
         tracing::debug!(target: "lumen::video", "o sistema de som pôs no mudo: tirando");
         player.set("ao-mute", "no");
     }

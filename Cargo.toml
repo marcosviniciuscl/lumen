@@ -40,6 +40,32 @@ opt-level = 3
 [profile.dev.package.zune-jpeg]
 opt-level = 3
 
+# O telão e o que ele usa a cada quadro também saem otimizados: sem isso o
+# `tauri dev` desenha bem mais devagar que o programa instalado.
+[profile.dev.package.lumen-render]
+opt-level = 3
+
+[profile.dev.package.wgpu]
+opt-level = 3
+
+[profile.dev.package.wgpu-core]
+opt-level = 3
+
+[profile.dev.package.wgpu-hal]
+opt-level = 3
+
+[profile.dev.package.cosmic-text]
+opt-level = 3
+
+[profile.dev.package.swash]
+opt-level = 3
+
+[profile.dev.package.tiny-skia]
+opt-level = 3
+
+[profile.dev.package.tiny-skia-path]
+opt-level = 3
+
 [profile.release]
 lto = "thin"
 codegen-units = 1

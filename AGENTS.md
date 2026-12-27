@@ -72,8 +72,9 @@ crates/lumen-server/    Servidor HTTP/WebSocket (axum), porta 7070: app Android,
   examples/demo.rs      Servidor de demonstração sem interface (para testar o Android)
 crates/lumen-render/    Renderizador nativo dos telões HDMI (prancha 12): wgpu compõe as camadas,
                         libmpv toca os vídeos (carregada em tempo de execução, sem nada na compilação)
-crates/lumen-frames/    Quadros da captura de tela: BGRA → RGB reduzido → JPEG (otimizado também no
-                        desenvolvimento, `[profile.dev.package.lumen-frames]`)
+crates/lumen-frames/    Quadros da captura de tela: BGRA → RGB reduzido → JPEG; separa os JPEGs da webcam
+                        (`next_jpeg`) e comprime a cópia do telão (otimizado também no
+                        desenvolvimento, `[profile.dev.package.lumen-frames]`, como o lumen-render)
 apps/desktop/           Programa do computador: Tauri 2 + Svelte 5 + TypeScript (Vite)
   src-tauri/src/        Lado Rust do app (comandos Tauri)
   src-tauri/browser/    O app do navegador embutido (main.js), que roda dentro do Electron
@@ -187,7 +188,9 @@ scripts/versao.sh       Muda a versão em todos os arquivos (`correcao`, `novida
 - WebSocket de estado e comandos para o app Android e as telas pela rede.
 - Câmeras:
   - `/camera/...`: o celular envia JPEG;
-  - `/camera/watch`: as janelas assistem.
+  - `/camera/watch?id=&fps=`: as janelas assistem; `fps` limita os quadros (as prévias).
+- Cópia do telão: `/screen/watch?id=<saída>` manda o que o telão nativo está mostrando (JPEG
+  640×360), só para este computador (`ServerHandle::set_mirror`).
 - Mídia: envio de arquivos do celular e miniaturas. `POST /upload/presentation` recebe PowerPoint/PDF,
   converte (imagens), guarda e responde com a apresentação; consulta `list_presentations`.
 - Quiz (`quiz.rs`):
@@ -298,6 +301,22 @@ scripts/versao.sh       Muda a versão em todos os arquivos (`correcao`, `novida
     `Gpu::yuv_to_rgba`), como no OBS. Várias câmeras ao mesmo tempo (`Output::camera`), fechadas
     quando saem do ar. Imagem muito reduzida (projeção num canto) junta até 4×4 amostras por pixel
     no shader, para não serrilhar.
+  - **Ritmo do telão nativo:** cada coisa anda no seu passo. `Output::render` diz quando acordar e
+    `Output::idle` olha (a cada 4 ms) se chegou quadro de câmera ou de vídeo; sem novidade, não
+    desenha. O vídeo nunca segura o desenho: `Player::render` só pega o quadro na hora dele
+    (`BLOCK_FOR_TARGET_TIME` = 0) e o tamanho, o giro, a pausa e o mudo chegam por aviso
+    (`mpv_observe_property`, `WATCHED`). Não use `get_property` no caminho do desenho: ele espera
+    a libmpv, que às vezes espera o quadro que ainda não foi desenhado (0,2 s parado).
+  - **Cor do vídeo:** a libmpv entrega RGB pelo caminho rápido do swscale (`sws-fast`, sem zimg,
+    `format=yuv420p`), no tamanho do arquivo; a placa reduz e gira. A API de software da libmpv
+    não entrega YUV, então a cor não dá para converter na placa como nas câmeras.
+  - **Cópia do telão na janela (como no OBS):** `lumen_render::mirror::Mirror` desenha as mesmas
+    camadas em 640×360 e lê sem esperar; `native.rs` comprime em outra thread e o servidor local
+    entrega. Na interface, `ScreenCopy.svelte` mostra a cópia no monitor Ao vivo (`OutputsPanel`,
+    saída escolhida por `copiedScreen`) e no "No ar" de Cenas; sem telão aberto, sem servidor ou
+    com a prévia desligada, desenha o de antes (`SceneRender`/`SlideView`). Os quadros por segundo
+    são os de "Prévia do telão e das câmeras" (`camera_preview_fps`; 0 ou `live_thumbnails`
+    desligado = sem cópia), a mesma opção que limita o `CameraFeed` na janela do operador.
   - **Fundo próprio** (Bíblia no ar, `slide.footer_kind === "reference"`, ou música/texto com
     `text_background_on`): o fundo dele entra no lugar do papel de parede, da mídia, da câmera e do
     interativo embaixo (`SlideView.svelte` `ownBg` e `output.rs` `own_bg`). Mídia por cima do
@@ -752,6 +771,11 @@ dependências, HTTP na rede local, um recurso sem uso). Não crie avisos novos.
   (`black_video_thumbs` no Rust diz quais).
 - **libmpv:** `mpv_create` falha se `LC_NUMERIC` não for "C" (o GTK põe o do português). `mpv::api()`
   ajusta isso ao carregar; não chame `setlocale(LC_ALL, ...)` depois.
+- **libmpv, vídeo gravado em pé:** o celular grava deitado e marca "girar 90°". Girar pela libmpv
+  na API de software derruba o programa inteiro (`mp_image_crop: Assertion`, na 0.40). Por isso
+  `video-rotate=no` e o giro na placa (`Player::turn`, `Gpu::turn`). Não tire.
+- **libmpv, hora do quadro:** a documentação do `mpv_render_frame_info` diz microssegundos, mas a
+  0.40 manda nanossegundos. `time_left` (`mpv.rs`) aceita os dois.
 - **libmpv, sons curtos:** com `keep-open` o player pausa no fim do arquivo, e o `seek` é
   assíncrono: tirar a pausa antes de ele voltar ao começo pausa de novo na hora (som mudo).
   Reabrir o arquivo a cada vez fecha e abre a saída de som (atrasa até 1 s e come o começo). Por

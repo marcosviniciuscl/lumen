@@ -11,6 +11,9 @@
 //!   transmite a câmera (cada mensagem binária é um quadro JPEG).
 //! - `GET /camera/watch?id=`: WebSocket de quem mostra a câmera; recebe sempre
 //!   o quadro mais novo (quem está lento pula quadros, não acumula atraso).
+//!   `&fps=15` limita os quadros por segundo (as prévias da janela do operador).
+//! - `GET /screen/watch?id=`: igual, com a cópia pequena de um telão aberto (a
+//!   prévia da janela do operador). Só atende este computador.
 //! - `GET /` e o resto: a própria interface do Lumen, para TVs, celulares e
 //!   outros computadores abrirem uma tela no navegador.
 //! - `GET /app`: página para baixar o app Android (o QR do computador aponta
@@ -26,7 +29,7 @@ use axum::{
     body::Body,
     extract::{
         ws::{Message, WebSocket, WebSocketUpgrade},
-        DefaultBodyLimit, Query, State,
+        ConnectInfo, DefaultBodyLimit, Query, State,
     },
     http::{header, StatusCode, Uri},
     response::{IntoResponse, Response},
@@ -312,6 +315,16 @@ impl ServerHandle {
         self.hub.cameras_changed();
     }
 
+    /// Cópia de um telão aberto, para a prévia da janela do operador (`None` = fechou).
+    pub fn set_mirror(&self, id: &str, frames: Option<watch::Receiver<Bytes>>) {
+        if let Ok(mut m) = self.hub.mirrors.lock() {
+            match frames {
+                Some(f) => m.insert(id.into(), f),
+                None => m.remove(id),
+            };
+        }
+    }
+
     /// Quadros JPEG de uma câmera (celular ou deste computador).
     pub fn camera_frames(&self, id: &str) -> Option<watch::Receiver<Bytes>> {
         self.hub.cameras.lock().ok()?.get(id).map(|f| f.frames.clone())
@@ -375,6 +388,8 @@ struct AppState {
     on_outputs: Option<OutputsFn>,
     on_event: Option<EventFn>,
     cameras: Cameras,
+    /// Cópias dos telões abertos (JPEG), pelo id da saída.
+    mirrors: Arc<Mutex<HashMap<String, watch::Receiver<Bytes>>>>,
     android: Option<PathBuf>,
     /// Quem pôs cada mídia no ar: arquivo → (token, nome do aparelho).
     owners: Owners,
@@ -696,6 +711,7 @@ fn router(st: AppState) -> Router {
         .route("/upload/presentation", post(upload_presentation).layer(DefaultBodyLimit::disable()))
         .route("/camera/publish", get(camera_publish))
         .route("/camera/watch", get(camera_watch))
+        .route("/screen/watch", get(screen_watch))
         .merge(quiz::routes())
         .route("/app", get(app_page))
         .route("/app/android.json", get(app_info))
@@ -727,6 +743,7 @@ pub async fn start(engine: Arc<Engine>, cfg: Config) -> anyhow::Result<ServerHan
         on_outputs: cfg.on_outputs,
         on_event: cfg.on_event,
         cameras: Arc::default(),
+        mirrors: Arc::default(),
         android: cfg.android,
         owners: Arc::default(),
         notices: broadcast::channel(16).0,
@@ -756,7 +773,7 @@ pub async fn start(engine: Arc<Engine>, cfg: Config) -> anyhow::Result<ServerHan
     ];
     let app = router(st);
     let task = tokio::spawn(async move {
-        if let Err(e) = axum::serve(listener, app).await {
+        if let Err(e) = axum::serve(listener, app.into_make_service_with_connect_info::<SocketAddr>()).await {
             tracing::error!("servidor parou: {e}");
         }
     });
@@ -1106,18 +1123,45 @@ async fn publish(mut socket: WebSocket, st: AppState, id: String, name: String, 
 #[derive(Deserialize)]
 struct WatchQuery {
     id: String,
+    /// Quadros por segundo no máximo (sem ele, todos).
+    fps: Option<u32>,
+}
+
+impl WatchQuery {
+    fn every(&self) -> Option<std::time::Duration> {
+        self.fps.filter(|f| *f > 0).map(|f| std::time::Duration::from_secs_f64(1.0 / f as f64))
+    }
 }
 
 async fn camera_watch(ws: WebSocketUpgrade, Query(q): Query<WatchQuery>, State(st): State<AppState>) -> Response {
     let rx = st.cameras.lock().ok().and_then(|m| m.get(&q.id).map(|f| f.frames.clone()));
     match rx {
-        Some(rx) => ws.on_upgrade(move |socket| watch_camera(socket, rx)),
+        Some(rx) => ws.on_upgrade(move |socket| watch_camera(socket, rx, q.every())),
         None => fail(StatusCode::NOT_FOUND, "câmera desconectada"),
     }
 }
 
-async fn watch_camera(socket: WebSocket, mut rx: watch::Receiver<Bytes>) {
+/// A cópia de um telão, só para as janelas deste computador.
+async fn screen_watch(
+    ws: WebSocketUpgrade,
+    ConnectInfo(from): ConnectInfo<SocketAddr>,
+    Query(q): Query<WatchQuery>,
+    State(st): State<AppState>,
+) -> Response {
+    if !from.ip().to_canonical().is_loopback() {
+        return fail(StatusCode::FORBIDDEN, "só neste computador");
+    }
+    let rx = st.mirrors.lock().ok().and_then(|m| m.get(&q.id).cloned());
+    match rx {
+        Some(rx) => ws.on_upgrade(move |socket| watch_camera(socket, rx, q.every())),
+        None => fail(StatusCode::NOT_FOUND, "telão fechado"),
+    }
+}
+
+/// `every`: o menor tempo entre dois quadros.
+async fn watch_camera(socket: WebSocket, mut rx: watch::Receiver<Bytes>, every: Option<std::time::Duration>) {
     let (mut tx, mut incoming) = socket.split();
+    let mut next = tokio::time::Instant::now();
     let first = rx.borrow_and_update().clone();
     if !first.is_empty() && tx.send(Message::Binary(first)).await.is_err() {
         return;
@@ -1125,8 +1169,9 @@ async fn watch_camera(socket: WebSocket, mut rx: watch::Receiver<Bytes>) {
     loop {
         tokio::select! {
             // O canal fecha quando o celular desconecta de vez.
-            changed = rx.changed() => {
+            changed = async { tokio::time::sleep_until(next).await; rx.changed().await } => {
                 if changed.is_err() { break; }
+                if let Some(e) = every { next = tokio::time::Instant::now() + e; }
                 let frame = rx.borrow_and_update().clone();
                 if tx.send(Message::Binary(frame)).await.is_err() { break; }
             }
@@ -1825,6 +1870,41 @@ mod tests {
         server.add_camera("pc-video0", "Webcam", tx.subscribe());
         drop(server);
         assert!(engine.snapshot().cameras.is_empty(), "servidor desligado: câmeras somem");
+    }
+
+    #[tokio::test]
+    async fn previews_get_fewer_frames_and_the_screen_copy() {
+        let server = start(Engine::new(Db::open_in_memory().unwrap()), Config::new("T", 0)).await.unwrap();
+        let (tx, rx) = watch::channel(Bytes::new());
+        server.add_camera("cam", "Webcam", rx);
+        let (mut slow, _) = connect_async(format!("ws://{}/camera/watch?id=cam&fps=10", server.addr)).await.unwrap();
+        // 1 s de câmera a uns 100 quadros por segundo; a prévia recebe perto de 10.
+        let feeder = tokio::spawn(async move {
+            for i in 0..100u8 {
+                tx.send_replace(Bytes::copy_from_slice(&[i, 1]));
+                tokio::time::sleep(std::time::Duration::from_millis(10)).await;
+            }
+            tx.send_replace(Bytes::from_static(b"ultimo"));
+            tokio::time::sleep(std::time::Duration::from_millis(400)).await;
+        });
+        let mut got = vec![];
+        while let Ok(Some(Ok(m))) = tokio::time::timeout(std::time::Duration::from_millis(300), slow.next()).await {
+            if let TMsg::Binary(b) = m {
+                got.push(b.to_vec());
+            }
+        }
+        feeder.await.unwrap();
+        assert!((6..=14).contains(&got.len()), "{} quadros", got.len());
+        assert_eq!(got.last().unwrap(), b"ultimo", "o último quadro sempre chega");
+
+        let url = format!("ws://{}/screen/watch?id=main", server.addr);
+        assert!(connect_async(url.clone()).await.is_err(), "telão fechado");
+        let (_keep, rx) = watch::channel(Bytes::from_static(b"copia"));
+        server.set_mirror("main", Some(rx));
+        let (mut ws, _) = connect_async(url.clone()).await.unwrap();
+        assert_eq!(&ws.next().await.unwrap().unwrap().into_data()[..], b"copia");
+        server.set_mirror("main", None);
+        assert!(connect_async(url).await.is_err());
     }
 
     #[tokio::test]

@@ -87,6 +87,12 @@ export function sceneOutput(s: LiveState, outputs: OutputConfig[], open: string[
   return null;
 }
 
+/** O telão aberto neste computador que a janela copia: o que segue as cenas, senão o primeiro. */
+export function copiedScreen(s: LiveState, outputs: OutputConfig[], open: string[]): string | null {
+  const here = outputs.find((o) => o.role === "presentation" && !o.network && open.includes(o.id));
+  return sceneOutput(s, outputs, open)?.output ?? here?.id ?? null;
+}
+
 /** A cena que mostra a projeção inteira ("Só projeção"), para voltar a ela. */
 export function projectionScene(s: LiveState): SceneDef | null {
   const sc = s.scene_set.scenes;

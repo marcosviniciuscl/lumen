@@ -658,3 +658,211 @@ fn scene_caption_and_corner_logo() {
     let logo_px = (20..45).flat_map(|y| (750..920).map(move |x| (x, y))).filter(|&(x, y)| px(&img, 960, x, y)[1] > 200).count();
     assert!(logo_px > 30, "nome da igreja no canto: {logo_px}");
 }
+
+// ---------- Ritmo do telão, vídeo girado e a cópia para a prévia ----------
+
+fn is(c: [u8; 4], want: [u8; 3], what: &str) {
+    assert!(near(c, want, 16), "{what}: {c:?}, esperado {want:?}");
+}
+
+/// Câmera que manda um quadro só quando o teste pede.
+struct OnDemand(std::sync::Arc<std::sync::atomic::AtomicBool>);
+
+impl lumen_render::FrameSource for OnDemand {
+    fn poll(&mut self) -> Option<Vec<u8>> {
+        self.0.swap(false, std::sync::atomic::Ordering::Relaxed).then(two_colors_jpeg)
+    }
+}
+
+/// Com a câmera no ar, o telão só desenha quando chega quadro novo.
+#[test]
+fn draws_only_when_a_camera_frame_arrives() {
+    let Some(g) = gpu() else { return };
+    let fresh = std::sync::Arc::new(std::sync::atomic::AtomicBool::new(true));
+    let feed = fresh.clone();
+    let mut o = Output::new(g, Settings::default(), Box::new(move |_| Some(Box::new(OnDemand(feed.clone())) as Box<dyn lumen_render::FrameSource>)));
+    o.resize(960, 540);
+    let mut st = state();
+    st.live_slide = None;
+    st.live_camera = Some("cel".into());
+    st.transition = Transition::Cut;
+    o.set_state(st);
+    let img = o.render_rgba();
+    is(px(&img, 960, 200, 270), [220, 30, 30], "câmera na tela");
+    assert!(o.idle().is_some(), "nada novo: não desenha");
+    fresh.store(true, std::sync::atomic::Ordering::Relaxed);
+    assert!(o.idle().is_none(), "quadro novo: desenha");
+    let img = o.render_rgba();
+    is(px(&img, 960, 760, 270), [30, 40, 220], "o quadro que chegou não se perde");
+    assert!(o.idle().is_some());
+}
+
+/// Câmera a 30 quadros por segundo; conta quantos ficaram para trás.
+struct Steady {
+    start: std::time::Instant,
+    sent: u64,
+    skipped: std::sync::Arc<std::sync::atomic::AtomicU64>,
+}
+
+impl lumen_render::FrameSource for Steady {
+    fn poll(&mut self) -> Option<Vec<u8>> {
+        let n = (self.start.elapsed().as_secs_f64() * 30.0) as u64 + 1;
+        if n == self.sent {
+            return None;
+        }
+        self.skipped.fetch_add(n - self.sent - 1, std::sync::atomic::Ordering::Relaxed);
+        self.sent = n;
+        Some(two_colors_jpeg())
+    }
+}
+
+/// A câmera manda 30 quadros por segundo e o telão desenha os 30 (antes, 20 a 24).
+#[test]
+fn camera_shows_every_frame() {
+    let Some(g) = gpu() else { return };
+    let skipped = std::sync::Arc::new(std::sync::atomic::AtomicU64::new(0));
+    let count = skipped.clone();
+    let open = move |_: &str| Some(Box::new(Steady { start: std::time::Instant::now(), sent: 0, skipped: count.clone() }) as Box<dyn lumen_render::FrameSource>);
+    let mut o = Output::new(g, Settings::default(), Box::new(open));
+    o.resize(960, 540);
+    let mut st = state();
+    st.live_slide = None;
+    st.live_camera = Some("cel".into());
+    st.transition = Transition::Cut;
+    o.set_state(st);
+    let _ = o.render_rgba();
+    skipped.store(0, std::sync::atomic::Ordering::Relaxed);
+    let (start, mut draws) = (std::time::Instant::now(), 0);
+    while start.elapsed() < std::time::Duration::from_secs(2) {
+        match o.idle() {
+            Some(d) => std::thread::sleep(d),
+            None => {
+                let _ = o.render_rgba();
+                draws += 1;
+            }
+        }
+    }
+    let lost = skipped.load(std::sync::atomic::Ordering::Relaxed);
+    eprintln!("câmera: {} desenhos por segundo, {lost} quadros perdidos", draws / 2);
+    // Folga para a máquina ocupada (os testes rodam juntos).
+    assert!(draws >= 54 && lost <= 6, "{draws} desenhos em 2 s, {lost} quadros perdidos");
+}
+
+/// Gera um vídeo com o ffmpeg numa pasta de teste e o põe no ar, tocando em repetição.
+fn on_air_video(name: &str, source: &str, rotate: Option<&str>) -> Option<(Output, std::path::PathBuf)> {
+    let g = gpu()?;
+    lumen_render::mpv::api()?;
+    let dir = tempdir();
+    let run = |args: &[&str]| std::process::Command::new("ffmpeg").args(["-hide_banner", "-loglevel", "error", "-y"]).args(args).status().is_ok_and(|s| s.success());
+    let (plain, file) = (dir.join(format!("{name}-antes.mp4")), dir.join(format!("{name}.mp4")));
+    if !run(&["-f", "lavfi", "-i", source, "-t", "3", "-pix_fmt", "yuv420p", &plain.to_string_lossy()]) {
+        eprintln!("sem ffmpeg, pulando");
+        return None;
+    }
+    match rotate {
+        Some(r) => assert!(run(&["-display_rotation", r, "-i", &plain.to_string_lossy(), "-c", "copy", &file.to_string_lossy()])),
+        None => std::fs::rename(&plain, &file).unwrap(),
+    }
+    let mut o = Output::new(g, Settings { media_dir: dir.clone(), ..Settings::default() }, Box::new(|_| None));
+    o.resize(960, 540);
+    let mut st = state();
+    st.live_slide = None;
+    st.transition = Transition::Cut;
+    st.live_media = Some(lumen_core::model::MediaRef {
+        id: 1,
+        kind: lumen_core::MediaKind::Video,
+        file: format!("{name}.mp4"),
+        thumb: None,
+        looped: true,
+        duration_ms: 3000,
+        name: name.into(), // com som "ligado" (mudo e em repetição seria fundo, que cobre a tela)
+    });
+    st.playback = lumen_core::model::Playback { playing: true, position_ms: 0, at_ms: lumen_core::engine::now_ms(), volume: 100, muted: false };
+    o.set_state(st);
+    Some((o, dir))
+}
+
+/// Vídeo de celular em pé (rotação marcada no arquivo): a libmpv derrubava o programa ao girar.
+/// Metade esquerda vermelha e direita azul, girado 90° no sentido horário: vermelho em cima.
+#[test]
+fn phone_video_is_turned_upright() {
+    let half = "color=c=0xdc1e1e:size=320x360:rate=30[a];color=c=0x1e28dc:size=320x360:rate=30[b];[a][b]hstack";
+    for (rotate, top, bottom) in [("-90", [220, 30, 30], [30, 40, 220]), ("90", [30, 40, 220], [220, 30, 30])] {
+        let Some((mut o, _dir)) = on_air_video(&format!("empe{rotate}"), half, Some(rotate)) else { return };
+        let start = std::time::Instant::now();
+        let mut img = o.render_rgba();
+        while start.elapsed() < std::time::Duration::from_secs(5) && px(&img, 960, 480, 100)[..3].iter().all(|c| *c < 20) {
+            std::thread::sleep(std::time::Duration::from_millis(15));
+            img = o.render_rgba();
+        }
+        save(&format!("video-empe{rotate}"), &img, 960, 540);
+        is(px(&img, 960, 480, 100), top, "em cima");
+        is(px(&img, 960, 480, 440), bottom, "embaixo");
+        assert!(px(&img, 960, 100, 270)[..3].iter().all(|c| *c < 10), "em pé: sobra preto dos lados");
+    }
+}
+
+/// O vídeo anda no passo dele, sem segurar o desenho nem redesenhar à toa.
+#[test]
+fn video_keeps_its_own_pace() {
+    let Some((mut o, _dir)) = on_air_video("passo", "testsrc2=size=640x360:rate=24", None) else { return };
+    let _ = o.render_rgba();
+    let warm = std::time::Instant::now();
+    let (mut draws, mut worst, mut start) = (0, std::time::Duration::ZERO, None);
+    while warm.elapsed() < std::time::Duration::from_millis(3500) {
+        if let Some(d) = o.idle() {
+            std::thread::sleep(d.min(std::time::Duration::from_millis(4)));
+            continue;
+        }
+        let t = std::time::Instant::now();
+        let _ = o.frame();
+        if warm.elapsed() > std::time::Duration::from_millis(1500) {
+            start.get_or_insert(t);
+            draws += 1;
+            worst = worst.max(t.elapsed());
+        }
+    }
+    let rate = draws as f64 / start.unwrap().elapsed().as_secs_f64();
+    eprintln!("{rate:.1} desenhos por segundo, o mais demorado {worst:?}");
+    // 24 do vídeo e até 10 da conferência do estado.
+    assert!((20.0..42.0).contains(&rate), "{rate:.1} desenhos por segundo");
+    assert!(worst < std::time::Duration::from_millis(35), "o vídeo segurou o desenho por {worst:?}");
+}
+
+/// A cópia para a prévia sai igual ao telão, só menor, e o último quadro nunca fica para trás.
+#[test]
+fn mirror_copies_the_screen() {
+    let Some(g) = gpu() else { return };
+    let mut o = Output::new(g.clone(), Settings { mirror_fps: 30, ..Settings::default() }, Box::new(|_| None));
+    o.resize(960, 540);
+    let target = lumen_render::gpu::Tex::new(&g, 960, 540);
+    let show = |o: &mut Output, color: &str| {
+        let mut st = state();
+        st.live_slide = None;
+        st.wallpaper = lumen_core::model::Background::Color { color: color.into() };
+        o.set_state(st);
+        o.render(target.view(), lumen_render::wgpu::TextureFormat::Rgba8Unorm);
+    };
+    let settle = |o: &mut Output| {
+        let start = std::time::Instant::now();
+        let mut last = None;
+        while start.elapsed() < std::time::Duration::from_millis(400) {
+            last = o.take_mirror().or(last);
+            if o.idle().is_none() {
+                o.render(target.view(), lumen_render::wgpu::TextureFormat::Rgba8Unorm);
+            }
+            std::thread::sleep(std::time::Duration::from_millis(2));
+        }
+        last.expect("cópia pronta")
+    };
+    show(&mut o, "#dc1e1e");
+    let copy = settle(&mut o);
+    assert_eq!(copy.len(), (lumen_render::mirror::MIRROR_W * lumen_render::mirror::MIRROR_H * 4) as usize);
+    is(px(&copy, 640, 320, 180), [220, 30, 30], "vermelho");
+    // Duas mudanças coladas: a segunda cai dentro do intervalo e mesmo assim chega.
+    show(&mut o, "#1edc1e");
+    show(&mut o, "#1e28dc");
+    is(px(&settle(&mut o), 640, 320, 180), [30, 40, 220], "a última mudança");
+    o.set_settings(Settings::default());
+    assert!(o.take_mirror().is_none());
+}

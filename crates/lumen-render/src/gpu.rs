@@ -32,6 +32,8 @@ pub struct Gpu {
     sampler: wgpu::Sampler,
     pipelines: std::sync::Mutex<Vec<(wgpu::TextureFormat, Arc<wgpu::RenderPipeline>)>>,
     yuv: std::sync::OnceLock<(wgpu::BindGroupLayout, wgpu::RenderPipeline)>,
+    /// Giro de 90°, 180° e 270° (vídeo de celular em pé).
+    turns: [std::sync::OnceLock<wgpu::RenderPipeline>; 3],
 }
 
 const SHADER: &str = r#"
@@ -153,6 +155,31 @@ struct VO { @builtin(position) pos: vec4f, @location(0) uv: vec2f };
 }
 "#;
 
+/// Gira a imagem em quartos de volta, no sentido horário (`Q`).
+const TURN_SHADER: &str = r#"
+@group(0) @binding(0) var t: texture_2d<f32>;
+@group(0) @binding(1) var smp: sampler;
+override Q: u32 = 1u;
+
+struct VO { @builtin(position) pos: vec4f, @location(0) uv: vec2f };
+
+@vertex fn vs(@builtin(vertex_index) i: u32) -> VO {
+  let x = f32(i & 1u);
+  let y = f32((i >> 1u) & 1u);
+  var o: VO;
+  o.pos = vec4f(x * 2.0 - 1.0, 1.0 - y * 2.0, 0.0, 1.0);
+  o.uv = vec2f(x, y);
+  return o;
+}
+
+@fragment fn fs(v: VO) -> @location(0) vec4f {
+  var uv = vec2f(v.uv.y, 1.0 - v.uv.x);
+  if (Q == 2u) { uv = vec2f(1.0) - v.uv; }
+  if (Q == 3u) { uv = vec2f(1.0 - v.uv.y, v.uv.x); }
+  return vec4f(textureSampleLevel(t, smp, uv, 0.0).rgb, 1.0);
+}
+"#;
+
 #[repr(C)]
 #[derive(Clone, Copy, bytemuck::Pod, bytemuck::Zeroable)]
 struct Uniform {
@@ -244,7 +271,7 @@ impl Gpu {
             address_mode_v: wgpu::AddressMode::ClampToEdge,
             ..Default::default()
         });
-        Ok(Self { instance, adapter, device, queue, layout_u, layout_t, shader, sampler, pipelines: Default::default(), yuv: Default::default() })
+        Ok(Self { instance, adapter, device, queue, layout_u, layout_t, shader, sampler, pipelines: Default::default(), yuv: Default::default(), turns: Default::default() })
     }
 
     /// É o desenho feito pelo processador (sem placa de vídeo)?
@@ -313,11 +340,54 @@ impl Gpu {
 
     /// Converte o quadro YUV em RGB na textura `out` (do mesmo tamanho do plano Y).
     pub fn yuv_to_rgba(&self, src: &YuvTex, out: &Tex) {
-        let (_, pipeline) = self.yuv();
-        let mut enc = self.device.create_command_encoder(&wgpu::CommandEncoderDescriptor { label: Some("câmera") });
+        self.fill(&self.yuv().1, &src.bind, out);
+    }
+
+    /// Copia `src` girada `quarters` quartos de volta (1 a 3, sentido horário) para `out`.
+    pub fn turn(&self, src: &Tex, out: &Tex, quarters: u8) {
+        let q = quarters.clamp(1, 3);
+        let pipeline = self.turns[q as usize - 1].get_or_init(|| {
+            let shader = self.device.create_shader_module(wgpu::ShaderModuleDescriptor {
+                label: Some("giro"),
+                source: wgpu::ShaderSource::Wgsl(TURN_SHADER.into()),
+            });
+            let layout = self.device.create_pipeline_layout(&wgpu::PipelineLayoutDescriptor {
+                label: Some("giro"),
+                bind_group_layouts: &[Some(&self.layout_t)],
+                immediate_size: 0,
+            });
+            let constants = [("Q", q as f64)];
+            let options = wgpu::PipelineCompilationOptions { constants: &constants, ..Default::default() };
+            self.device.create_render_pipeline(&wgpu::RenderPipelineDescriptor {
+                label: Some("giro"),
+                layout: Some(&layout),
+                vertex: wgpu::VertexState { module: &shader, entry_point: Some("vs"), compilation_options: options.clone(), buffers: &[] },
+                primitive: wgpu::PrimitiveState { topology: wgpu::PrimitiveTopology::TriangleStrip, ..Default::default() },
+                depth_stencil: None,
+                multisample: wgpu::MultisampleState::default(),
+                fragment: Some(wgpu::FragmentState {
+                    module: &shader,
+                    entry_point: Some("fs"),
+                    compilation_options: options,
+                    targets: &[Some(wgpu::ColorTargetState {
+                        format: wgpu::TextureFormat::Rgba8Unorm,
+                        blend: None,
+                        write_mask: wgpu::ColorWrites::ALL,
+                    })],
+                }),
+                multiview_mask: None,
+                cache: None,
+            })
+        });
+        self.fill(pipeline, &src.bind, out);
+    }
+
+    /// Preenche a textura `out` inteira com um programa que lê `bind`.
+    fn fill(&self, pipeline: &wgpu::RenderPipeline, bind: &wgpu::BindGroup, out: &Tex) {
+        let mut enc = self.device.create_command_encoder(&wgpu::CommandEncoderDescriptor { label: Some("quadro") });
         {
             let mut pass = enc.begin_render_pass(&wgpu::RenderPassDescriptor {
-                label: Some("câmera"),
+                label: Some("quadro"),
                 color_attachments: &[Some(wgpu::RenderPassColorAttachment {
                     view: &out.view,
                     depth_slice: None,
@@ -330,7 +400,7 @@ impl Gpu {
                 multiview_mask: None,
             });
             pass.set_pipeline(pipeline);
-            pass.set_bind_group(0, &src.bind, &[]);
+            pass.set_bind_group(0, bind, &[]);
             pass.draw(0..4, 0..1);
         }
         self.queue.submit([enc.finish()]);
@@ -430,6 +500,11 @@ impl Tex {
             wgpu::TexelCopyBufferLayout { offset: 0, bytes_per_row: Some(stride as u32), rows_per_image: Some(self.h) },
             wgpu::Extent3d { width: self.w, height: self.h, depth_or_array_layers: 1 },
         );
+    }
+
+    /// Para desenhar nela.
+    pub fn view(&self) -> &wgpu::TextureView {
+        &self.view
     }
 
     /// Textura nova já com os pixels.

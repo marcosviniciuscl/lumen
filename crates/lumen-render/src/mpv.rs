@@ -4,6 +4,12 @@
 //! novo ela escreve os pixels (RGB) num buffer nosso, que vira textura no
 //! wgpu. A decodificação continua na placa de vídeo quando dá (`hwdec`).
 //!
+//! O quadro sai no tamanho do arquivo e sem girar: reduzir e girar é com a
+//! placa de vídeo. Assim a cor passa pelo caminho rápido do swscale (YUV 4:2:0
+//! do mesmo tamanho), que gasta de metade a um quarto do conversor padrão da
+//! libmpv (zimg). Girar aqui dentro também não dá: com esta API a libmpv
+//! derruba o programa em vídeo de celular em pé (rotação marcada no arquivo).
+//!
 //! Onde procurar a biblioteca, em ordem:
 //! 1. `LUMEN_LIBMPV` (caminho do arquivo);
 //! 2. ao lado do executável e em `lib/` (instalador do Windows, AppImage);
@@ -14,6 +20,7 @@ use std::ffi::{c_char, c_double, c_int, c_void, CStr, CString};
 use std::path::PathBuf;
 use std::ptr;
 use std::sync::{Arc, OnceLock};
+use std::time::Duration;
 
 use anyhow::{anyhow, bail, Result};
 use libloading::Library;
@@ -41,6 +48,28 @@ struct Event {
     data: *mut c_void,
 }
 
+/// Valor de uma propriedade acompanhada (`mpv_event_property`).
+#[repr(C)]
+struct EventProperty {
+    name: *const c_char,
+    format: c_int,
+    data: *mut c_void,
+}
+
+const EVENT_PROPERTY: c_int = 22;
+
+/// O que o desenho precisa saber a cada quadro. A libmpv avisa quando muda (`drain_events`):
+/// perguntar (`get_property`) espera a libmpv, que às vezes espera o quadro que ainda não foi
+/// desenhado, e o telão parava 0,2 s (ao repetir o vídeo, por exemplo).
+const WATCHED: [(&str, c_int); 6] = [
+    ("dwidth", FORMAT_INT64),
+    ("dheight", FORMAT_INT64),
+    ("current-tracks/video/demux-rotation", FORMAT_INT64),
+    ("pause", FORMAT_FLAG),
+    ("eof-reached", FORMAT_FLAG),
+    ("ao-mute", FORMAT_FLAG),
+];
+
 const FORMAT_STRING: c_int = 1;
 const FORMAT_FLAG: c_int = 3;
 const FORMAT_INT64: c_int = 4;
@@ -48,12 +77,33 @@ const FORMAT_DOUBLE: c_int = 5;
 
 const PARAM_INVALID: c_int = 0;
 const PARAM_API_TYPE: c_int = 1;
+const PARAM_NEXT_FRAME_INFO: c_int = 11;
+const PARAM_BLOCK_FOR_TARGET_TIME: c_int = 12;
 const PARAM_SW_SIZE: c_int = 17;
 const PARAM_SW_FORMAT: c_int = 18;
 const PARAM_SW_STRIDE: c_int = 19;
 const PARAM_SW_POINTER: c_int = 20;
 
 const UPDATE_FRAME: u64 = 1;
+const FRAME_REDRAW: u64 = 2;
+
+/// Quadro com menos que isto para a hora dele já pode ir para a tela (o vsync ainda segura um pouco).
+const EARLY: Duration = Duration::from_millis(10);
+/// Até este tanto de pontos o quadro vem inteiro (a placa reduz); acima (4K), a libmpv reduz.
+const WHOLE: u64 = 2560 * 1600;
+
+#[repr(C)]
+struct FrameInfo {
+    flags: u64,
+    target: i64,
+}
+
+/// Quanto falta (µs) para a hora do quadro. A documentação diz microssegundos, no relógio de
+/// `mpv_get_time_us`, mas a libmpv 0.40 manda nanossegundos: um número longe demais é isso.
+fn time_left(target: i64, now_us: i64) -> i64 {
+    let target = if target > now_us + 10_000_000 { target / 1000 } else { target };
+    target - now_us
+}
 
 type FnCreate = unsafe extern "C" fn() -> *mut Handle;
 type FnInitialize = unsafe extern "C" fn(*mut Handle) -> c_int;
@@ -68,6 +118,9 @@ type FnRenderCreate = unsafe extern "C" fn(*mut *mut RenderCtx, *mut Handle, *mu
 type FnRenderUpdate = unsafe extern "C" fn(*mut RenderCtx) -> u64;
 type FnRenderRender = unsafe extern "C" fn(*mut RenderCtx, *mut RenderParam) -> c_int;
 type FnRenderFree = unsafe extern "C" fn(*mut RenderCtx);
+type FnRenderInfo = unsafe extern "C" fn(*mut RenderCtx, RenderParam) -> c_int;
+type FnObserve = unsafe extern "C" fn(*mut Handle, u64, *const c_char, c_int) -> c_int;
+type FnTimeUs = unsafe extern "C" fn(*mut Handle) -> i64;
 type FnFree = unsafe extern "C" fn(*mut c_void);
 
 /// As funções da libmpv que o Lumen usa.
@@ -87,6 +140,9 @@ pub struct Api {
     render_update: FnRenderUpdate,
     render_render: FnRenderRender,
     render_free: FnRenderFree,
+    render_info: FnRenderInfo,
+    time_us: FnTimeUs,
+    observe: FnObserve,
     free: FnFree,
 }
 
@@ -190,6 +246,9 @@ impl Api {
                 render_update: sym(&lib, b"mpv_render_context_update\0")?,
                 render_render: sym(&lib, b"mpv_render_context_render\0")?,
                 render_free: sym(&lib, b"mpv_render_context_free\0")?,
+                render_info: sym(&lib, b"mpv_render_context_get_info\0")?,
+                time_us: sym(&lib, b"mpv_get_time_us\0")?,
+                observe: sym(&lib, b"mpv_observe_property\0")?,
                 free: sym(&lib, b"mpv_free\0")?,
                 _lib: lib,
                 path,
@@ -226,6 +285,8 @@ pub struct Player {
     pub frame_w: u32,
     pub frame_h: u32,
     pub stride: usize,
+    /// Últimos valores que a libmpv avisou (`WATCHED`, só com vídeo).
+    seen: [Option<i64>; WATCHED.len()],
     loaded: Option<String>,
     /// Últimos valores enviados (a thread de desenho repete a cada quadro;
     /// cada envio acorda a libmpv).
@@ -244,7 +305,7 @@ impl Player {
             if handle.is_null() {
                 bail!("mpv_create falhou (LC_NUMERIC precisa ser \"C\")");
             }
-            let mut p = Self { api, handle, render: ptr::null_mut(), buf: vec![], frame_w: 0, frame_h: 0, stride: 0, loaded: None, props: Default::default() };
+            let mut p = Self { api, handle, render: ptr::null_mut(), buf: vec![], frame_w: 0, frame_h: 0, stride: 0, seen: [None; WATCHED.len()], loaded: None, props: Default::default() };
             let hw = if opts.hwdec { "auto-copy-safe" } else { "no" };
             let device = opts.device.clone().unwrap_or_else(|| "auto".into());
             for (k, v) in [
@@ -265,12 +326,15 @@ impl Player {
                 ("sub-auto", "no"),
                 ("image-display-duration", "inf"),
                 ("audio", if opts.audio { "auto" } else { "no" }),
-                // Conversão de cor na CPU (API "sw"): escala bilinear e sem
-                // pontilhado custam bem menos e não mudam nada num projetor.
-                ("zimg-scaler", "bilinear"),
-                ("zimg-scaler-chroma", "bilinear"),
-                ("zimg-dither", "no"),
+                // Conversão de cor no processador (API "sw"): o caminho rápido do swscale, que
+                // só vale para os planos separados (a placa entrega NV12). Num projetor não muda
+                // nada e custa de metade a um quarto do zimg.
+                ("sws-allow-zimg", "no"),
+                ("sws-fast", "yes"),
                 ("sws-scaler", "fast-bilinear"),
+                ("vf", "format=yuv420p"),
+                // Quem gira é a placa de vídeo (`turn`): a libmpv cai ao girar nesta API.
+                ("video-rotate", "no"),
             ] {
                 p.option(k, v);
             }
@@ -289,6 +353,10 @@ impl Player {
             let rc = (p.api.render_create)(&mut p.render, p.handle, params.as_mut_ptr());
             if rc < 0 {
                 bail!("mpv_render_context_create: {}", p.api.err(rc));
+            }
+            for (i, (name, format)) in WATCHED.iter().enumerate() {
+                let name = CString::new(*name).unwrap();
+                (p.api.observe)(p.handle, i as u64 + 1, name.as_ptr(), *format);
             }
             Ok(p)
         }
@@ -345,14 +413,6 @@ impl Player {
             (self.api.free)(v as *mut c_void);
             Some(out)
         }
-    }
-
-    fn get_i64(&self, k: &str) -> Option<i64> {
-        let k = CString::new(k).unwrap();
-        let mut v: i64 = 0;
-        // SAFETY: FORMAT_INT64 escreve um int64 no ponteiro.
-        let rc = unsafe { (self.api.get_property)(self.handle, k.as_ptr(), FORMAT_INT64, &mut v as *mut _ as *mut c_void) };
-        (rc >= 0).then_some(v)
     }
 
     pub fn get_flag(&self, k: &str) -> Option<bool> {
@@ -434,8 +494,8 @@ impl Player {
 
     /// Tamanho do vídeo na tela (já com a proporção certa), quando conhecido.
     pub fn video_size(&self) -> Option<(u32, u32)> {
-        let w = self.get_i64("dwidth")?;
-        let h = self.get_i64("dheight")?;
+        let w = self.watched("dwidth")?;
+        let h = self.watched("dheight")?;
         (w > 0 && h > 0).then_some((w as u32, h as u32))
     }
 
@@ -450,6 +510,7 @@ impl Player {
                 }
                 // Os que importam para achar problema (ids da client.h da libmpv).
                 match (*e).event_id {
+                    EVENT_PROPERTY => self.watch_event(&*e),
                     6 => tracing::debug!(target: "lumen::video", "libmpv: começou o arquivo"),
                     7 => tracing::debug!(target: "lumen::video", "libmpv: terminou o arquivo"),
                     8 => tracing::debug!(target: "lumen::video", "libmpv: arquivo carregado"),
@@ -464,14 +525,18 @@ impl Player {
     /// (largura × altura). Devolve `true` quando o buffer mudou.
     pub fn render(&mut self, max: (u32, u32)) -> bool {
         self.drain_events();
-        // SAFETY: render context válido enquanto o Player existir.
-        let flags = unsafe { (self.api.render_update)(self.render) };
-        if flags & UPDATE_FRAME == 0 {
+        if self.pending().is_none_or(|wait| wait > EARLY) {
             return false;
         }
         let Some((vw, vh)) = self.video_size() else { return false };
-        // Não maior que o necessário para a tela (economiza CPU).
-        let k = (max.0 as f64 / vw as f64).max(max.1 as f64 / vh as f64).min(1.0);
+        let turn = self.turn();
+        // Inteiro: a cor vai pelo caminho rápido e a placa reduz. Só o 4K sai reduzido daqui.
+        let k = if vw as u64 * vh as u64 <= WHOLE {
+            1.0
+        } else {
+            let max = if turn % 2 == 1 { (max.1, max.0) } else { max };
+            (max.0 as f64 / vw as f64).max(max.1 as f64 / vh as f64).min(1.0)
+        };
         let w = ((vw as f64 * k).round() as u32).max(2) & !1;
         let h = ((vh as f64 * k).round() as u32).max(2) & !1;
         let stride = (w as usize * 4).div_ceil(256) * 256;
@@ -481,11 +546,15 @@ impl Player {
         let mut size = [w as c_int, h as c_int];
         let fmt = CString::new("rgb0").unwrap();
         let mut stride_v: usize = stride;
+        // Sem esperar a hora do quadro: quem espera é o laço do telão (`pending`), senão a câmera
+        // e as animações andam no passo do vídeo.
+        let mut block: c_int = 0;
         let mut params = [
             RenderParam { kind: PARAM_SW_SIZE, data: size.as_mut_ptr() as *mut c_void },
             RenderParam { kind: PARAM_SW_FORMAT, data: fmt.as_ptr() as *mut c_void },
             RenderParam { kind: PARAM_SW_STRIDE, data: &mut stride_v as *mut usize as *mut c_void },
             RenderParam { kind: PARAM_SW_POINTER, data: self.buf.as_mut_ptr() as *mut c_void },
+            RenderParam { kind: PARAM_BLOCK_FOR_TARGET_TIME, data: &mut block as *mut c_int as *mut c_void },
             RenderParam { kind: PARAM_INVALID, data: ptr::null_mut() },
         ];
         // SAFETY: o buffer tem stride × h bytes e vive durante a chamada.
@@ -502,6 +571,67 @@ impl Player {
     pub fn frame(&self) -> &[u8] {
         &self.buf
     }
+
+    /// Há quadro novo esperando? Quanto falta para a hora de mostrá-lo.
+    pub fn pending(&mut self) -> Option<Duration> {
+        if self.render.is_null() {
+            return None;
+        }
+        let mut info = FrameInfo { flags: 0, target: 0 };
+        // SAFETY: render context válido enquanto o Player existir; `info` vive durante a chamada.
+        unsafe {
+            if (self.api.render_update)(self.render) & UPDATE_FRAME == 0 {
+                return None;
+            }
+            let p = RenderParam { kind: PARAM_NEXT_FRAME_INFO, data: &mut info as *mut FrameInfo as *mut c_void };
+            if (self.api.render_info)(self.render, p) < 0 || info.flags & FRAME_REDRAW != 0 || info.target <= 0 {
+                return Some(Duration::ZERO);
+            }
+            let left = time_left(info.target, (self.api.time_us)(self.handle));
+            // A libmpv não segura um quadro por muito tempo: além disso é relógio estranho.
+            Some(Duration::from_micros(left.clamp(0, 100_000) as u64))
+        }
+    }
+
+    /// Quanto falta para o quadro que espera poder ir para a tela (`ZERO` = já pode).
+    pub fn ready_in(&mut self) -> Option<Duration> {
+        self.pending().map(|w| w.saturating_sub(EARLY))
+    }
+
+    /// Quartos de volta (sentido horário) que o arquivo pede para o vídeo ficar em pé.
+    pub fn turn(&self) -> u8 {
+        self.watched("current-tracks/video/demux-rotation").map_or(0, |d| (d.rem_euclid(360) / 90) as u8)
+    }
+
+    /// Último valor avisado de uma propriedade de `WATCHED`.
+    fn watched(&self, k: &str) -> Option<i64> {
+        self.seen[WATCHED.iter().position(|(n, _)| *n == k)?]
+    }
+
+    /// Guarda o valor que a libmpv avisou (sem valor = não existe agora).
+    ///
+    /// # Safety
+    /// `e` é um evento `EVENT_PROPERTY` que a libmpv acabou de entregar.
+    unsafe fn watch_event(&mut self, e: &Event) {
+        let Some(i) = (e.reply_userdata as usize).checked_sub(1).filter(|i| *i < WATCHED.len()) else { return };
+        // SAFETY: neste evento `data` aponta para um mpv_event_property; `data` dele é do formato pedido.
+        self.seen[i] = unsafe {
+            match (e.data as *const EventProperty).as_ref() {
+                Some(p) if p.data.is_null() => None,
+                Some(p) if p.format == FORMAT_INT64 => Some(*(p.data as *const i64)),
+                Some(p) if p.format == FORMAT_FLAG => Some(*(p.data as *const c_int) as i64),
+                _ => None,
+            }
+        };
+    }
+
+    /// Uma chave sim/não, sem esperar a libmpv quando ela já avisa (vídeo).
+    pub fn flag(&self, k: &str) -> Option<bool> {
+        if self.render.is_null() {
+            return self.get_flag(k);
+        }
+        self.watched(k).map(|v| v != 0)
+    }
 }
 
 impl Drop for Player {
@@ -513,5 +643,20 @@ impl Drop for Player {
             }
             (self.api.terminate_destroy)(self.handle);
         }
+    }
+}
+
+#[cfg(test)]
+mod tests {
+    use super::*;
+
+    #[test]
+    fn frame_time_in_micro_or_nanoseconds() {
+        // 60 s de programa aberto, quadro daqui a 25 ms.
+        assert_eq!(time_left(60_025_000, 60_000_000), 25_000);
+        assert_eq!(time_left(60_025_000_000, 60_000_000), 25_000);
+        // Atrasado.
+        assert_eq!(time_left(59_990_000, 60_000_000), -10_000);
+        assert_eq!(time_left(59_990_000_000, 60_000_000), -10_000);
     }
 }
