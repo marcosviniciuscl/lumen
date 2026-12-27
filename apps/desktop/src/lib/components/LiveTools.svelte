@@ -1,5 +1,5 @@
 <script lang="ts">
-  // Transição, cronômetro e recado da pregação, aviso rápido na tela.
+  // Transição, cronômetro e recado da pregação.
   // Usado no painel da direita e na tela Ao vivo.
   import { live } from "../live.svelte";
   import { timerElapsed } from "../api";
@@ -21,11 +21,6 @@
     }
   }
 
-  let alertText = $state("");
-  function sendAlert() {
-    if (s?.alert) live.send({ type: "hide_alert" });
-    else if (alertText.trim()) live.send({ type: "show_alert", text: alertText });
-  }
 </script>
 
 {#if s}
@@ -60,15 +55,6 @@
       <button class={s.stage.message && !stageText.trim() ? "live" : ""} onclick={sendStage}>
         {s.stage.message && !stageText.trim() ? "Apagar" : "Enviar"}
       </button>
-    </div>
-  </div>
-
-  <div class="lt-section">
-    <span class="label">Aviso rápido na tela</span>
-    <div class="lt-row">
-      <input bind:value={alertText} placeholder="Ex.: Mãe do Pedro, comparecer ao berçário"
-        onkeydown={(e) => e.key === "Enter" && sendAlert()} disabled={!!s.alert} />
-      <button class={s.alert ? "live" : "warn"} onclick={sendAlert}>{s.alert ? "Remover" : "Exibir"}</button>
     </div>
   </div>
 {/if}

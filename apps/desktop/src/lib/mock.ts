@@ -62,13 +62,13 @@ let state: LiveState = {
   interactive: emptyInteractive(),
   mode: "normal",
   wallpaper: JSON.parse(localStorage.getItem("lumen-demo-wallpaper") ?? "null") ?? { type: "gradient", from: "#141B3A", to: "#3B1F52" },
-  transition: "fade", transition_ms: 300, alert: null,
+  transition: "fade", transition_ms: 300,
   stack: [...DEFAULT_STACK],
   stage: {
     message: null,
     preach: { running: false, elapsed_ms: 0, at_ms: 0, goal_ms: 40 * 60000 },
     service_started_ms: null,
-    stats: { slides: 0, songs: 0, verses: 0, videos: 0, alerts: 0, worship_ms: 0, worship_since: null },
+    stats: { slides: 0, songs: 0, verses: 0, videos: 0, worship_ms: 0, worship_since: null },
   },
 };
 
@@ -81,7 +81,7 @@ const screenListeners = new Set<() => void>();
 const openWins = new Map<string, Window>();
 const defaultMain: OutputConfig = {
   id: "main", name: "Telão principal", role: "presentation", monitor: null, auto_open: true,
-  layers: { media: true, text: true, alerts: true, clock: false }, safe_margin: 0, text_scale: 100, network: false, scenes: false, transparent: false,
+  layers: { media: true, text: true, clock: false }, safe_margin: 0, text_scale: 100, network: false, scenes: false, transparent: false,
 };
 function loadOutputs(): OutputConfig[] {
   const l: OutputConfig[] = JSON.parse(localStorage.getItem(OUTPUTS_KEY) ?? "[]");
@@ -474,15 +474,10 @@ function applyOther(cmd: Command) {
     case "clear_live":
       state.live = null; state.live_media = null; state.live_media_item = null; state.live_camera = null;
       // "Tirar tudo" é tudo: interativo e aviso também saem.
-      state.interactive = { ...state.interactive, showing: null }; state.alert = null;
+      state.interactive = { ...state.interactive, showing: null };
       if (state.mode !== "black") state.mode = "normal";
       break;
     case "set_transition": state.transition = cmd.transition; state.transition_ms = cmd.ms; break;
-    case "show_alert":
-      state.alert = cmd.text.trim() ? { text: cmd.text.trim() } : null;
-      if (state.alert) state.stage.stats.alerts++;
-      break;
-    case "hide_alert": state.alert = null; break;
     case "add_media": addOnce(mediaItem(cmd.media_id), !!cmd.adhoc); break;
     case "media_play": case "media_pause": case "media_seek": case "media_volume": case "media_mute": {
       const key = cmd.audio ? "audio_playback" : "playback";
@@ -511,7 +506,7 @@ function applyOther(cmd: Command) {
     case "reset_service_clock": {
       const goal = state.stage.preach.goal_ms;
       state.stage = { message: null, preach: { running: false, elapsed_ms: 0, at_ms: 0, goal_ms: goal }, service_started_ms: null,
-        stats: { slides: 0, songs: 0, verses: 0, videos: 0, alerts: 0, worship_ms: 0, worship_since: null } };
+        stats: { slides: 0, songs: 0, verses: 0, videos: 0, worship_ms: 0, worship_since: null } };
       break;
     }
     case "approve_pending": case "reject_pending":

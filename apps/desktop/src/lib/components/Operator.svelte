@@ -117,7 +117,6 @@
     { id: "scenes", icon: "camera", label: "Cenas" },
     { id: "interactive", icon: "clock", label: "Interativos" },
     { id: "stream", icon: "radio", label: "Transmissão" },
-    { id: null, icon: "bell", label: "Avisos" },
   ];
 
   function typing(e: KeyboardEvent) {
@@ -150,7 +149,6 @@
       case "prev": return live.send({ type: "prev" });
       case "go_live": return live.send({ type: "preview_to_live" });
       case "clear_live": return live.send({ type: "clear_live" });
-      case "hide_alert": return live.send({ type: "hide_alert" });
       case "search":
         if (searchOpen) searchOpen = false;
         else openSearch();

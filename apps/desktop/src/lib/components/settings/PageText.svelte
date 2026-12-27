@@ -48,11 +48,10 @@
 
   const FONTS = ["Inter", "Montserrat", "Roboto", "Open Sans", "Lato", "Poppins", "Noto Sans", "Ubuntu", "Arial", "Verdana", "Georgia"];
 
-  let tab = $state<"song" | "verse" | "alert">("song");
+  let tab = $state<"song" | "verse">("song");
   const SAMPLES: Record<typeof tab, Slide> = {
     song: { label: "Coro", text: "Te louvarei\nno vale ou no monte", footer: "TE LOUVAREI · MINISTÉRIO", footer_kind: "song_info" },
     verse: { label: "23:1", text: "O Senhor é o meu pastor;\nnada me faltará.", footer: "SALMOS 23:1 · ACF", footer_kind: "reference" },
-    alert: { label: "Coro", text: "Te louvarei\nno vale ou no monte" },
   };
   const wallpaper = $derived(live.state?.wallpaper ?? { type: "gradient" as const, from: "#141B3A", to: "#3B1F52" });
 </script>
@@ -135,11 +134,10 @@
       <header>
         <span class="label">Prévia</span>
         <Seg value={tab} onchange={(v) => (tab = v)}
-          options={[{ value: "song", label: "Letra" }, { value: "verse", label: "Versículo" }, { value: "alert", label: "Aviso" }]} />
+          options={[{ value: "song", label: "Letra" }, { value: "verse", label: "Versículo" }]} />
       </header>
       <div class="screen">
-        <SlideView slide={SAMPLES[tab]} {wallpaper} textStyle={t} effects={live.perf.text_effects}
-          alert={tab === "alert" ? { text: "Culto de oração na quarta, às 19h30" } : null} />
+        <SlideView slide={SAMPLES[tab]} {wallpaper} textStyle={t} effects={live.perf.text_effects} />
       </div>
       <p class="muted cap">A prévia muda na hora, sem precisar salvar.</p>
     </section>

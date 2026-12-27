@@ -260,7 +260,6 @@ export type LiveState = {
   bible_version?: string;
   transition: Transition;
   transition_ms: number;
-  alert: { text: string } | null;
   stage: Stage;
   /** Pedidos de celulares esperando aprovação. */
   pending?: Pending[];
@@ -279,7 +278,7 @@ export type Stage = {
   message: { text: string; at_ms: number } | null;
   preach: Timer;
   service_started_ms: number | null;
-  stats: { slides: number; songs: number; verses: number; videos: number; alerts: number; worship_ms: number; worship_since: number | null };
+  stats: { slides: number; songs: number; verses: number; videos: number; worship_ms: number; worship_since: number | null };
 };
 export const timerElapsed = (t: Timer, at = now()) => t.elapsed_ms + (t.running ? Math.max(0, at - t.at_ms) : 0);
 
@@ -290,7 +289,7 @@ export type OutputConfig = {
   role: OutputRole;
   monitor: string | null;
   auto_open: boolean;
-  layers: { media: boolean; text: boolean; alerts: boolean; clock: boolean };
+  layers: { media: boolean; text: boolean; clock: boolean };
   safe_margin: number;
   text_scale: number;
   /** Tela pela rede (TV, celular, outro computador abre no navegador). */
@@ -390,8 +389,6 @@ export type Command =
   | { type: "stop_audio" }
   | { type: "clear_live" }
   | { type: "set_transition"; transition: Transition; ms: number }
-  | { type: "show_alert"; text: string }
-  | { type: "hide_alert" }
   | { type: "set_bible_version"; version: string }
   | { type: "add_media"; media_id: number; adhoc?: boolean }
   | { type: "media_play"; audio?: boolean }

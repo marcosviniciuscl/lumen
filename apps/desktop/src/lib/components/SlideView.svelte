@@ -29,7 +29,6 @@
     slide,
     wallpaper,
     mode = "normal",
-    alert = null,
     animate = false,
     durationMs = 300,
     effects = true,
@@ -52,7 +51,6 @@
     /** Nível 0. */
     wallpaper: Background;
     mode?: OutputMode;
-    alert?: { text: string } | null;
     animate?: boolean;
     durationMs?: number;
     /** Sombra no texto (desligada no modo leve). */
@@ -70,7 +68,7 @@
     /** Fundos em vídeo animados (no modo leve ficam parados). */
     videoBackground?: boolean;
     /** Camadas que esta tela mostra (telas extras podem esconder algumas). */
-    layers?: { media: boolean; text: boolean; alerts: boolean; clock: boolean } | null;
+    layers?: { media: boolean; text: boolean; clock: boolean } | null;
     /** Margem segura em % (TVs que cortam a borda). */
     safeMargin?: number;
     /** Escala do texto em %. */
@@ -96,7 +94,7 @@
   const justify = { top: "flex-start", middle: "center", bottom: "flex-end" } as const;
   const alignItems = { left: "flex-start", center: "center", right: "flex-end" } as const;
 
-  const L = $derived(layers ?? { media: true, text: true, alerts: true, clock: false });
+  const L = $derived(layers ?? { media: true, text: true, clock: false });
   let clock = $state("");
   $effect(() => {
     if (!L.clock) return;
@@ -286,12 +284,6 @@
       <div class="layer" style:z-index={z("interactive")} transition:fade={{ duration: dur }}><InteractiveScreen it={interactive} qr={quizLink.qr} url={quizLink.url} preparing={quizLink.preparing} /></div>
     {/if}
 
-    {#if alert && L.alerts && mode !== "black"}
-      <div class="alert" style:bottom={`${safeMargin * 10.8}px`} transition:fade={{ duration: dur }}>
-        <span class="tag">AVISO</span>
-        <span>{alert.text}</span>
-      </div>
-    {/if}
   </div>
 </div>
 
@@ -377,29 +369,6 @@
     font-weight: 600;
     letter-spacing: 0.14em;
     opacity: 0.75;
-  }
-  .alert {
-    position: absolute;
-    z-index: 7;
-    left: 0;
-    right: 0;
-    bottom: 0;
-    height: 96px;
-    background: rgba(0, 0, 0, 0.6);
-    display: flex;
-    align-items: center;
-    gap: 28px;
-    padding: 0 48px;
-    font-size: 36px;
-    font-weight: 600;
-  }
-  .tag {
-    background: #ffb547;
-    color: #1a1200;
-    font-weight: 800;
-    font-size: 24px;
-    padding: 8px 26px;
-    border-radius: 999px;
   }
   .logo {
     position: absolute;

@@ -75,7 +75,7 @@
       <div class="ch"><span class="red">AO VIVO</span><span class="dim">{liveLabel}</span></div>
       <div class="mon">
         {#if s}
-          <SlideView interactive={s.interactive} stack={s.stack} slide={s.live_slide} wallpaper={s.wallpaper} mode={s.mode} alert={s.alert}
+          <SlideView interactive={s.interactive} stack={s.stack} slide={s.live_slide} wallpaper={s.wallpaper} mode={s.mode}
             effects={live.perf.text_effects} media={s.live_media} camera={s.live_camera} playback={s.playback}
             motion={!mini && live.perf.live_thumbnails} videoBackground={live.perf.video_backgrounds} />
         {/if}
@@ -148,7 +148,6 @@
         <div><b>{s?.stage.stats.songs ?? 0}</b><span>músicas</span></div>
         <div><b>{s?.stage.stats.verses ?? 0}</b><span>versículos</span></div>
         <div><b>{s?.stage.stats.videos ?? 0}</b><span>vídeos</span></div>
-        <div><b>{s?.stage.stats.alerts ?? 0}</b><span>avisos</span></div>
       </div>
     </section>
 

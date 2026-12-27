@@ -65,7 +65,7 @@
       network,
       scenes: stream,
       transparent: false,
-      layers: { media: true, text: true, alerts: true, clock: false },
+      layers: { media: true, text: true, clock: false },
       safe_margin: 0,
       text_scale: 100,
     };
@@ -112,7 +112,6 @@
   const layerRows: { key: keyof OutputConfig["layers"]; label: string }[] = [
     { key: "media", label: "Papel de parede, foto e vídeo" },
     { key: "text", label: "Texto (letra, Bíblia)" },
-    { key: "alerts", label: "Avisos (rodapé)" },
     { key: "clock", label: "Relógio" },
   ];
 </script>

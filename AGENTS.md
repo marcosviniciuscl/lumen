@@ -156,7 +156,7 @@ scripts/versao.sh       Muda a versão em todos os arquivos (`correcao`, `novida
 - Contagem regressiva que zerou sai do telão sozinha 10 s depois (`Engine::tick`, chamado a cada
   250 ms pela linha "relogio" do `main.rs`; `general.countdown_auto_off`, ligado por padrão).
 - **Queda do programa:** `Engine::save_on_air` grava o que está no ar (`OnAir`: texto, prévia, vídeo e
-  música com a posição, câmera, cenas, interativo, aviso, pilha) na chave `on_air` a cada mudança. O
+  música com a posição, câmera, cenas, interativo, pilha) na chave `on_air` a cada mudança. O
   launcher reabre com `LUMEN_RECOVER=<hora da queda em ms>` e `Engine::recover` põe tudo de volta
   (vídeo e música do ponto em que estavam). A câmera volta quando reconectar (`camera_back`).
 - `present.rs`: apresentações (PowerPoint/PDF) guardadas na mídia (tabela `presentations`, imagens em
@@ -250,7 +250,7 @@ scripts/versao.sh       Muda a versão em todos os arquivos (`correcao`, `novida
   Fundo, Logo e Preto saíram de lá (a prancha 16a ainda os mostra): o Limpar é o "Ocultar" do
   painel Ao vivo e os outros três ficam no "⋯" ao lado dele (`OutputsPanel.svelte`); as teclas
   F1–F4 continuam, e o modo ligado aparece ao lado de "Ao vivo". "Tirar tudo" tira também o
-  interativo e o aviso; F2 (fundo) e F3 (logo) cobrem também as câmeras das cenas. Logo sem imagem:
+  interativo; F2 (fundo) e F3 (logo) cobrem também as câmeras das cenas. Logo sem imagem:
   o nome da igreja, grande.
 - **Barra de status** embaixo do operador (`StatusBar.svelte`; `general.status_bar`, ligada por
   padrão; não tem prancha, segue o design system): telões abertos (laranja = esperando o
@@ -279,7 +279,7 @@ scripts/versao.sh       Muda a versão em todos os arquivos (`correcao`, `novida
   - `LiveOutput` desenha cada saída na versão web;
   - **ordem das camadas:** papel de parede e logo embaixo; mídia, texto e interativo na ordem de
     `LiveState.stack` (`SlideView` com `z-index`; `output.rs` monta os grupos e `stacked` os junta);
-    relógio e aviso por cima. Texto ganha o véu escuro só se houver algo embaixo dele;
+    relógio por cima. Texto ganha o véu escuro só se houver algo embaixo dele;
   - com `cfg.scenes`, usa `SceneRender` sobre o programa do bus;
   - sem cenas, usa `SlideView` + `InteractiveScreen`.
   - **Fundo próprio** (Bíblia no ar, `slide.footer_kind === "reference"`, ou música/texto com
@@ -825,6 +825,10 @@ Abra o PNG correspondente antes de mexer numa tela.
 
 ## O que ainda não existe (não finja que existe)
 
+- **Aviso no telão** (a faixa "AVISO" no rodapé, `ShowAlert`/`HideAlert`): saiu a pedido do
+  usuário (27/12/2026), junto com o item "Avisos" do menu. Volta pelo histórico do git
+  (commit "Tira o aviso do telão"). Estados antigos com `alert` continuam abrindo (o campo é
+  ignorado). O "alerta discreto" ao pregador (`StageMessage`) é outra coisa e ficou.
 - Plugins de terceiros (WASM/JS). A aba Desenvolver mostra só a proposta da API.
 - Renderizador nativo para retorno do pregador, retorno técnico, cenas e fundo transparente (usam a
   versão web).
@@ -833,5 +837,5 @@ Abra o PNG correspondente antes de mexer numa tela.
 - Captura de tela no Wayland (aparece um aviso); som do navegador embutido no aparelho escolhido
   no Windows (sai no padrão do sistema); bloqueio de anúncios no navegador; medidor de nível no
   mixer (só a luz de "tocando som").
-- Extras do Interativos (fundo da contagem, avisos rotativos, sorteio "presentes no culto") e do
+- Extras do Interativos (fundo da contagem, sorteio "presentes no culto") e do
   Importar (notas do orador, vídeo embutido).

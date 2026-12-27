@@ -32,7 +32,6 @@
       {/if}
     {/key}
     {#if speaker && !show}<div class="box faixa name"><div class="txt">{speaker}</div></div>{/if}
-    {#if s?.alert}<div class="alert"><b>AVISO</b> {s.alert.text}</div>{/if}
   </div>
 </div>
 
@@ -60,8 +59,6 @@
   .canto { right: 60px; bottom: 60px; max-width: 760px; padding: 22px 28px; background: rgba(12, 13, 20, 0.85); border-radius: 14px; }
   .canto .txt { font-size: 36px; }
   .canto .ref { font-size: 20px; }
-  .alert { position: absolute; left: 0; right: 0; top: 0; padding: 16px 48px; background: rgba(255, 92, 92, 0.92); font-size: 38px; font-weight: 600; }
-  .alert b { margin-right: 16px; }
   @keyframes in { from { opacity: 0; transform: translateY(30px); } }
   @keyframes in-c { from { opacity: 0; transform: translate(-50%, -45%); } }
 </style>

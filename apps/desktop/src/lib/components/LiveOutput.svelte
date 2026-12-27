@@ -42,7 +42,6 @@
     slide={s.live_slide}
     wallpaper={s.wallpaper}
     mode={s.mode}
-    alert={s.alert}
     {animate}
     durationMs={s.transition_ms}
     effects={live.perf.text_effects}

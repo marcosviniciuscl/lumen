@@ -6,7 +6,7 @@
 //!   câmera ou foto/vídeo, texto (slide em imagem, letra, Bíblia) e
 //!   interativos (contagem, quiz, sorteio), na ordem de `LiveState::stack`:
 //!   o último colocado no ar fica por cima. Texto por cima de algo ganha véu.
-//!   relógio, aviso
+//!   relógio
 //!   dica "Fechar telão" quando o mouse mexe
 
 use std::collections::HashMap;
@@ -362,7 +362,6 @@ pub struct Output {
     f_slideimg: Fader,
     f_text: Fader,
     f_it: Fader,
-    f_alert: Fader,
     hint_until: Option<Instant>,
 }
 
@@ -370,7 +369,6 @@ pub struct Output {
 enum Cpu<'a> {
     Text { slide: &'a Slide, scrim: bool },
     Logo,
-    Alert(&'a str),
     Clock(String),
     Note,
     Interactive(Box<ItView>),
@@ -400,7 +398,6 @@ impl Output {
             f_slideimg: Fader::default(),
             f_text: Fader::default(),
             f_it: Fader::default(),
-            f_alert: Fader::default(),
             hint_until: None,
         }
     }
@@ -693,14 +690,6 @@ impl Output {
 
         let it_end = draws.len();
 
-        // ----- aviso -----
-        let alert = st.alert.as_ref().map(|a| a.text.clone()).filter(|_| l.alerts && mode != OutputMode::Black);
-        self.f_alert.set(alert.map(|a| format!("alert:{a}")), now, dur);
-        for (key, op) in self.f_alert.items(now) {
-            let text = key.trim_start_matches("alert:").to_string();
-            self.cpu_layer(Cpu::Alert(&text), op, &mut draws);
-        }
-
         // ----- dica para fechar -----
         if self.hint_visible() {
             let name = if cfg.name.is_empty() { "telão".to_string() } else { cfg.name.clone() };
@@ -720,7 +709,7 @@ impl Output {
         }
         self.images.keep(&used_images);
 
-        let animating = [&self.f_cam, &self.f_media, &self.f_logo, &self.f_slideimg, &self.f_text, &self.f_it, &self.f_alert]
+        let animating = [&self.f_cam, &self.f_media, &self.f_logo, &self.f_slideimg, &self.f_text, &self.f_it]
             .iter()
             .any(|f| f.animating(now));
         if animating {
@@ -801,7 +790,6 @@ impl Output {
         let key = match &layer {
             Cpu::Text { slide, scrim } => self.text_key(slide, *scrim),
             Cpu::Logo => format!("logo:{}", self.set.church),
-            Cpu::Alert(t) => format!("alert:{t}:{}", self.set.cfg.safe_margin),
             Cpu::Clock(t) => format!("clock:{t}:{}", self.set.cfg.safe_margin),
             Cpu::Note => "note".into(),
             Cpu::Interactive(v) => format!("it:{}", v.key),
@@ -816,7 +804,6 @@ impl Output {
         match layer {
             Cpu::Text { slide, scrim } => draw_text(&mut c, slide, scrim, sm, self.set.cfg.text_scale as f32, self.set.text_effects, &self.set.text),
             Cpu::Logo => draw_logo(&mut c, &self.set.church),
-            Cpu::Alert(t) => draw_alert(&mut c, t, sm),
             Cpu::Clock(t) => draw_clock(&mut c, &t, sm),
             Cpu::Note => {
                 c.text("♪", &Style::new(64.0, 400).right().color(rgba(255, 255, 255, 0.85)), 0.0, 40.0, W as f32 - 48.0);
@@ -946,23 +933,6 @@ fn draw_logo(c: &mut Canvas, church: &str) {
     let mut laid = c.layout(name, &st, Some(W as f32 - 240.0));
     let y = (H as f32 - laid.height) / 2.0;
     c.draw(&mut laid, 120.0, y, W as f32 - 240.0, 1.0);
-}
-
-fn draw_alert(c: &mut Canvas, text: &str, sm: f32) {
-    let y = H as f32 - 96.0 - sm * 10.8;
-    c.rect(0.0, y, W as f32, 96.0, rgba(0, 0, 0, 0.6));
-    let tag = Style::new(24.0, 800).color(hex("#1a1200"));
-    let tw = c.width_of("AVISO", &tag);
-    let (pw, ph) = (tw + 52.0, 24.0 * 1.2 + 16.0);
-    c.rrect(48.0, y + (96.0 - ph) / 2.0, pw, ph, ph / 2.0, hex("#ffb547"));
-    let mut l = c.layout("AVISO", &tag, None);
-    let lh = l.height;
-    c.draw(&mut l, 48.0 + 26.0, y + (96.0 - lh) / 2.0, tw, 1.0);
-    let st = Style::new(36.0, 600);
-    let x = 48.0 + pw + 28.0;
-    let mut l = c.layout(text, &st, Some(W as f32 - x - 48.0));
-    let lh = l.height.min(96.0);
-    c.draw(&mut l, x, y + (96.0 - lh) / 2.0, W as f32 - x - 48.0, 1.0);
 }
 
 fn draw_clock(c: &mut Canvas, t: &str, sm: f32) {

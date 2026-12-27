@@ -4,7 +4,7 @@
 //!     cargo run -p lumen-server --example demo -- 7071
 //!
 //! Abra http://localhost:7071 no navegador. Um comando por linha no terminal:
-//! `n` (próximo slide), `p` (anterior), `b` (tela preta), `a texto` (aviso),
+//! `n` (próximo slide), `p` (anterior), `b` (tela preta),
 //! `c` (primeira câmera de celular no ar), `h` (tira a câmera),
 //! `s <cena>` (projection, camera, camera_caption, caption, side_by_side, pip).
 //! Já cria a saída "Transmissão" (`#/output/obs`), que segue as cenas.
@@ -83,7 +83,6 @@ async fn main() -> anyhow::Result<()> {
             ("n", _) => Some(Command::Next),
             ("p", _) => Some(Command::Prev),
             ("b", _) => Some(Command::ToggleMode { mode: OutputMode::Black }),
-            ("a", t) => Some(Command::ShowAlert { text: t.into() }),
             ("c", _) => engine.snapshot().cameras.first().map(|c| Command::ShowCamera { id: c.id.clone() }),
             ("h", _) => Some(Command::HideCamera),
             ("s", id) => Some(Command::SceneProgram { output: "transmissao".into(), scene: id.into() }),

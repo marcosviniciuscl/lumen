@@ -56,7 +56,7 @@
         ...screens.list,
         {
           id, name: "Transmissão (OBS)", role: "presentation", monitor: null, auto_open: false, network: true,
-          scenes: true, transparent: false, layers: { media: true, text: true, alerts: true, clock: false },
+          scenes: true, transparent: false, layers: { media: true, text: true, clock: false },
           safe_margin: 0, text_scale: 100,
         },
       ]);

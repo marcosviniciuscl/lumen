@@ -64,7 +64,6 @@ pub struct ServiceStats {
     pub songs: u32,
     pub verses: u32,
     pub videos: u32,
-    pub alerts: u32,
     /// Tempo com letra de música no ar (louvor), acumulado.
     pub worship_ms: u64,
     /// Desde quando a letra atual está no ar (para somar ao `worship_ms`).
@@ -88,7 +87,7 @@ pub struct Stage {
 #[derive(Debug, Clone, Copy, PartialEq, Eq, Default, Serialize, Deserialize)]
 #[serde(rename_all = "snake_case")]
 pub enum OutputRole {
-    /// Igual ao telão: papel de parede, mídia, texto, avisos.
+    /// Igual ao telão: papel de parede, mídia, texto, interativos.
     #[default]
     Presentation,
     /// Retorno do pregador: texto atual, próximo, cronômetro, hora, recado.
@@ -105,15 +104,13 @@ pub struct OutputLayers {
     pub media: bool,
     /// Letra, Bíblia, textos.
     pub text: bool,
-    /// Aviso no rodapé.
-    pub alerts: bool,
     /// Relógio no canto.
     pub clock: bool,
 }
 
 impl Default for OutputLayers {
     fn default() -> Self {
-        Self { media: true, text: true, alerts: true, clock: false }
+        Self { media: true, text: true, clock: false }
     }
 }
 

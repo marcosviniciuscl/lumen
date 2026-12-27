@@ -71,6 +71,15 @@ interativos, celular) e depois a correção do que apareceu. Feito:
     abaixo); **falta conferir no aparelho** se parou.
   - `ShowCamera` continua tirando o texto do ar (regra antiga, mantida).
 
+## Aviso no telão removido (27/12/2026)
+
+Pedido do usuário: tirar o recurso de avisos. Saíram a faixa "AVISO" do telão (nas duas versões e
+nas cenas), o "Aviso rápido na tela" do Ao vivo, o item "Avisos" (Em breve) do menu, a camada
+"Avisos (rodapé)" de Telas e saídas, a prévia "Aviso" de Configurações › Texto, o atalho "Esconder o
+aviso", a contagem de avisos do retorno técnico e os comandos `show_alert`/`hide_alert` (o app 0.9.4
+ainda tem o botão: o computador responde que não conhece o comando). O recado ao pregador ficou.
+Passaram os testes do Rust, o clippy e o svelte-check.
+
 ## App Android 0.9.5: Bíblia na barra (27/12/2026)
 
 Pedido do usuário: a Bíblia no lugar do Culto na barra do app, e voltar para ela continua de onde
@@ -654,5 +663,5 @@ Testado só nos testes automáticos e na demonstração no navegador. Confira no
 
 ## Depois (o usuário deixou para mais tarde)
 
-Biblioteca com tags e favoritos, Avisos (item "Em breve" do menu), Timer e Textos, transições,
+Biblioteca com tags e favoritos, Timer e Textos, transições,
 saída para músicos. A ordem do culto existe, mas **não** deve virar o centro do programa.

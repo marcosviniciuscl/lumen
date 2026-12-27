@@ -149,11 +149,9 @@ pub enum Command {
     StopAudio,
     /// Troca o papel de parede (fica salvo).
     SetWallpaper { wallpaper: Background },
-    /// Tira tudo (texto, mídia, câmera, interativo e aviso): o telão volta ao papel de parede.
+    /// Tira tudo (texto, mídia, câmera e interativo): o telão volta ao papel de parede.
     ClearLive,
     SetTransition { transition: Transition, ms: u32 },
-    ShowAlert { text: String },
-    HideAlert,
     /// Escolhe a versão da Bíblia (`LiveState::bible_version`) sem projetar nada.
     SetBibleVersion { version: String },
 
@@ -252,7 +250,6 @@ struct OnAir {
     live_camera: Option<String>,
     buses: Vec<crate::scenes::Bus>,
     interactive: crate::interactive::Interactive,
-    alert: Option<Alert>,
     stack: Vec<Layer>,
 }
 
@@ -271,7 +268,6 @@ impl OnAir {
             live_camera: s.live_camera.clone(),
             buses: s.buses.clone(),
             interactive: s.interactive.clone(),
-            alert: s.alert.clone(),
             stack: s.stack.clone(),
         }
     }
@@ -370,7 +366,6 @@ impl Engine {
             }
             s.buses = a.buses.clone();
             s.interactive = a.interactive.clone();
-            s.alert = a.alert.clone();
             s.stack = a.stack.clone();
             resolve_slides(s);
             s.revision += 1;
@@ -1362,9 +1357,8 @@ fn apply_to_state(s: &mut LiveState, cmd: Command, new_item: Option<ServiceItem>
             s.live_media = None;
             s.live_media_item = None;
             s.live_camera = None;
-            // "Tirar tudo" é tudo: sorteio, contagem, quiz e aviso também saem.
+            // "Tirar tudo" é tudo: sorteio, contagem e quiz também saem.
             s.interactive.showing = None;
-            s.alert = None;
             if s.mode != OutputMode::Black {
                 s.mode = OutputMode::Normal;
             }
@@ -1373,14 +1367,6 @@ fn apply_to_state(s: &mut LiveState, cmd: Command, new_item: Option<ServiceItem>
             s.transition = transition;
             s.transition_ms = ms.min(5000);
         }
-        Command::ShowAlert { text } => {
-            let text = text.trim().to_string();
-            if !text.is_empty() {
-                s.stage.stats.alerts += 1;
-            }
-            s.alert = (!text.is_empty()).then_some(Alert { text });
-        }
-        Command::HideAlert => s.alert = None,
 
         Command::MediaPlay { audio } => {
             pause_other(s, audio);
@@ -1583,9 +1569,6 @@ pub fn summarize(s: &LiveState) -> String {
     }
     if let Some(c) = &s.live_camera {
         out += &format!(" · câmera: {c}");
-    }
-    if s.alert.is_some() {
-        out += " · aviso na tela";
     }
     if !s.pending.is_empty() {
         out += &format!(" · {} pedido(s) esperando", s.pending.len());
@@ -2021,7 +2004,6 @@ mod tests {
         let a_item = e.snapshot().service.items.iter().find(|i| i.kind == ItemKind::Audio).unwrap().id;
         e.apply(Command::GoLive { item: a_item, slide: 0 }).unwrap();
         e.apply(Command::SceneProgram { output: "main".into(), scene: "projecao-canto".into() }).unwrap();
-        e.apply(Command::ShowAlert { text: "Carro na porta".into() }).unwrap();
         let before = e.snapshot();
         let crashed = before.audio_playback.at_ms + 30_000;
 
@@ -2037,7 +2019,6 @@ mod tests {
         assert!(s.audio_playback.playing);
         assert_eq!(s.audio_playback.position_ms, before.audio_playback.position_at(crashed), "música do ponto em que caiu");
         assert_eq!(s.buses.iter().find(|b| b.output == "main").map(|b| b.program.as_str()), Some("projecao-canto"));
-        assert_eq!(s.alert.as_ref().map(|a| a.text.as_str()), Some("Carro na porta"));
         assert_eq!(s.stack, before.stack);
 
         // Câmera no telão quando caiu: volta quando reconectar.
@@ -2058,7 +2039,7 @@ mod tests {
         let db = std::mem::replace(&mut *e3.db(), Db::open_in_memory().unwrap());
         let e4 = Engine::new(db);
         e4.recover(now_ms());
-        assert!(e4.snapshot().live.is_none() && e4.snapshot().live_audio.is_none() && e4.snapshot().alert.is_none());
+        assert!(e4.snapshot().live.is_none() && e4.snapshot().live_audio.is_none());
     }
 
     #[test]
@@ -2091,14 +2072,13 @@ mod tests {
     }
 
     #[test]
-    fn clear_live_takes_off_interactive_and_alert_too() {
+    fn clear_live_takes_off_interactive_too() {
         let (e, song) = engine_with_song();
         e.apply(Command::GoLive { item: song, slide: 0 }).unwrap();
         e.apply(Command::RafflePick { pool: vec!["Maria".into()], remove: false }).unwrap();
-        e.apply(Command::ShowAlert { text: "Mãe do Pedro".into() }).unwrap();
         e.apply(Command::ClearLive).unwrap();
         let s = e.snapshot();
-        assert!(s.live.is_none() && s.interactive.showing.is_none() && s.alert.is_none());
+        assert!(s.live.is_none() && s.interactive.showing.is_none());
         // O sorteio continua guardado: dá para mostrar de novo.
         assert!(s.interactive.raffle.is_some());
     }
@@ -2179,10 +2159,9 @@ mod tests {
         e.apply(Command::Next).unwrap();
         e.apply(Command::Next).unwrap();
         e.apply(Command::Next).unwrap(); // último slide: não conta de novo
-        e.apply(Command::ShowAlert { text: "Carro".into() }).unwrap();
         let s = e.snapshot();
         assert!(s.stage.service_started_ms.is_some());
-        assert_eq!((s.stage.stats.slides, s.stage.stats.songs, s.stage.stats.alerts), (3, 1, 1));
+        assert_eq!((s.stage.stats.slides, s.stage.stats.songs), (3, 1));
         assert!(s.stage.stats.worship_since.is_some());
 
         e.apply(Command::ClearText).unwrap();
@@ -2268,26 +2247,26 @@ mod tests {
     #[test]
     fn approval_queue_applies_only_when_approved() {
         let e = Engine::new(Db::open_in_memory().unwrap());
-        let inner = Command::ShowAlert { text: "do celular".into() };
-        e.apply(Command::RequestApproval { device: "Celular da Ana".into(), label: "Aviso".into(), command: Box::new(inner.clone()) }).unwrap();
+        let inner = Command::StageMessage { text: "do celular".into() };
+        e.apply(Command::RequestApproval { device: "Celular da Ana".into(), label: "Recado".into(), command: Box::new(inner.clone()) }).unwrap();
         let st = e.snapshot();
         assert_eq!(st.pending.len(), 1);
-        assert!(st.alert.is_none(), "ainda não foi ao ar");
+        assert!(st.stage.message.is_none(), "ainda não foi");
         // Pedir de novo troca o anterior.
-        e.apply(Command::RequestApproval { device: "Celular da Ana".into(), label: "Aviso 2".into(), command: Box::new(inner) }).unwrap();
+        e.apply(Command::RequestApproval { device: "Celular da Ana".into(), label: "Recado 2".into(), command: Box::new(inner) }).unwrap();
         let id = e.snapshot().pending[0].id;
         assert_eq!(e.snapshot().pending.len(), 1);
         e.apply(Command::ApprovePending { id }).unwrap();
         let st = e.snapshot();
         assert!(st.pending.is_empty());
-        assert_eq!(st.alert.unwrap().text, "do celular");
+        assert_eq!(st.stage.message.unwrap().text, "do celular");
         assert!(e.apply(Command::ApprovePending { id }).is_err(), "não aplica duas vezes");
         // Recusar só tira da fila.
-        e.apply(Command::RequestApproval { device: "x".into(), label: "y".into(), command: Box::new(Command::HideAlert) }).unwrap();
+        e.apply(Command::RequestApproval { device: "x".into(), label: "y".into(), command: Box::new(Command::StageMessage { text: "outro".into() }) }).unwrap();
         let id = e.snapshot().pending[0].id;
         e.apply(Command::RejectPending { id }).unwrap();
         assert!(e.snapshot().pending.is_empty());
-        assert!(e.snapshot().alert.is_some());
+        assert_eq!(e.snapshot().stage.message.unwrap().text, "do celular");
         // Pedido dentro de pedido é recusado.
         let nested = Command::RequestApproval { device: "x".into(), label: "y".into(), command: Box::new(Command::ApprovePending { id }) };
         assert!(e.apply(nested).is_err());

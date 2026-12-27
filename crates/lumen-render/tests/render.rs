@@ -6,7 +6,7 @@
 
 use std::sync::Arc;
 
-use lumen_core::model::{Alert, Background, LiveState, OutputMode, Slide, Transition};
+use lumen_core::model::{Background, LiveState, OutputMode, Slide, Transition};
 use lumen_render::{Gpu, Output, Settings};
 
 fn gpu() -> Option<Arc<Gpu>> {
@@ -84,23 +84,6 @@ fn black_hides_everything_and_logo_shows_church() {
     assert!(row(270).iter().any(|c| c[0] > 200 && c[1] > 200 && c[2] > 200), "nome da igreja no meio");
     let purple = img.chunks(4).position(|p| u16::from(p[2]) > u16::from(p[0]) + 20);
     assert!(purple.is_none(), "sem roxo: {:?}", purple.map(|i| (i % 960, i / 960, &img[i * 4..i * 4 + 4])));
-}
-
-#[test]
-fn alert_bar_at_the_bottom() {
-    let Some(g) = gpu() else { return };
-    let mut o = output(g);
-    let mut st = state();
-    st.alert = Some(Alert { text: "Mãe do Pedro, comparecer ao berçário".into() });
-    o.set_state(st);
-    let img = o.render_rgba();
-    save("aviso", &img, 960, 540);
-    // A etiqueta amarela "AVISO" à esquerda da faixa.
-    let tag = (500..535).flat_map(|y| (24..70).map(move |x| (x, y))).filter(|&(x, y)| {
-        let p = px(&img, 960, x, y);
-        p[0] > 220 && p[1] > 150 && p[2] < 120
-    });
-    assert!(tag.count() > 50, "etiqueta do aviso");
 }
 
 #[test]

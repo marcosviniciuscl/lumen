@@ -1,5 +1,5 @@
 <script lang="ts">
-  // Coluna da direita: ao vivo, próximo, transição, pregação e aviso rápido.
+  // Coluna da direita: ao vivo, próximo, transição e pregação.
   // A ordem das camadas (pilha) não aparece: o último colocado fica por cima.
   // Fica ao lado de todas as telas, inclusive a Ao vivo. Clicar no monitor abre a tela Ao vivo.
   import { live } from "../live.svelte";
@@ -100,7 +100,7 @@
       {#if onScene}
         <SceneRender scene={onScene.scene} cfg={onScene.cfg} motion={live.perf.live_thumbnails} />
       {:else}
-        <SlideView interactive={s.interactive} stack={s.stack} audible={monitorSound} slide={s.live_slide} wallpaper={s.wallpaper} mode={s.mode} alert={s.alert}
+        <SlideView interactive={s.interactive} stack={s.stack} audible={monitorSound} slide={s.live_slide} wallpaper={s.wallpaper} mode={s.mode}
           animate={s.transition === "fade" && live.perf.transitions} durationMs={s.transition_ms}
           effects={live.perf.text_effects} logoText={live.general?.church_name}
           media={s.live_media} camera={s.live_camera} playback={s.playback}

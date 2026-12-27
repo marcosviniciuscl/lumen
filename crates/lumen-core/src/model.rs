@@ -241,11 +241,6 @@ pub enum Transition {
     Fade,
 }
 
-#[derive(Debug, Clone, Default, PartialEq, Serialize, Deserialize)]
-pub struct Alert {
-    pub text: String,
-}
-
 /// Câmera de um celular conectada agora (transmite pela rede).
 #[derive(Debug, Clone, PartialEq, Serialize, Deserialize)]
 pub struct Camera {
@@ -309,7 +304,6 @@ pub struct LiveState {
     pub bible_version: String,
     pub transition: Transition,
     pub transition_ms: u32,
-    pub alert: Option<Alert>,
     /// Bastidores: recado ao pregador, cronômetro, estatísticas (só retornos).
     #[serde(default)]
     pub stage: crate::stage::Stage,
@@ -402,7 +396,6 @@ impl Default for LiveState {
             bible_version: String::new(),
             transition: Transition::Fade,
             transition_ms: 300,
-            alert: None,
             stage: Default::default(),
             pending: vec![],
             stack: default_stack(),

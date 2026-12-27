@@ -76,7 +76,6 @@
             slide={null}
             wallpaper={s.wallpaper}
             mode={s.mode}
-            alert={null}
             interactive={s.interactive}
             stack={s.stack}
             {animate}
@@ -105,7 +104,6 @@
                   slide={slide}
                   wallpaper={s.wallpaper}
                   mode={sample ? "normal" : s.mode}
-                  alert={null}
                   interactive={sample ? null : s.interactive}
                   stack={s.stack}
                   animate={animate && !sample}
@@ -149,10 +147,6 @@
         {/each}
       {/key}
       {/if}
-      {#if s.alert && !sample && (cfg?.layers.alerts ?? true)}
-        <!-- Igual ao aviso do SlideView e da prancha 03: faixa escura embaixo. -->
-        <div class="alert"><span class="tag">AVISO</span><span>{s.alert.text}</span></div>
-      {/if}
     {/if}
   </div>
 </div>
@@ -186,9 +180,6 @@
   .logobox { position: absolute; inset: 0; background: #000; display: flex; align-items: center; justify-content: center;
     padding: 0 6%; font-size: 96px; font-weight: 800; text-align: center; line-height: 1.2; }
   .logobox.corner { background: none; padding: 0; font-size: 34px; text-shadow: 0 2px 10px rgba(0, 0, 0, 0.7); }
-  .alert { position: absolute; left: 0; right: 0; bottom: 0; height: 96px; display: flex; align-items: center; gap: 28px; padding: 0 48px;
-    background: rgba(0, 0, 0, 0.6); font-size: 36px; font-weight: 600; }
-  .alert .tag { background: #ffb547; color: #1a1200; font-weight: 800; font-size: 24px; padding: 8px 26px; border-radius: 999px; }
   /* Animações de entrada. */
   .in-fade { animation-name: in-fade; }
   .in-slide_left { animation-name: in-left; }
