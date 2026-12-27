@@ -17,6 +17,7 @@ mod main_window;
 mod media;
 mod midi;
 mod monitors;
+mod mouse;
 mod native;
 mod notices;
 mod place;

@@ -41,12 +41,21 @@ pub struct Target {
     pub position: (i32, i32),
 }
 
+/// Onde a janela de um telão está de verdade.
+#[derive(Debug, Clone)]
+pub struct Place {
+    pub monitor: Target,
+    pub size: (u32, u32),
+    /// Em tela cheia (senão, numa janela comum).
+    pub full: bool,
+}
+
 #[allow(clippy::large_enum_variant)] // poucas mensagens; não vale a caixa
 enum Msg {
     Open { id: String, title: String, target: Option<Target>, settings: Settings, reply: mpsc::Sender<Result<bool, String>> },
     Close(String),
     /// Em que monitor cada telão está (`Native::places`).
-    Where(mpsc::Sender<HashMap<String, Target>>),
+    Where(mpsc::Sender<HashMap<String, Place>>),
     State(LiveState),
     Settings(String, Settings),
 }
@@ -148,16 +157,16 @@ impl Native {
     }
 
     /// Em que monitor a janela de cada telão aberto está de verdade (o vigia de monitores
-    /// confere). Vazio se a linha das janelas estiver ocupada: fica para a próxima conferência.
-    pub fn places(&self) -> HashMap<String, Target> {
+    /// confere). `None`: a linha das janelas está ocupada, fica para a próxima conferência.
+    pub fn places(&self) -> Option<HashMap<String, Place>> {
         if self.ids().is_empty() {
-            return HashMap::new();
+            return Some(HashMap::new());
         }
         let (tx, rx) = mpsc::channel();
         if !self.send(Msg::Where(tx)) {
-            return HashMap::new();
+            return None;
         }
-        rx.recv_timeout(Duration::from_millis(800)).unwrap_or_default()
+        rx.recv_timeout(Duration::from_millis(800)).ok()
     }
 }
 
@@ -376,6 +385,7 @@ impl Handler {
         // Já aberto: só move (ou o traz para a frente, se já está no lugar).
         if let Some(s) = self.screens.values().find(|s| s.id == id) {
             let w = s.window.clone();
+            w.set_cursor_visible(monitor.is_none());
             match &monitor {
                 Some(m) => {
                     if !crate::place::put_on(&w, m) {
@@ -399,9 +409,8 @@ impl Handler {
             attrs = attrs.with_fullscreen(Some(Fullscreen::Borderless(Some(m.clone()))));
         }
         let window = Arc::new(el.create_window(attrs).map_err(|e| e.to_string())?);
-        if monitor.is_some() {
-            window.set_cursor_visible(false);
-        }
+        // Em tela cheia a igreja nunca vê o mouse (pedido do usuário).
+        window.set_cursor_visible(monitor.is_none());
         let (gpu, surface) = match &self.gpu {
             Some(g) => {
                 let surface = g.instance.create_surface(window.clone()).map_err(|e| format!("superfície: {e}"))?;
@@ -466,7 +475,12 @@ impl ApplicationHandler<Msg> for Handler {
             Msg::Where(reply) => {
                 let at = self.screens.values().filter_map(|s| {
                     let m = crate::place::monitor_of(&s.window)?;
-                    Some((s.id.clone(), Target { name: m.name(), position: (m.position().x, m.position().y) }))
+                    let at = Place {
+                        monitor: Target { name: m.name(), position: (m.position().x, m.position().y) },
+                        size: (m.size().width, m.size().height),
+                        full: s.window.fullscreen().is_some(),
+                    };
+                    Some((s.id.clone(), at))
                 });
                 let _ = reply.send(at.collect());
             }
@@ -500,9 +514,14 @@ impl ApplicationHandler<Msg> for Handler {
                     s.last_click = Some(now);
                 }
             }
+            // Numa janela comum: mostra a dica de como fechar. Em tela cheia nada aparece, e o mouse
+            // volta para a tela do operador.
             WindowEvent::CursorMoved { .. } => {
-                s.window.set_cursor_visible(true);
-                let _ = s.tx.send(Draw::Mouse);
+                if s.window.fullscreen().is_none() {
+                    let _ = s.tx.send(Draw::Mouse);
+                } else {
+                    crate::mouse::send_back();
+                }
             }
             _ => {}
         }
@@ -611,7 +630,6 @@ fn draw_loop(
     out.resize(config.width, config.height);
     out.set_state(state);
     let mut wake = Wake::Now;
-    let mut hint_was = false;
     // Desenhar mesmo sem novidade (o primeiro quadro, ou a janela recusou o anterior).
     let mut force = true;
     loop {
@@ -708,12 +726,6 @@ fn draw_loop(
             };
         }
         last_frame = std::time::Instant::now();
-        // Mouse parado: esconde o cursor de novo (tela cheia).
-        let hint = out.hint_visible();
-        if hint_was && !hint && fullscreen {
-            window.set_cursor_visible(false);
-        }
-        hint_was = hint;
     }
 }
 

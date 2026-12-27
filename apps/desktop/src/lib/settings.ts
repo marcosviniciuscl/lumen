@@ -99,6 +99,7 @@ export const DEFAULT_GENERAL: GeneralSettings = {
   quiz_sound: true,
   quiz_volume: 80,
   status_bar: true,
+  keep_mouse_out: true,
 };
 
 /** Completa configurações que vieram sem os campos novos (demonstração, versão antiga). */
@@ -197,6 +198,7 @@ export const SEARCH: { page: PageId; label: string; words?: string }[] = [
   { page: "media", label: "Saída de som", words: "áudio alto-falante caixa hdmi placa mesa fone volume música" },
   { page: "media", label: "Testar o som", words: "áudio bipe alto-falante" },
   { page: "media", label: "Sons do quiz", words: "áudio tique-taque relógio contagem volume efeitos interativos" },
+  { page: "general", label: "Manter o mouse fora do telão", words: "cursor ponteiro seta projetor projeção monitor esconder prender borda" },
   { page: "general", label: "Barra de status", words: "rodapé embaixo processador cpu bateria mudo som celulares telões hora relógio" },
   { page: "general", label: "Entrada no quiz", words: "link público internet 4g rede local wi-fi qr celular interativos" },
   { page: "general", label: "Modo de depuração", words: "debug erro bug problema log registro detalhado" },

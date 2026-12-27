@@ -10,6 +10,8 @@
 //!   volta em menos de 1 s) não muda a lista entre duas conferências.
 //! - Telão fechado à mão com o projetor ligado não reabre (só quando o projetor reconectar).
 //!
+//! Também cerca os monitores com telão, para o mouse não passar para a projeção (`mouse.rs`).
+//!
 //! Também faz a abertura ao iniciar (a primeira conferência, depois que a janela do operador
 //! aparece e o assistente inicial terminou).
 
@@ -206,6 +208,16 @@ fn place_monitor(at: &crate::native::Target, now: &[Mon]) -> Option<String> {
         .map(|n| n.name.clone())
 }
 
+/// Monitores onde o mouse não deve entrar: os que têm telão em tela cheia, nunca o do operador
+/// (telão que o sistema levou para lá prenderia o mouse do lado de fora da própria tela).
+fn fenced(places: &HashMap<String, crate::native::Place>, now: &[Mon], operator: &str) -> Vec<crate::mouse::Area> {
+    places
+        .values()
+        .filter(|p| p.full && place_monitor(&p.monitor, now).is_some_and(|m| m != operator))
+        .map(|p| (p.monitor.position, p.size))
+        .collect()
+}
+
 /// Liga o vigia (uma thread; confere a cada segundo).
 pub fn start(app: &AppHandle) {
     let app = app.clone();
@@ -250,17 +262,25 @@ fn watch(app: AppHandle) {
         operator_was = Some(operator.clone());
         let open: HashSet<String> = crate::screens::open_screens(app.clone()).into_iter().collect();
         if last.as_deref() == Some(now.as_slice()) && open.is_empty() && waiting.is_empty() {
+            crate::mouse::fence(vec![], Default::default());
             continue;
         }
         let outputs = crate::screens::outputs(&app.state::<AppState>());
         // Janela fora do monitor dela: pergunta ao sistema onde cada uma está.
         let mut strayed = HashMap::new();
         stray.retain(|id, _| open.contains(id));
-        let places = app.state::<crate::native::Native>().places();
+        let found = app.state::<crate::native::Native>().places();
+        // Telão em tela cheia no projetor: o mouse não entra lá. (Sem resposta, fica como estava.)
+        if let Some(p) = &found {
+            let keep = GeneralSettings::load(&app.state::<AppState>().engine.db()).unwrap_or_default().keep_mouse_out;
+            let home = now.iter().find(|n| n.name == operator).map(|n| ((n.x, n.y), (n.w, n.h))).unwrap_or_default();
+            crate::mouse::fence(if keep { fenced(p, &now, &operator) } else { vec![] }, home);
+        }
+        let places = found.unwrap_or_default();
         for o in outputs.iter().filter(|o| open.contains(&o.id) && !o.network) {
             let Some(m) = o.monitor.as_deref().filter(|m| *m != operator && now.iter().any(|n| n.name == *m)) else { continue };
             let on = match places.get(&o.id) {
-                Some(at) => place_monitor(at, &now),
+                Some(at) => place_monitor(&at.monitor, &now),
                 None => app.get_webview_window(&crate::screens::label_for(&o.id)).and_then(|w| window_monitor(&w, &now)),
             };
             // Não deu para saber: não conta nem como fora nem como de volta.
@@ -539,5 +559,19 @@ mod tests {
         let two = [mon("eDP-1", 0), mon("HDMI-1-0", 1920)];
         assert!(run_plan(&[net.clone()], Some(&two), &one, &["tv"], &[]).is_empty());
         assert!(run_plan(&[net], Some(&one), &two, &[], &[]).is_empty());
+    }
+
+    #[test]
+    fn mouse_is_kept_out_only_of_fullscreen_projectors() {
+        let two = [mon("eDP-1", 0), mon("HDMI-1-0", 1920)];
+        let at = |name: &str, x, full| {
+            let monitor = crate::native::Target { name: Some(name.into()), position: (x, 0) };
+            HashMap::from([("main".to_string(), crate::native::Place { monitor, size: (1920, 1080), full })])
+        };
+        assert_eq!(fenced(&at("HDMI-1-0", 1920, true), &two, "eDP-1"), vec![((1920, 0), (1920, 1080))]);
+        // Numa janela comum (teste), ou levado para a tela do operador: o mouse anda livre.
+        assert!(fenced(&at("HDMI-1-0", 1920, false), &two, "eDP-1").is_empty());
+        assert!(fenced(&at("eDP-1", 0, true), &two, "eDP-1").is_empty());
+        assert!(fenced(&HashMap::new(), &two, "eDP-1").is_empty());
     }
 }

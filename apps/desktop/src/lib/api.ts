@@ -75,6 +75,8 @@ export type GeneralSettings = {
   quiz_volume: number;
   /** Barra de status embaixo da janela do operador. */
   status_bar: boolean;
+  /** Com o telão aberto no projetor, o mouse não passa para lá (Linux). */
+  keep_mouse_out: boolean;
 };
 
 // Espelho de crates/lumen-core/src/style.rs e settings.rs (padrões em settings.ts).

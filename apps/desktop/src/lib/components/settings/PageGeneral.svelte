@@ -12,6 +12,8 @@
 
   let { onwizard }: { onwizard: () => void } = $props();
   const g = $derived(live.general!);
+  // No Windows o telão só esconde o mouse (não há a barreira): a opção não faria nada.
+  const onWindows = /Windows/.test(navigator.userAgent);
 
   // Abrir ao ligar o computador: fica no sistema (atalho de início no Linux,
   // registro no Windows), não no banco.
@@ -128,7 +130,7 @@
     </Row>
   </Card>
 
-  <Card title="Ao usar" onrestore={() => { g.show_service = DEFAULT_GENERAL.show_service; g.status_bar = DEFAULT_GENERAL.status_bar; g.auto_open_output = DEFAULT_GENERAL.auto_open_output; g.close_to_tray = DEFAULT_GENERAL.close_to_tray; g.keep_screen_on = DEFAULT_GENERAL.keep_screen_on; g.keep_awake = DEFAULT_GENERAL.keep_awake; g.countdown_auto_off = DEFAULT_GENERAL.countdown_auto_off; g.quiz_public = DEFAULT_GENERAL.quiz_public; }}>
+  <Card title="Ao usar" onrestore={() => { g.show_service = DEFAULT_GENERAL.show_service; g.status_bar = DEFAULT_GENERAL.status_bar; g.auto_open_output = DEFAULT_GENERAL.auto_open_output; g.keep_mouse_out = DEFAULT_GENERAL.keep_mouse_out; g.close_to_tray = DEFAULT_GENERAL.close_to_tray; g.keep_screen_on = DEFAULT_GENERAL.keep_screen_on; g.keep_awake = DEFAULT_GENERAL.keep_awake; g.countdown_auto_off = DEFAULT_GENERAL.countdown_auto_off; g.quiz_public = DEFAULT_GENERAL.quiz_public; }}>
     <Row label="Mostrar a ordem do culto" changed={g.show_service !== DEFAULT_GENERAL.show_service}
       hint="Coluna com a lista do culto montada antes. Desligada, você projeta direto das músicas, da Bíblia e da mídia.">
       <input type="checkbox" class="switch" bind:checked={g.show_service} />
@@ -141,6 +143,12 @@
       hint="Quando o Lumen abrir e o monitor do telão estiver ligado.">
       <input type="checkbox" class="switch" bind:checked={g.auto_open_output} />
     </Row>
+    {#if !onWindows}
+      <Row label="Manter o mouse fora do telão" changed={g.keep_mouse_out !== DEFAULT_GENERAL.keep_mouse_out}
+        hint="Com o telão aberto no projetor, o mouse para na borda da sua tela. Desligado, ele passa para lá, mas continua escondido em cima do telão.">
+        <input type="checkbox" class="switch" bind:checked={g.keep_mouse_out} />
+      </Row>
+    {/if}
     <Row label="Abrir o Lumen ao ligar o computador" changed={autostart}
       hint={inTauri ? "Linux e Windows. O Lumen abre sozinho quando o computador liga." : "Só no programa instalado (Linux ou Windows)."}>
       <input type="checkbox" class="switch" checked={autostart} disabled={!inTauri || autoBusy}

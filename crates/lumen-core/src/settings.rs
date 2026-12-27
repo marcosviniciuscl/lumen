@@ -76,6 +76,8 @@ pub struct GeneralSettings {
     /// Barra de status embaixo da janela do operador (telões, som, celulares, processador,
     /// bateria, hora). Ligada por padrão.
     pub status_bar: bool,
+    /// Com o telão aberto no projetor, o mouse não passa para lá (`mouse.rs`). Ligado por padrão.
+    pub keep_mouse_out: bool,
     /// O que os celulares podem fazer (Controle remoto).
     pub remote: RemoteSettings,
     pub network: NetworkSettings,
@@ -237,6 +239,7 @@ impl Default for GeneralSettings {
             quiz_sound: true,
             quiz_volume: 80,
             status_bar: true,
+            keep_mouse_out: true,
             remote: RemoteSettings::default(),
             network: NetworkSettings::default(),
             backup: BackupSettings::default(),
@@ -294,6 +297,6 @@ mod tests {
         assert_eq!(g.theme, Theme::Dark);
         // Configuração de antes das opções: a tela não apaga e o computador não dorme.
         assert!(g.keep_screen_on && g.keep_awake);
-        assert!(g.countdown_auto_off);
+        assert!(g.countdown_auto_off && g.keep_mouse_out);
     }
 }

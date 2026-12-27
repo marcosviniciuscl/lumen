@@ -532,6 +532,12 @@ scripts/versao.sh       Muda a versão em todos os arquivos (`correcao`, `novida
     abre nada (nunca a versão web). O telão que abre parte sempre do estado de agora
     (`engine.snapshot()` em `Handler::open`); **não guarde o estado na thread das janelas:** com os
     telões fechados ele ficava velho, e um vídeo pausado voltava a tocar quando o projetor religava;
+  - `mouse.rs`: **o mouse não passa para o telão** (pedido do usuário; `general.keep_mouse_out`, ligado
+    por padrão). Com telão em tela cheia no projetor, o vigia (`fenced` em `monitors.rs`) manda cercar
+    o monitor com barreiras do X11 (XFixes), que somem sozinhas se o Lumen cair. O X11 deixa passar
+    alguns movimentos rápidos na diagonal perto do topo e do pé da tela: o telão que recebe o mouse o
+    devolve (`send_back`). Em tela cheia o telão nunca mostra o cursor nem a dica "Fechar telão" (só
+    numa janela comum). Windows e Wayland: só esconde. Retornos (versão web) não são cercados;
   - `place.rs`: em que monitor a janela de um telão nativo está de verdade (`monitor_of`: pela
     posição, não pelo que o winit lembra) e como levá-la ao lugar (`put_on`: o winit ignora o pedido
     de tela cheia no monitor em que ele acha que a janela já está, então sai da tela cheia antes).

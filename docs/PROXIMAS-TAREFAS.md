@@ -2,6 +2,17 @@
 
 Leia antes o `AGENTS.md` (regras, estrutura, comandos).
 
+## Mouse fora do telão (27/12/2026)
+
+Pedido do usuário: o mouse não aparecer no outro monitor. Com o telão aberto no projetor, ele para na
+borda da tela do operador; em cima do telão em tela cheia, o cursor e a dica de fechar não aparecem
+nunca. Opção "Manter o mouse fora do telão" em Configurações › Geral, ligada por padrão. Conferido num
+servidor X11 separado, com movimentos simulados (`mouse.rs` explica a fresta do X11 e como foi
+fechada).
+
+**Falta conferir (o usuário testa):** empurrar o mouse para o projetor com o telão aberto e depois de
+fechá-lo. No Windows só esconde (a barreira de lá, `ClipCursor`, ficou para depois).
+
 ## Telão no monitor errado e vídeo pausado que voltou a tocar (27/12/2026)
 
 Relato do usuário na igreja: tirou a energia do divisor HDMI e, ao religar, a projeção ficou na tela

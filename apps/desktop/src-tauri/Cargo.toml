@@ -35,8 +35,8 @@ winit = "0.30.13"
 # Saber se o painel mostra ícones da bandeja (StatusNotifierWatcher).
 [target.'cfg(target_os = "linux")'.dependencies]
 dbus = "0.9"
-# Captura de tela e de janela (X11, sem programa de fora).
-x11rb = { version = "0.13", features = ["allow-unsafe-code", "shm", "composite", "randr"] }
+# Captura de tela e de janela (X11, sem programa de fora) e a barreira do mouse (xfixes).
+x11rb = { version = "0.13", features = ["allow-unsafe-code", "shm", "composite", "randr", "xfixes"] }
 libc = "0.2"
 # Caixa de mensagem do launcher (o GTK já vem com o Tauri).
 gtk = "0.19"

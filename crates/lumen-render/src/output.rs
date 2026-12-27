@@ -7,7 +7,7 @@
 //!   interativos (contagem, quiz, sorteio), na ordem de `LiveState::stack`:
 //!   o último colocado no ar fica por cima. Texto por cima de algo ganha véu.
 //!   relógio
-//!   dica "Fechar telão" quando o mouse mexe
+//!   dica "Fechar telão" quando o mouse mexe (só com o telão numa janela comum)
 //!
 //! Na saída que segue as cenas, isso tudo é a camada "Projeção" da cena no ar
 //! (desenhada numa textura e encaixada na caixa dela), e as outras camadas
