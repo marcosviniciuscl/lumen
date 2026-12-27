@@ -7,6 +7,12 @@
 //!
 //! As cores são misturadas como no navegador (sem conversão para linear):
 //! texturas e tela usam formatos sem sRGB.
+//!
+//! Para as cenas, cada camada pode ter recorte com cantos arredondados, e há
+//! sombra e contorno como o `box-shadow` do CSS. Imagem muito reduzida (a
+//! projeção num canto) junta várias amostras por pixel, para não serrilhar.
+//! Quadros de câmera chegam em YUV (os planos do JPEG) e viram RGB aqui
+//! (`YuvTex`), como no OBS: o processador só decodifica.
 
 use std::sync::Arc;
 
@@ -25,10 +31,11 @@ pub struct Gpu {
     shader: wgpu::ShaderModule,
     sampler: wgpu::Sampler,
     pipelines: std::sync::Mutex<Vec<(wgpu::TextureFormat, Arc<wgpu::RenderPipeline>)>>,
+    yuv: std::sync::OnceLock<(wgpu::BindGroupLayout, wgpu::RenderPipeline)>,
 }
 
 const SHADER: &str = r#"
-struct U { rect: vec4f, uv: vec4f, c0: vec4f, c1: vec4f, p: vec4f, g: vec4f };
+struct U { rect: vec4f, uv: vec4f, c0: vec4f, c1: vec4f, p: vec4f, g: vec4f, fr: vec4f, clip: vec4f, k: vec4f, e: vec4f };
 @group(0) @binding(0) var<uniform> u: U;
 @group(1) @binding(0) var t: texture_2d<f32>;
 @group(1) @binding(1) var smp: sampler;
@@ -45,22 +52,104 @@ struct VO { @builtin(position) pos: vec4f, @location(0) uv: vec2f, @location(1) 
   return o;
 }
 
+// Distância até a borda da caixa (x0, y0, x1, y1) com cantos de raio r, em px do quadro
+// (negativa dentro). `sharp`: sem raio, os cantos de fora ficam retos (como o CSS).
+fn sd_box(p: vec2f, b: vec4f, r: f32, sharp: bool) -> f32 {
+  let c = (b.xy + b.zw) * 0.5;
+  let h = max((b.zw - b.xy) * 0.5, vec2f(0.0));
+  let rr = clamp(r, 0.0, min(h.x, h.y));
+  let q = abs(p - c) - h + vec2f(rr);
+  if (sharp && rr < 0.01) { return max(q.x, q.y); }
+  return length(max(q, vec2f(0.0))) + min(max(q.x, q.y), 0.0) - rr;
+}
+
+// Quanto do pixel fica dentro (k.w = pixels da tela por px do quadro).
+fn inside(d: f32) -> f32 { return clamp(0.5 - d * u.k.w, 0.0, 1.0); }
+
+// Abramowitz e Stegun 7.1.26.
+fn erf(x: f32) -> f32 {
+  let a = abs(x);
+  let t = 1.0 / (1.0 + 0.3275911 * a);
+  let y = 1.0 - (((((1.061405429 * t - 1.453152027) * t) + 1.421413741) * t - 0.284496736) * t + 0.254829592) * t * exp(-a * a);
+  return sign(x) * y;
+}
+
 @fragment fn fs(v: VO) -> @location(0) vec4f {
   let op = u.p.y;
-  var tc = textureSample(t, smp, v.uv);
+  let pos = u.fr.xy + v.local * u.fr.zw;
+  // Pixels da textura por pixel da tela (fora do `if`: derivada só em fluxo uniforme).
+  let fw = fwidth(v.uv);
+  let foot = fw * vec2f(textureDimensions(t));
+  let kind = u.k.y;
+  var shape = 1.0;
+  if (kind > 0.5 && kind < 1.5) { shape = inside(sd_box(pos, u.clip, u.k.x, false)); }
   if (u.p.x < 0.5) {
+    // Reduzida mais que 1,5×: média de até 4×4 amostras dentro do pixel.
+    let n = vec2i(clamp(ceil(foot / 1.5), vec2f(1.0), vec2f(4.0)));
+    var acc = vec4f(0.0);
+    for (var j = 0; j < n.y; j = j + 1) {
+      for (var i = 0; i < n.x; i = i + 1) {
+        let o = (vec2f(f32(i), f32(j)) + 0.5) / vec2f(n) - 0.5;
+        acc = acc + textureSampleLevel(t, smp, v.uv + o * fw, 0.0);
+      }
+    }
+    var tc = acc / f32(n.x * n.y);
     if (u.p.z > 0.5) { tc = vec4f(tc.rgb, 1.0); }
-    return tc * op;
+    return tc * (op * shape);
   }
   var col = u.c0;
-  if (u.p.x > 1.5) {
+  if (u.p.x > 1.5 && u.p.x < 2.5) {
     let dir = vec2f(sin(u.p.w), -cos(u.p.w));
     let px = (v.local - vec2f(0.5)) * u.g.xy;
     let half = max((u.g.x * abs(dir.x) + u.g.y * abs(dir.y)) / 2.0, 0.001);
     let k = clamp((dot(px, dir) + half) / (2.0 * half), 0.0, 1.0);
     col = mix(u.c0, u.c1, k);
   }
-  return vec4f(col.rgb * col.a, col.a) * op;
+  if (u.p.x > 2.5) {
+    // Degradê redondo: centro e raios em fração da caixa; a última cor em `p.z` do raio.
+    let d = length((v.local - u.e.xy) / max(u.e.zw, vec2f(0.0001)));
+    col = mix(u.c0, u.c1, clamp(d / max(u.p.z, 0.0001), 0.0, 1.0));
+  }
+  var a = col.a * shape;
+  if (kind > 1.5 && kind < 2.5) {
+    // Sombra: caixa desfocada (desvio k.z), só fora da caixa da camada (e).
+    let d = sd_box(pos, u.clip, u.k.x, false);
+    let sh = 0.5 - 0.5 * erf(d / (max(u.k.z, 0.001) * 1.41421356));
+    a = col.a * sh * (1.0 - inside(sd_box(pos, u.e, u.k.x, false)));
+  }
+  if (kind > 2.5) {
+    // Contorno de largura k.z por fora da caixa.
+    let d = sd_box(pos, u.clip, u.k.x, true);
+    a = col.a * clamp(inside(d - u.k.z) - inside(d), 0.0, 1.0);
+  }
+  return vec4f(col.rgb * a, a) * op;
+}
+"#;
+
+/// Converte um quadro YUV (planos do JPEG, faixa cheia BT.601) em RGB.
+const YUV_SHADER: &str = r#"
+@group(0) @binding(0) var ty: texture_2d<f32>;
+@group(0) @binding(1) var tu: texture_2d<f32>;
+@group(0) @binding(2) var tv: texture_2d<f32>;
+@group(0) @binding(3) var smp: sampler;
+
+struct VO { @builtin(position) pos: vec4f, @location(0) uv: vec2f };
+
+@vertex fn vs(@builtin(vertex_index) i: u32) -> VO {
+  let x = f32(i & 1u);
+  let y = f32((i >> 1u) & 1u);
+  var o: VO;
+  o.pos = vec4f(x * 2.0 - 1.0, 1.0 - y * 2.0, 0.0, 1.0);
+  o.uv = vec2f(x, y);
+  return o;
+}
+
+@fragment fn fs(v: VO) -> @location(0) vec4f {
+  let y = textureSampleLevel(ty, smp, v.uv, 0.0).r;
+  let cb = textureSampleLevel(tu, smp, v.uv, 0.0).r - 0.501961;
+  let cr = textureSampleLevel(tv, smp, v.uv, 0.0).r - 0.501961;
+  let rgb = vec3f(y + 1.402 * cr, y - 0.344136 * cb - 0.714136 * cr, y + 1.772 * cb);
+  return vec4f(clamp(rgb, vec3f(0.0), vec3f(1.0)), 1.0);
 }
 "#;
 
@@ -73,6 +162,14 @@ struct Uniform {
     c1: [f32; 4],
     p: [f32; 4],
     g: [f32; 4],
+    /// Retângulo da camada em px do quadro (x, y, w, h).
+    fr: [f32; 4],
+    /// Caixa do recorte, da sombra ou do contorno (x0, y0, x1, y1).
+    clip: [f32; 4],
+    /// Raio, forma (1 recorte, 2 sombra, 3 contorno), desvio ou largura, escala da tela.
+    k: [f32; 4],
+    /// Sombra: caixa da camada. Degradê redondo: centro e raios.
+    e: [f32; 4],
 }
 
 /// Espaço de cada camada no buffer (alinhamento exigido pelo wgpu).
@@ -82,9 +179,15 @@ impl Gpu {
     /// Abre a placa de vídeo. `surface` (se houver) garante que ela consegue
     /// desenhar naquela janela.
     pub fn new(instance: wgpu::Instance, surface: Option<&wgpu::Surface<'_>>) -> Result<Self> {
+        Self::with(instance, surface, false)
+    }
+
+    /// `software`: o desenho feito pelo processador (lavapipe, llvmpipe, WARP), para quando a
+    /// placa de vídeo não abre.
+    pub fn with(instance: wgpu::Instance, surface: Option<&wgpu::Surface<'_>>, software: bool) -> Result<Self> {
         let adapter = pollster::block_on(instance.request_adapter(&wgpu::RequestAdapterOptions {
             power_preference: wgpu::PowerPreference::HighPerformance,
-            force_fallback_adapter: false,
+            force_fallback_adapter: software,
             compatible_surface: surface,
             apply_limit_buckets: false,
         }))
@@ -141,7 +244,96 @@ impl Gpu {
             address_mode_v: wgpu::AddressMode::ClampToEdge,
             ..Default::default()
         });
-        Ok(Self { instance, adapter, device, queue, layout_u, layout_t, shader, sampler, pipelines: Default::default() })
+        Ok(Self { instance, adapter, device, queue, layout_u, layout_t, shader, sampler, pipelines: Default::default(), yuv: Default::default() })
+    }
+
+    /// É o desenho feito pelo processador (sem placa de vídeo)?
+    pub fn is_software(&self) -> bool {
+        self.adapter.get_info().device_type == wgpu::DeviceType::Cpu
+    }
+
+    fn yuv(&self) -> &(wgpu::BindGroupLayout, wgpu::RenderPipeline) {
+        self.yuv.get_or_init(|| {
+            let tex = |binding| wgpu::BindGroupLayoutEntry {
+                binding,
+                visibility: wgpu::ShaderStages::FRAGMENT,
+                ty: wgpu::BindingType::Texture {
+                    sample_type: wgpu::TextureSampleType::Float { filterable: true },
+                    view_dimension: wgpu::TextureViewDimension::D2,
+                    multisampled: false,
+                },
+                count: None,
+            };
+            let layout = self.device.create_bind_group_layout(&wgpu::BindGroupLayoutDescriptor {
+                label: Some("yuv"),
+                entries: &[
+                    tex(0),
+                    tex(1),
+                    tex(2),
+                    wgpu::BindGroupLayoutEntry {
+                        binding: 3,
+                        visibility: wgpu::ShaderStages::FRAGMENT,
+                        ty: wgpu::BindingType::Sampler(wgpu::SamplerBindingType::Filtering),
+                        count: None,
+                    },
+                ],
+            });
+            let shader = self.device.create_shader_module(wgpu::ShaderModuleDescriptor {
+                label: Some("yuv"),
+                source: wgpu::ShaderSource::Wgsl(YUV_SHADER.into()),
+            });
+            let pl = self.device.create_pipeline_layout(&wgpu::PipelineLayoutDescriptor {
+                label: Some("yuv"),
+                bind_group_layouts: &[Some(&layout)],
+                immediate_size: 0,
+            });
+            let pipeline = self.device.create_render_pipeline(&wgpu::RenderPipelineDescriptor {
+                label: Some("yuv"),
+                layout: Some(&pl),
+                vertex: wgpu::VertexState { module: &shader, entry_point: Some("vs"), compilation_options: Default::default(), buffers: &[] },
+                primitive: wgpu::PrimitiveState { topology: wgpu::PrimitiveTopology::TriangleStrip, ..Default::default() },
+                depth_stencil: None,
+                multisample: wgpu::MultisampleState::default(),
+                fragment: Some(wgpu::FragmentState {
+                    module: &shader,
+                    entry_point: Some("fs"),
+                    compilation_options: Default::default(),
+                    targets: &[Some(wgpu::ColorTargetState {
+                        format: wgpu::TextureFormat::Rgba8Unorm,
+                        blend: None,
+                        write_mask: wgpu::ColorWrites::ALL,
+                    })],
+                }),
+                multiview_mask: None,
+                cache: None,
+            });
+            (layout, pipeline)
+        })
+    }
+
+    /// Converte o quadro YUV em RGB na textura `out` (do mesmo tamanho do plano Y).
+    pub fn yuv_to_rgba(&self, src: &YuvTex, out: &Tex) {
+        let (_, pipeline) = self.yuv();
+        let mut enc = self.device.create_command_encoder(&wgpu::CommandEncoderDescriptor { label: Some("câmera") });
+        {
+            let mut pass = enc.begin_render_pass(&wgpu::RenderPassDescriptor {
+                label: Some("câmera"),
+                color_attachments: &[Some(wgpu::RenderPassColorAttachment {
+                    view: &out.view,
+                    depth_slice: None,
+                    resolve_target: None,
+                    ops: wgpu::Operations { load: wgpu::LoadOp::Clear(wgpu::Color::BLACK), store: wgpu::StoreOp::Store },
+                })],
+                depth_stencil_attachment: None,
+                timestamp_writes: None,
+                occlusion_query_set: None,
+                multiview_mask: None,
+            });
+            pass.set_pipeline(pipeline);
+            pass.set_bind_group(0, &src.bind, &[]);
+            pass.draw(0..4, 0..1);
+        }
+        self.queue.submit([enc.finish()]);
     }
 
     /// Nome da placa (para o diagnóstico).
@@ -198,6 +390,7 @@ impl Gpu {
 /// Uma textura na placa de vídeo (RGBA, 8 bits).
 pub struct Tex {
     tex: wgpu::Texture,
+    view: wgpu::TextureView,
     bind: wgpu::BindGroup,
     pub w: u32,
     pub h: u32,
@@ -212,7 +405,8 @@ impl Tex {
             sample_count: 1,
             dimension: wgpu::TextureDimension::D2,
             format: wgpu::TextureFormat::Rgba8Unorm,
-            usage: wgpu::TextureUsages::TEXTURE_BINDING | wgpu::TextureUsages::COPY_DST,
+            // Também é alvo: a projeção dentro da cena e o quadro da câmera convertido.
+            usage: wgpu::TextureUsages::TEXTURE_BINDING | wgpu::TextureUsages::COPY_DST | wgpu::TextureUsages::RENDER_ATTACHMENT,
             view_formats: &[],
             texture_binding_view_dimension: None,
         });
@@ -225,7 +419,7 @@ impl Tex {
                 wgpu::BindGroupEntry { binding: 1, resource: wgpu::BindingResource::Sampler(&gpu.sampler) },
             ],
         });
-        Self { tex, bind, w: w.max(1), h: h.max(1) }
+        Self { tex, view, bind, w: w.max(1), h: h.max(1) }
     }
 
     /// Envia os pixels (RGBA; `stride` bytes por linha).
@@ -246,6 +440,69 @@ impl Tex {
     }
 }
 
+/// Um plano do quadro (Y, Cb ou Cr): `stride` bytes por linha.
+pub struct Plane<'a> {
+    pub w: u32,
+    pub h: u32,
+    pub stride: usize,
+    pub data: &'a [u8],
+}
+
+/// Quadro de câmera em YUV na placa de vídeo: três texturas de um canal.
+pub struct YuvTex {
+    planes: Vec<wgpu::Texture>,
+    sizes: [(u32, u32); 3],
+    bind: wgpu::BindGroup,
+}
+
+impl YuvTex {
+    pub fn new(gpu: &Gpu, sizes: [(u32, u32); 3]) -> Self {
+        let planes: Vec<wgpu::Texture> = sizes
+            .iter()
+            .map(|&(w, h)| {
+                gpu.device.create_texture(&wgpu::TextureDescriptor {
+                    label: Some("câmera"),
+                    size: wgpu::Extent3d { width: w.max(1), height: h.max(1), depth_or_array_layers: 1 },
+                    mip_level_count: 1,
+                    sample_count: 1,
+                    dimension: wgpu::TextureDimension::D2,
+                    format: wgpu::TextureFormat::R8Unorm,
+                    usage: wgpu::TextureUsages::TEXTURE_BINDING | wgpu::TextureUsages::COPY_DST,
+                    view_formats: &[],
+                    texture_binding_view_dimension: None,
+                })
+            })
+            .collect();
+        let views: Vec<wgpu::TextureView> = planes.iter().map(|t| t.create_view(&Default::default())).collect();
+        let bind = gpu.device.create_bind_group(&wgpu::BindGroupDescriptor {
+            label: Some("câmera"),
+            layout: &gpu.yuv().0,
+            entries: &[
+                wgpu::BindGroupEntry { binding: 0, resource: wgpu::BindingResource::TextureView(&views[0]) },
+                wgpu::BindGroupEntry { binding: 1, resource: wgpu::BindingResource::TextureView(&views[1]) },
+                wgpu::BindGroupEntry { binding: 2, resource: wgpu::BindingResource::TextureView(&views[2]) },
+                wgpu::BindGroupEntry { binding: 3, resource: wgpu::BindingResource::Sampler(&gpu.sampler) },
+            ],
+        });
+        Self { planes, sizes, bind }
+    }
+
+    pub fn sizes(&self) -> [(u32, u32); 3] {
+        self.sizes
+    }
+
+    pub fn upload(&self, gpu: &Gpu, planes: &[Plane<'_>; 3]) {
+        for (t, p) in self.planes.iter().zip(planes) {
+            gpu.queue.write_texture(
+                wgpu::TexelCopyTextureInfo { texture: t, mip_level: 0, origin: wgpu::Origin3d::ZERO, aspect: wgpu::TextureAspect::All },
+                p.data,
+                wgpu::TexelCopyBufferLayout { offset: 0, bytes_per_row: Some(p.stride as u32), rows_per_image: Some(p.h) },
+                wgpu::Extent3d { width: p.w.max(1), height: p.h.max(1), depth_or_array_layers: 1 },
+            );
+        }
+    }
+}
+
 /// Como preencher a camada.
 #[derive(Clone)]
 pub enum Fill {
@@ -254,6 +511,19 @@ pub enum Fill {
     Solid([u8; 4]),
     /// Degradê linear com ângulo do CSS (graus).
     Gradient { from: [u8; 4], to: [u8; 4], deg: f32 },
+    /// Degradê redondo do CSS: centro e raios em fração da caixa; `to` chega em `stop` do raio.
+    Radial { from: [u8; 4], to: [u8; 4], center: [f32; 2], radii: [f32; 2], stop: f32 },
+    /// Sombra do `box-shadow` (só por fora de `element`): `shadow` é a caixa deslocada.
+    Shadow { color: [u8; 4], shadow: [f32; 4], element: [f32; 4], radius: f32, blur: f32 },
+    /// Contorno do `box-shadow` com espalhamento (`0 0 0 Npx`), por fora de `element`.
+    Ring { color: [u8; 4], element: [f32; 4], radius: f32, width: f32 },
+}
+
+/// Recorte de uma camada: só aparece dentro da caixa (x, y, w, h), com cantos de raio `radius`.
+#[derive(Clone, Copy, Debug, PartialEq)]
+pub struct Clip {
+    pub rect: [f32; 4],
+    pub radius: f32,
 }
 
 /// Uma camada: retângulo no quadro 1920×1080.
@@ -262,11 +532,32 @@ pub struct Draw {
     pub rect: [f32; 4],
     pub fill: Fill,
     pub opacity: f32,
+    pub clip: Option<Clip>,
 }
 
 impl Draw {
+    pub fn at(rect: [f32; 4], fill: Fill, opacity: f32) -> Self {
+        Self { rect, fill, opacity, clip: None }
+    }
     pub fn full(fill: Fill, opacity: f32) -> Self {
-        Self { rect: [0.0, 0.0, W as f32, H as f32], fill, opacity }
+        Self::at([0.0, 0.0, W as f32, H as f32], fill, opacity)
+    }
+    pub fn clipped(mut self, clip: Option<Clip>) -> Self {
+        self.clip = clip;
+        self
+    }
+    /// Sombra de `element` deslocada `dy` para baixo e desfocada `blur` (como o CSS).
+    pub fn shadow(element: [f32; 4], radius: f32, dy: f32, blur: f32, color: [u8; 4], opacity: f32) -> Self {
+        let [x, y, w, h] = element;
+        let pad = blur * 1.5 + 2.0;
+        let shadow = [x, y + dy, w, h];
+        Self::at([x - pad, y + dy - pad, w + pad * 2.0, h + pad * 2.0], Fill::Shadow { color, shadow, element, radius, blur }, opacity)
+    }
+    /// Contorno de largura `width` por fora de `element`.
+    pub fn ring(element: [f32; 4], radius: f32, width: f32, color: [u8; 4], opacity: f32) -> Self {
+        let [x, y, w, h] = element;
+        let pad = width + 2.0;
+        Self::at([x - pad, y - pad, w + pad * 2.0, h + pad * 2.0], Fill::Ring { color, element, radius, width }, opacity)
     }
     /// Uma textura inteira cobrindo o quadro (camadas desenhadas na CPU).
     pub fn layer(tex: Arc<Tex>, opacity: f32) -> Self {
@@ -288,6 +579,11 @@ pub fn fit(r: [f32; 4], iw: u32, ih: u32, cover: bool) -> ([f32; 4], [f32; 4]) {
     } else {
         ([x + (w - dw) / 2.0, y + (h - dh) / 2.0, dw, dh], [0.0, 0.0, 1.0, 1.0])
     }
+}
+
+/// (x, y, w, h) → (x0, y0, x1, y1).
+fn corners(r: [f32; 4]) -> [f32; 4] {
+    [r[0], r[1], r[0] + r[2], r[1] + r[3]]
 }
 
 fn straight(c: [u8; 4]) -> [f32; 4] {
@@ -353,7 +649,23 @@ impl Compositor {
             let [x, y, w, h] = d.rect;
             let a = clip(x, y);
             let b = clip(x + w, y + h);
-            let mut u = Uniform { rect: [a[0], a[1], b[0], b[1]], uv: [0.0, 0.0, 1.0, 1.0], c0: [0.0; 4], c1: [0.0; 4], p: [0.0; 4], g: [w, h, 0.0, 0.0] };
+            let mut u = Uniform {
+                rect: [a[0], a[1], b[0], b[1]],
+                uv: [0.0, 0.0, 1.0, 1.0],
+                c0: [0.0; 4],
+                c1: [0.0; 4],
+                p: [0.0; 4],
+                g: [w, h, 0.0, 0.0],
+                fr: d.rect,
+                clip: [0.0; 4],
+                k: [0.0, 0.0, 0.0, s],
+                e: [0.0; 4],
+            };
+            if let Some(c) = d.clip {
+                u.clip = corners(c.rect);
+                u.k[0] = c.radius;
+                u.k[1] = 1.0;
+            }
             match &d.fill {
                 Fill::Tex { uv, opaque, .. } => {
                     u.uv = *uv;
@@ -367,6 +679,25 @@ impl Compositor {
                     u.c0 = straight(*from);
                     u.c1 = straight(*to);
                     u.p = [2.0, d.opacity, 0.0, deg.to_radians()];
+                }
+                Fill::Radial { from, to, center, radii, stop } => {
+                    u.c0 = straight(*from);
+                    u.c1 = straight(*to);
+                    u.p = [3.0, d.opacity, *stop, 0.0];
+                    u.e = [center[0], center[1], radii[0], radii[1]];
+                }
+                Fill::Shadow { color, shadow, element, radius, blur } => {
+                    u.c0 = straight(*color);
+                    u.p = [1.0, d.opacity, 0.0, 0.0];
+                    u.clip = corners(*shadow);
+                    u.e = corners(*element);
+                    u.k = [*radius, 2.0, blur / 2.0, s];
+                }
+                Fill::Ring { color, element, radius, width } => {
+                    u.c0 = straight(*color);
+                    u.p = [1.0, d.opacity, 0.0, 0.0];
+                    u.clip = corners(*element);
+                    u.k = [*radius, 3.0, *width, s];
                 }
             }
             let at = i * SLOT as usize;
@@ -406,6 +737,11 @@ impl Compositor {
             }
         }
         gpu.queue.submit([enc.finish()]);
+    }
+
+    /// Desenha `draws` numa textura (a projeção dentro de uma cena).
+    pub fn render_tex(&mut self, out: &Tex, draws: &[Draw]) {
+        self.render(&out.view, wgpu::TextureFormat::Rgba8Unorm, out.w, out.h, draws);
     }
 
     /// Desenha numa textura fora da tela e devolve os pixels RGBA (testes e

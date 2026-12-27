@@ -4,9 +4,13 @@
 //! cada telão desenha na sua thread, no ritmo da tela (vsync). O estado ao
 //! vivo chega pelo mesmo canal das outras janelas.
 //!
-//! Usado no telão de apresentação. Retorno do pregador, retorno técnico,
-//! saídas com cenas e fundo transparente continuam na versão web, que
-//! também é a reserva se a placa de vídeo ou a libmpv faltarem.
+//! Usado em todo telão de apresentação, com ou sem cenas (pedido do usuário: o
+//! telão nunca usa a versão web, nem como reserva). Retorno do pregador, retorno
+//! técnico e telas pela rede continuam na versão web.
+//!
+//! Placa de vídeo: a API escolhida em Desempenho (padrão: Vulkan, DirectX 12 ou
+//! Metal); não abrindo, tenta também o OpenGL e, por fim, o desenho feito pelo
+//! processador (lavapipe, llvmpipe, WARP), mais lento, e avisa no sino.
 
 use std::collections::HashMap;
 use std::sync::mpsc;
@@ -64,7 +68,7 @@ struct Screen {
 pub struct Native {
     proxy: Mutex<Option<EventLoopProxy<Msg>>>,
     open: Arc<Mutex<Vec<String>>>,
-    /// A libmpv ou a placa de vídeo faltaram: não tenta de novo.
+    /// A placa de vídeo não abriu (nem pelo processador): não tenta de novo.
     broken: Mutex<Option<String>>,
 }
 
@@ -86,9 +90,9 @@ impl Native {
     }
 }
 
-/// Esta saída usa o renderizador nativo?
-pub fn wants_native(cfg: &OutputConfig, perf: &PerfSettings) -> bool {
-    perf.native_render && cfg.role == OutputRole::Presentation && !cfg.scenes && !cfg.network && std::env::var("LUMEN_RENDER").as_deref() != Ok("web")
+/// Esta saída usa o renderizador nativo? Todo telão de apresentação num monitor.
+pub fn wants_native(cfg: &OutputConfig) -> bool {
+    cfg.role == OutputRole::Presentation && !cfg.network
 }
 
 fn settings_for(app: &AppHandle, cfg: &OutputConfig) -> Settings {
@@ -137,16 +141,22 @@ fn backends(app: &AppHandle) -> Option<lumen_render::wgpu::Backends> {
     }
 }
 
-/// Abre (ou move) o telão nativo. `Err` = use a versão web.
+/// Abre (ou move) o telão nativo. `Err` = o telão não abriu.
 pub fn open(app: &AppHandle, cfg: &OutputConfig, title: &str, target: Option<Target>) -> Result<bool, String> {
     let native = app.state::<Native>();
     if let Some(why) = native.broken.lock().ok().and_then(|b| b.clone()) {
         return Err(why);
     }
     if lumen_render::mpv::api().is_none() {
-        let why = "libmpv não encontrada".to_string();
-        *native.broken.lock().unwrap() = Some(why.clone());
-        return Err(why);
+        // Abre assim mesmo: o vídeo aparece parado (a miniatura).
+        crate::notices::add(
+            app,
+            crate::notices::Level::Warn,
+            "screen",
+            "Vídeos parados no telão",
+            "A libmpv não veio junto: os vídeos aparecem parados, só a imagem.",
+            false,
+        );
     }
     ensure_thread(app);
     let (reply, rx) = mpsc::channel();
@@ -176,16 +186,15 @@ pub fn open(app: &AppHandle, cfg: &OutputConfig, title: &str, target: Option<Tar
 }
 
 /// Configurações mudaram: atualiza os telões abertos (ou devolve para a
-/// versão web os que não devem mais ser nativos).
+/// versão web os que viraram retorno).
 pub fn refresh(app: &AppHandle) {
     let native = app.state::<Native>();
     let ids = native.ids();
     let st = app.state::<AppState>();
-    let perf = PerfSettings::load(&st.engine.db()).ok().flatten().unwrap_or_default();
     let outputs = crate::screens::outputs(&st);
-    // Abertos na versão web que agora devem ser nativos (opção ligada).
+    // Abertos na versão web (eram retorno) que agora são telão.
     let broken = native.broken.lock().map(|b| b.is_some()).unwrap_or(true);
-    for cfg in outputs.iter().filter(|c| !broken && wants_native(c, &perf) && !ids.contains(&c.id)) {
+    for cfg in outputs.iter().filter(|c| !broken && wants_native(c) && !ids.contains(&c.id)) {
         if app.get_webview_window(&crate::screens::label_for(&cfg.id)).is_some() {
             let (app, id) = (app.clone(), cfg.id.clone());
             std::thread::spawn(move || {
@@ -195,11 +204,11 @@ pub fn refresh(app: &AppHandle) {
     }
     for id in ids {
         match outputs.iter().find(|o| o.id == id) {
-            Some(cfg) if wants_native(cfg, &perf) => {
+            Some(cfg) if wants_native(cfg) => {
                 native.send(Msg::Settings(id.clone(), settings_for(app, cfg)));
             }
             Some(_) => {
-                // Virou retorno, cenas...: reabre na versão web.
+                // Virou retorno: reabre na versão web.
                 native.close(&id);
                 let (app, id) = (app.clone(), id.clone());
                 std::thread::spawn(move || {
@@ -319,18 +328,26 @@ impl Handler {
         if monitor.is_some() {
             window.set_cursor_visible(false);
         }
-        let instance = match &self.gpu {
-            Some(g) => g.instance.clone(),
-            None => lumen_render::instance_with(backends(&self.app)),
-        };
-        let surface = instance.create_surface(window.clone()).map_err(|e| format!("superfície: {e}"))?;
-        let gpu = match &self.gpu {
-            Some(g) => g.clone(),
+        let (gpu, surface) = match &self.gpu {
+            Some(g) => {
+                let surface = g.instance.create_surface(window.clone()).map_err(|e| format!("superfície: {e}"))?;
+                (g.clone(), surface)
+            }
             None => {
-                let g = Arc::new(Gpu::new(instance, Some(&surface)).map_err(|e| e.to_string())?);
+                let (g, surface) = open_gpu(&self.app, &window)?;
                 tracing::info!("telão nativo na placa {}", g.name());
+                if g.is_software() {
+                    crate::notices::add(
+                        &self.app,
+                        crate::notices::Level::Warn,
+                        "screen",
+                        "Telão sem a placa de vídeo",
+                        "A placa de vídeo não abriu e o telão está sendo desenhado pelo processador, mais lento. Se der, atualize o driver da placa ou troque a API gráfica em Configurações › Desempenho.",
+                        true,
+                    );
+                }
                 self.gpu = Some(g.clone());
-                g
+                (g, surface)
             }
         };
         settings.dpi = window.scale_factor() as f32;
@@ -408,6 +425,32 @@ impl ApplicationHandler<Msg> for Handler {
             _ => {}
         }
     }
+}
+
+/// Abre a placa de vídeo para a janela: a API escolhida (ou a melhor), depois todas
+/// (inclusive OpenGL) e, por fim, o desenho pelo processador.
+fn open_gpu(app: &AppHandle, window: &Arc<Window>) -> Result<(Arc<Gpu>, wgpu::Surface<'static>), String> {
+    let chosen = backends(app);
+    let tries = [(chosen, false), (Some(wgpu::Backends::all()), false), (Some(wgpu::Backends::all()), true)];
+    let mut why = String::new();
+    for (b, software) in tries {
+        let instance = lumen_render::instance_with(b);
+        let surface = match instance.create_surface(window.clone()) {
+            Ok(s) => s,
+            Err(e) => {
+                why = format!("superfície: {e}");
+                continue;
+            }
+        };
+        match Gpu::with(instance, Some(&surface), software) {
+            Ok(g) => return Ok((Arc::new(g), surface)),
+            Err(e) => {
+                tracing::warn!("placa de vídeo ({b:?}, processador: {software}): {e}");
+                why = e.to_string();
+            }
+        }
+    }
+    Err(why)
 }
 
 /// Câmeras pelo servidor local (celulares e as deste computador).

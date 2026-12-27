@@ -224,7 +224,6 @@ export const SEARCH: { page: PageId; label: string; words?: string }[] = [
   { page: "media", label: "Vídeo como fundo", words: "fundo animado" },
   { page: "media", label: "Pasta da mídia", words: "arquivos" },
   { page: "screens", label: "Monitor do telão", words: "projetor hdmi" },
-  { page: "screens", label: "Telão HDMI nativo", words: "renderizador" },
   { page: "screens", label: "Resolução do telão", words: "4k 1080" },
   { page: "screens", label: "Telas ao mesmo tempo", words: "saídas retorno" },
   { page: "remote", label: "Enviar mídia do celular", words: "foto vídeo upload" },

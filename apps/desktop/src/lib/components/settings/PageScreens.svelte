@@ -27,11 +27,7 @@
     <div id="cfg-monitor-do-telao" class="pad"><StepScreens bind:general /></div>
   </Card>
 
-  <Card title="Desenho do telão" onrestore={() => tweakPerf({ native_render: true, output_resolution: base.output_resolution, max_outputs: base.max_outputs })}>
-    <Row label="Telão HDMI nativo" hint="Desenha direto na placa de vídeo, mais leve. Desligue se a tela ficar preta."
-      changed={!live.perf.native_render}>
-      <input type="checkbox" class="switch" checked={live.perf.native_render} onchange={(e) => tweakPerf({ native_render: e.currentTarget.checked })} />
-    </Row>
+  <Card title="Desenho do telão" onrestore={() => tweakPerf({ output_resolution: base.output_resolution, max_outputs: base.max_outputs })}>
     <Row label="Resolução do telão" changed={pc("output_resolution")}>
       <Select value={live.perf.output_resolution} onchange={(v) => tweakPerf({ output_resolution: v as PerfSettings["output_resolution"] })}
         options={[{ value: "p720", label: "720p (mais leve)" }, { value: "p1080", label: "1080p Full HD" }, { value: "native", label: "Do monitor (até 4K)" }]} />

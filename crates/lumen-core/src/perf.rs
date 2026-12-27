@@ -55,9 +55,6 @@ pub struct PerfSettings {
     pub hw_decode: bool,
     /// Quantas câmeras podem estar ligadas ao mesmo tempo nas cenas.
     pub max_cameras: u8,
-    /// Telões HDMI com o renderizador nativo (wgpu + libmpv). Desligado,
-    /// usam a versão web (a mesma das telas pela rede).
-    pub native_render: bool,
     /// API gráfica do telão nativo.
     pub render_backend: RenderBackend,
     /// Quadros por segundo dos telões nativos (0 = igual ao monitor).
@@ -96,7 +93,6 @@ impl PerfSettings {
                 output_resolution: Resolution::P720,
                 hw_decode: false,
                 max_cameras: 1,
-                native_render: true,
                 render_backend: RenderBackend::Auto,
                 output_fps: 0,
             },
@@ -112,7 +108,6 @@ impl PerfSettings {
                 output_resolution: Resolution::P1080,
                 hw_decode: true,
                 max_cameras: 2,
-                native_render: true,
                 render_backend: RenderBackend::Auto,
                 output_fps: 0,
             },
@@ -128,7 +123,6 @@ impl PerfSettings {
                 output_resolution: Resolution::Native,
                 hw_decode: true,
                 max_cameras: 4,
-                native_render: true,
                 render_backend: RenderBackend::Auto,
                 output_fps: 0,
             },

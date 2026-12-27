@@ -76,22 +76,20 @@ fn not_operator(app: &AppHandle, target: Option<Monitor>) -> Option<Monitor> {
     target
 }
 
-/// Abre a saída: telão HDMI de apresentação no renderizador nativo
-/// (wgpu + libmpv); as outras, ou se o nativo falhar, na versão web.
+/// Abre a saída: telão de apresentação (com ou sem cenas) no renderizador nativo
+/// (wgpu + libmpv), nunca na versão web; retornos na versão web.
 pub fn show(app: &AppHandle, cfg: &OutputConfig, target: Option<Monitor>) -> CmdResult<bool> {
     let label = label_for(&cfg.id);
     let title = format!("Lumen — {}", cfg.name);
-    let st = app.state::<AppState>();
-    let perf = PerfSettings::load(&st.engine.db()).ok().flatten().unwrap_or_default();
     tracing::debug!(
         target: "lumen::telao",
         "abrindo “{}” ({}) em {} · nativo: {}",
         cfg.name,
         cfg.id,
         target.as_ref().and_then(|m| m.name().cloned()).unwrap_or_else(|| "janela comum".into()),
-        crate::native::wants_native(cfg, &perf)
+        crate::native::wants_native(cfg)
     );
-    if crate::native::wants_native(cfg, &perf) {
+    if crate::native::wants_native(cfg) {
         let target = not_operator(app, target.clone()).map(|m| crate::native::Target {
             name: m.name().cloned(),
             position: (m.position().x, m.position().y),
@@ -105,15 +103,16 @@ pub fn show(app: &AppHandle, cfg: &OutputConfig, target: Option<Monitor>) -> Cmd
                 return Ok(full);
             }
             Err(e) => {
-                tracing::warn!("telão nativo indisponível ({e}); usando a versão web");
+                tracing::warn!("o telão “{}” não abriu: {e}", cfg.name);
                 crate::notices::add(
                     app,
-                    crate::notices::Level::Warn,
+                    crate::notices::Level::Error,
                     "screen",
-                    &format!("Tela “{}” abriu na versão web", cfg.name),
-                    &format!("O telão nativo não abriu: {e}"),
+                    &format!("Tela “{}” não abriu", cfg.name),
+                    &format!("A placa de vídeo não conseguiu desenhar o telão: {e}"),
                     true,
                 );
+                return Err(format!("O telão não abriu: {e}"));
             }
         }
     }

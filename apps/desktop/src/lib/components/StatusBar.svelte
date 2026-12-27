@@ -77,7 +77,7 @@
     else if (music) live.send({ type: "media_mute", muted: !st.audio_playback.muted, audio: true });
     else onsettings("media");
   }
-  // Sem libmpv o vídeo do telão vai pela versão web e o som pela interface.
+  // Sem libmpv o vídeo fica parado no telão e o som sai pela interface.
   const noMpv = $derived(inTauri && sound.checked && !sound.available);
 
   // Celulares (controle remoto) conectados.
@@ -122,7 +122,7 @@
     <span class="sb-txt">{muted ? "Mudo" : device}</span>
   </button>
   {#if noMpv}
-    <span class="sb-it sb-warn" title="A biblioteca de vídeo (libmpv) não veio junto: o telão usa a versão web e o som sai pela interface.">
+    <span class="sb-it sb-warn" title="A biblioteca de vídeo (libmpv) não veio junto: os vídeos ficam parados no telão e o som sai pela interface.">
       <Icon name="alert" size={15} /> Sem libmpv
     </span>
   {/if}

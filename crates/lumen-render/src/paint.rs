@@ -2,7 +2,10 @@
 //! já na escala física da tela. Usado para as camadas que mudam pouco:
 //! texto do slide, aviso, logo, relógio e interativos.
 
-use tiny_skia::{Color, FillRule, GradientStop, LinearGradient, Paint, PathBuilder, Pixmap, Point, RadialGradient, Rect, SpreadMode, Transform};
+use tiny_skia::{
+    Color, FillRule, GradientStop, LineCap, LineJoin, LinearGradient, Mask, Paint, PathBuilder, Pixmap, Point, RadialGradient, Rect, SpreadMode,
+    Stroke, Transform,
+};
 
 use crate::text::{fonts, pre_line, Laid, Style};
 use crate::{H, W};
@@ -41,6 +44,56 @@ impl Canvas {
         let w = ((W as f32 * s).round() as u32).max(1);
         let h = ((H as f32 * s).round() as u32).max(1);
         Self { pm: Pixmap::new(w, h).expect("tamanho válido"), s }
+    }
+
+    /// Imagem transparente de `w`×`h` px do quadro na escala `s` (uma camada da cena).
+    pub fn sized(w: f32, h: f32, s: f32) -> Self {
+        let pw = ((w * s).round() as u32).max(1);
+        let ph = ((h * s).round() as u32).max(1);
+        Self { pm: Pixmap::new(pw, ph).expect("tamanho válido"), s }
+    }
+
+    /// Retângulo só dentro do retângulo arredondado `clip` (a borda esquerda da legenda).
+    pub fn rect_in_rrect(&mut self, r: [f32; 4], clip: [f32; 4], radius: f32, c: [u8; 4]) {
+        let (Some(path), Some(mut mask)) = (Self::rrect_path(clip[0], clip[1], clip[2], clip[3], radius), Mask::new(self.pm.width(), self.pm.height())) else {
+            return;
+        };
+        let tf = self.tf();
+        mask.fill_path(&path, FillRule::Winding, true, tf);
+        if let Some(rect) = Rect::from_xywh(r[0], r[1], r[2], r[3]) {
+            let mut p = Paint::default();
+            p.set_color(color(c));
+            p.anti_alias = true;
+            self.pm.fill_rect(rect, &p, tf, Some(&mask));
+        }
+    }
+
+    /// O ícone "camera" do `Icon.svelte` (traço 2 num quadrado de 24) em `size` px.
+    pub fn camera_icon(&mut self, x: f32, y: f32, size: f32, c: [u8; 4]) {
+        let k = 1.104_569_5; // quarto de círculo de raio 2
+        let mut pb = PathBuilder::new();
+        pb.move_to(23.0, 19.0);
+        pb.cubic_to(23.0, 19.0 + k, 21.0 + k, 21.0, 21.0, 21.0);
+        pb.line_to(3.0, 21.0);
+        pb.cubic_to(3.0 - k, 21.0, 1.0, 19.0 + k, 1.0, 19.0);
+        pb.line_to(1.0, 8.0);
+        pb.cubic_to(1.0, 8.0 - k, 3.0 - k, 6.0, 3.0, 6.0);
+        pb.line_to(7.0, 6.0);
+        pb.line_to(9.0, 3.0);
+        pb.line_to(15.0, 3.0);
+        pb.line_to(17.0, 6.0);
+        pb.line_to(21.0, 6.0);
+        pb.cubic_to(21.0 + k, 6.0, 23.0, 8.0 - k, 23.0, 8.0);
+        pb.close();
+        pb.push_circle(12.0, 13.0, 4.0);
+        let Some(path) = pb.finish() else { return };
+        let mut p = Paint::default();
+        p.set_color(color(c));
+        p.anti_alias = true;
+        let st = Stroke { width: 2.0, line_cap: LineCap::Round, line_join: LineJoin::Round, ..Default::default() };
+        let u = size / 24.0 * self.s;
+        let tf = Transform::from_row(u, 0.0, 0.0, u, x * self.s, y * self.s);
+        self.pm.stroke_path(&path, &p, &st, tf, None);
     }
 
     fn tf(&self) -> Transform {

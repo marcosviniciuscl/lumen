@@ -2667,6 +2667,8 @@ dependencies = [
  "tiny-skia 0.12.0",
  "tracing",
  "wgpu",
+ "zune-core",
+ "zune-jpeg",
 ]
 
 [[package]]

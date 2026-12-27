@@ -2,6 +2,32 @@
 
 Leia antes o `AGENTS.md` (regras, estrutura, comandos).
 
+## Cenas no telão nativo, sem versão web (27/12/2026)
+
+Pedido do usuário para a virada do ano: um telão só (dentro e fora da igreja), com cenas, e **nada
+de versão web no telão, nem como reserva**. Feito:
+
+- O telão de apresentação, com ou sem cenas, é sempre o nativo (`output/scene.rs` repete o
+  `SceneRender`). A opção "Telão HDMI nativo" saiu das Configurações e do assistente; o
+  `LUMEN_RENDER=web` também. Retornos e telas pela rede continuam na versão web.
+- Placa de vídeo que não abre: tenta todas as APIs (OpenGL incluído) e depois o desenho pelo
+  processador, com aviso no sino. Sem nada: "Tela X não abriu" (não abre a versão web).
+- Câmeras do telão: planos YUV do JPEG e a cor convertida na placa (medido: 1,3 ms por quadro
+  720p contra 2,7 ms antes, só a decodificação).
+- Testes novos em `crates/lumen-render/tests/render.rs` (`scene_*`): câmera ao lado da projeção,
+  espelho, corte, cantos, sombra, contorno, nome, câmera desligada, legenda, logo no canto, tela
+  preta, troca de cena e "Só projeção" igual ao telão sem cenas.
+
+**Falta conferir no telão de verdade (o usuário testa):**
+
+- Cada cena dele (Pastor, Pastor + projeção, Só projeção, Projeção no canto, Câmera 2, Louvor,
+  Logo) comparando o telão com o monitor Ao vivo e a tela Cenas.
+- Trocar de cena pelo celular e pelas automações (Bíblia, música, vídeo): o fade e as animações
+  de entrada das camadas.
+- Vídeo tocando com a cena "Pastor" (só câmera): o som continua.
+- Celular como câmera (o JPEG dele) e a webcam juntos numa cena.
+- Uso do processador na barra de status com câmera + projeção (comparar com a versão web de antes).
+
 ## Correções da simulação de reunião (0.2.4, 24/12/2026)
 
 O usuário pediu uma reunião simulada na 0.2.3 instalada (cenas, câmera, Bíblia, músicas, vídeo,

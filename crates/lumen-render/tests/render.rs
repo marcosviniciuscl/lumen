@@ -445,3 +445,216 @@ fn quiz_lobby_and_auto_countdown() {
     let c = px(&img, 960, 885, 490);
     assert!(c[0] > 230 && (150..210).contains(&c[1]) && c[2] < 110, "contagem dourada: {c:?}");
 }
+
+// ---------- Cenas ----------
+
+use lumen_core::scenes::{Bus, Crop, Enter, Fit, Layer as SceneLayer, LayerKind, SceneDef, Strength};
+
+/// Uma câmera que manda sempre o mesmo JPEG: metade esquerda vermelha, direita azul.
+struct TwoColors(Vec<u8>);
+impl lumen_render::FrameSource for TwoColors {
+    fn poll(&mut self) -> Option<Vec<u8>> {
+        Some(self.0.clone())
+    }
+}
+
+fn two_colors_jpeg() -> Vec<u8> {
+    let img = image::RgbImage::from_fn(320, 180, |x, _| if x < 160 { image::Rgb([220, 30, 30]) } else { image::Rgb([30, 40, 220]) });
+    let mut out = vec![];
+    image::codecs::jpeg::JpegEncoder::new_with_quality(&mut out, 92).encode_image(&img).unwrap();
+    out
+}
+
+fn scene_layer(id: &str, kind: LayerKind, x: f32, y: f32, w: f32, h: f32) -> SceneLayer {
+    SceneLayer {
+        id: id.into(),
+        kind,
+        x,
+        y,
+        w,
+        h,
+        visible: true,
+        fit: Fit::Fill,
+        radius: 0,
+        border: Strength::None,
+        shadow: Strength::None,
+        mirror: false,
+        enter: Enter::None,
+        enter_ms: 400,
+        crop: Crop::default(),
+    }
+}
+
+/// Telão que segue as cenas, com a câmera "cel" ligada na vaga 1.
+fn scene_output(g: Arc<Gpu>, layers: Vec<SceneLayer>) -> (Output, LiveState) {
+    let cfg = lumen_core::stage::OutputConfig { scenes: true, ..Default::default() };
+    let jpeg = two_colors_jpeg();
+    let cams: lumen_render::CameraOpener = Box::new(move |id: &str| {
+        (id == "cel").then(|| Box::new(TwoColors(jpeg.clone())) as Box<dyn lumen_render::FrameSource>)
+    });
+    let mut o = Output::new(g, Settings { cfg, church: "Igreja Esperança".into(), ..Settings::default() }, cams);
+    o.resize(960, 540);
+    let mut st = state();
+    st.cameras = vec![lumen_core::model::Camera { id: "cel".into(), name: "Celular".into() }];
+    st.scene_set.slots = vec![Some("cel".into()), None, None];
+    st.scene_set.scenes = vec![SceneDef { id: "a".into(), name: "A".into(), layers, auto: vec![], template: None }];
+    st.buses = vec![Bus { output: "main".into(), program: "a".into(), preview: "a".into(), transition_ms: 0, last_ms: 0 }];
+    (o, st)
+}
+
+fn near(c: [u8; 4], want: [u8; 3], tol: i32) -> bool {
+    (0..3).all(|i| (c[i] as i32 - want[i] as i32).abs() <= tol)
+}
+
+/// Câmera à esquerda e a projeção à direita; a câmera chega em YUV e vira RGB na placa.
+#[test]
+fn scene_camera_beside_projection() {
+    let Some(g) = gpu() else { return };
+    let cam = scene_layer("cam", LayerKind::Camera { slot: 0, source: None }, 0.0, 0.0, 50.0, 100.0);
+    let proj = scene_layer("proj", LayerKind::Projection, 50.0, 25.0, 50.0, 50.0);
+    let (mut o, st) = scene_output(g, vec![cam, proj]);
+    o.set_state(st);
+    let img = o.render_rgba();
+    save("cena-camera-projecao", &img, 960, 540);
+    // A câmera cobre a caixa (16:9 numa caixa alta: corta os lados, fica o meio).
+    assert!(near(px(&img, 960, 100, 270), [220, 30, 30], 30), "vermelho à esquerda do meio: {:?}", px(&img, 960, 100, 270));
+    assert!(near(px(&img, 960, 380, 270), [30, 40, 220], 30), "azul à direita do meio: {:?}", px(&img, 960, 380, 270));
+    // Acima da caixa da projeção: nada (preto).
+    assert!(near(px(&img, 960, 720, 60), [0, 0, 0], 3), "fora das camadas: {:?}", px(&img, 960, 720, 60));
+    // Dentro da caixa da projeção (x 480..960, y 135..405): a letra, branca.
+    let white = (135..405).flat_map(|y| (480..960).map(move |x| (x, y))).filter(|&(x, y)| px(&img, 960, x, y)[0] > 220).count();
+    assert!(white > 300, "letra na caixa da projeção: {white}");
+    // Fora da caixa, à direita, embaixo: preto.
+    assert!(near(px(&img, 960, 720, 480), [0, 0, 0], 3), "embaixo da projeção: {:?}", px(&img, 960, 720, 480));
+}
+
+#[test]
+fn scene_camera_mirror_and_crop() {
+    let Some(g) = gpu() else { return };
+    // Espelhada: o azul vai para a esquerda.
+    let mut cam = scene_layer("cam", LayerKind::Camera { slot: 0, source: None }, 0.0, 0.0, 100.0, 100.0);
+    cam.mirror = true;
+    let (mut o, st) = scene_output(g.clone(), vec![cam.clone()]);
+    o.set_state(st);
+    let img = o.render_rgba();
+    assert!(near(px(&img, 960, 100, 270), [30, 40, 220], 30), "espelho: {:?}", px(&img, 960, 100, 270));
+    // Corte de 50% à esquerda (sem espelho): só a metade azul, esticada na caixa.
+    cam.mirror = false;
+    cam.crop = Crop { left: 50.0, top: 0.0, right: 0.0, bottom: 0.0 };
+    let (mut o, st) = scene_output(g, vec![cam]);
+    o.set_state(st);
+    let img = o.render_rgba();
+    save("cena-corte", &img, 960, 540);
+    assert!(near(px(&img, 960, 40, 270), [30, 40, 220], 30), "corte: {:?}", px(&img, 960, 40, 270));
+}
+
+/// Cantos arredondados recortam a camada; a sombra escurece embaixo dela.
+#[test]
+fn scene_rounded_corners_and_shadow() {
+    let Some(g) = gpu() else { return };
+    let mut cam = scene_layer("cam", LayerKind::Camera { slot: 0, source: None }, 25.0, 25.0, 50.0, 50.0);
+    cam.radius = 60;
+    cam.shadow = Strength::Strong;
+    cam.border = Strength::Strong;
+    let back = scene_layer("bg", LayerKind::Projection, 0.0, 0.0, 100.0, 100.0);
+    let (mut o, mut st) = scene_output(g, vec![back, cam]);
+    st.wallpaper = Background::Color { color: "#808080".into() };
+    st.live_slide = None;
+    o.set_state(st);
+    let img = o.render_rgba();
+    save("cena-cantos", &img, 960, 540);
+    // Caixa: x 240..720, y 135..405 (metade da escala). Raio 60 → 30 px aqui.
+    // Bem no canto: fora da curva, o cinza de trás (e a sombra/contorno por cima).
+    let corner = px(&img, 960, 243, 138);
+    assert!(!near(corner, [220, 30, 30], 60), "canto recortado: {corner:?}");
+    // Dentro, perto do canto mas já na curva: a câmera.
+    assert!(near(px(&img, 960, 270, 165), [220, 30, 30], 40), "dentro: {:?}", px(&img, 960, 270, 165));
+    // Embaixo da caixa: sombra (mais escuro que o cinza longe dela).
+    let below = px(&img, 960, 480, 420);
+    let far = px(&img, 960, 480, 525);
+    assert!(below[0] + 15 < far[0], "sombra: {below:?} × {far:?}");
+    // Contorno branco logo fora da borda esquerda.
+    assert!(px(&img, 960, 238, 270)[0] > 170, "contorno: {:?}", px(&img, 960, 238, 270));
+}
+
+/// Cena sem projeção: o texto no ar não aparece; tela preta apaga tudo; a camada de
+/// nome mostra o pregador e a câmera desligada mostra o aviso.
+#[test]
+fn scene_without_projection_black_and_name() {
+    let Some(g) = gpu() else { return };
+    let cam = scene_layer("cam", LayerKind::Camera { slot: 1, source: None }, 0.0, 0.0, 100.0, 100.0);
+    let name = scene_layer("nome", LayerKind::Name, 5.0, 80.0, 40.0, 10.0);
+    let (mut o, mut st) = scene_output(g, vec![cam, name]);
+    st.scene_set.speaker = "Pr. João Silva".into();
+    o.set_state(st.clone());
+    let img = o.render_rgba();
+    save("cena-sem-camera", &img, 960, 540);
+    // Vaga 2 sem câmera: o degradê marrom do aviso, não a câmera.
+    let c = px(&img, 960, 20, 20);
+    assert!(c[0] > c[2] && c[0] > 15, "aviso de sem câmera: {c:?}");
+    // Nome: borda roxa à esquerda e letra branca.
+    // Caixa do nome: x 96 px do quadro = 48 aqui; borda de 14 = 7 aqui.
+    assert!(near(px(&img, 960, 51, 459), [0x7c, 0x5c, 0xff], 25), "borda do nome: {:?}", px(&img, 960, 51, 459));
+    let white = (440..480).flat_map(|y| (130..400).map(move |x| (x, y))).filter(|&(x, y)| px(&img, 960, x, y)[0] > 220).count();
+    assert!(white > 100, "nome escrito: {white}");
+    st.mode = OutputMode::Black;
+    o.set_state(st);
+    let img = o.render_rgba();
+    assert!(img.chunks(4).all(|p| p[0] < 3 && p[1] < 3 && p[2] < 3), "tela preta");
+}
+
+/// Trocar de cena (corte seco) mostra a nova; "Só projeção" fica igual ao telão sem cenas.
+#[test]
+fn scene_switch_and_plain_projection() {
+    let Some(g) = gpu() else { return };
+    let cam = scene_layer("cam", LayerKind::Camera { slot: 0, source: None }, 0.0, 0.0, 100.0, 100.0);
+    let (mut o, mut st) = scene_output(g.clone(), vec![cam]);
+    st.scene_set.scenes.push(SceneDef {
+        id: "b".into(),
+        name: "B".into(),
+        layers: vec![scene_layer("proj", LayerKind::Projection, 0.0, 0.0, 100.0, 100.0)],
+        auto: vec![],
+        template: None,
+    });
+    o.set_state(st.clone());
+    let img = o.render_rgba();
+    assert!(near(px(&img, 960, 100, 270), [220, 30, 30], 30), "cena A: câmera");
+    st.buses[0].program = "b".into();
+    o.set_state(st.clone());
+    let scene = o.render_rgba();
+    // Igual ao telão sem cenas.
+    let mut plain = output(g);
+    plain.set_state(st);
+    let direct = plain.render_rgba();
+    let diff = scene.iter().zip(&direct).filter(|(a, b)| (**a as i32 - **b as i32).abs() > 2).count();
+    assert!(diff < 50, "só projeção igual à projeção: {diff} diferentes");
+}
+
+/// Legenda (lower third) com a referência e o texto; logo pequeno no canto.
+#[test]
+fn scene_caption_and_corner_logo() {
+    let Some(g) = gpu() else { return };
+    let cam = scene_layer("cam", LayerKind::Camera { slot: 0, source: None }, 0.0, 0.0, 100.0, 100.0);
+    let mut cap = scene_layer("leg", LayerKind::Caption, 10.0, 72.0, 80.0, 20.0);
+    cap.enter = Enter::SlideUp;
+    let logo = scene_layer("logo", LayerKind::Logo, 78.0, 4.0, 18.0, 8.0);
+    let (mut o, mut st) = scene_output(g, vec![cam, cap, logo]);
+    st.live_slide = Some(Slide {
+        footer: Some("João 3:16 · ARC".into()),
+        footer_kind: lumen_core::model::FooterKind::Reference,
+        ..Slide::new("3:16", "Porque Deus amou o mundo de tal maneira que deu o seu Filho unigênito, para que todo aquele que nele crê não pereça, mas tenha a vida eterna. E mais um pedaço para passar de três linhas na faixa.")
+    });
+    o.set_state(st);
+    let img = o.render_rgba();
+    save("cena-legenda", &img, 960, 540);
+    // Faixa: x 192..1728, y 778..994 do quadro → 96..864, 389..497 aqui. Borda roxa à esquerda.
+    assert!(near(px(&img, 960, 98, 440), [0x7c, 0x5c, 0xff], 30), "borda da legenda: {:?}", px(&img, 960, 98, 440));
+    // Fundo escuro na faixa, por cima da câmera vermelha.
+    let bg = px(&img, 960, 850, 400);
+    assert!(bg[0] < 80, "fundo da faixa: {bg:?}");
+    let white = (389..497).flat_map(|y| (120..860).map(move |x| (x, y))).filter(|&(x, y)| px(&img, 960, x, y)[0] > 220).count();
+    assert!(white > 400, "texto da legenda: {white}");
+    // Logo no canto: letra branca em cima à direita.
+    let logo_px = (20..45).flat_map(|y| (750..920).map(move |x| (x, y))).filter(|&(x, y)| px(&img, 960, x, y)[1] > 200).count();
+    assert!(logo_px > 30, "nome da igreja no canto: {logo_px}");
+}

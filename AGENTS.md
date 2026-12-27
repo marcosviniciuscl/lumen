@@ -271,15 +271,33 @@ scripts/versao.sh       Muda a versão em todos os arquivos (`correcao`, `novida
   diálogos com o `popover`), nunca `<select>`. Atalhos globais devem ignorar teclas vindas de
   `[role=combobox]`, como já fazem `Operator.svelte` (`typing()`), `ScenesView` e `SceneEditor`.
 - Desenho das saídas:
-  - **telão de apresentação em HDMI:** renderizador nativo (`src-tauri/src/native.rs` +
-    `crates/lumen-render`), se `perf.native_render` (padrão ligado), houver placa de vídeo e libmpv.
-    Senão, e para retornos, cenas, fundo transparente e telas pela rede, a versão web abaixo;
-  - `LiveOutput` desenha cada saída na versão web;
+  - **telão de apresentação (com ou sem cenas):** sempre o renderizador nativo
+    (`src-tauri/src/native.rs` + `crates/lumen-render`), **nunca a versão web, nem como reserva**
+    (pedido do usuário). Placa de vídeo: a API de Desempenho (padrão Vulkan/DirectX 12/Metal),
+    depois todas (OpenGL) e por fim o desenho pelo processador (lavapipe, llvmpipe, WARP), com
+    aviso no sino (`native::open_gpu`). Não abriu de jeito nenhum: aviso "Tela X não abriu" e nada
+    de janela. Sem libmpv abre assim mesmo (vídeo parado). A opção "Telão HDMI nativo" saiu;
+  - retornos (pregador, técnico) e telas pela rede usam a versão web: `LiveOutput` desenha cada
+    saída;
   - **ordem das camadas:** papel de parede e logo embaixo; mídia, texto e interativo na ordem de
     `LiveState.stack` (`SlideView` com `z-index`; `output.rs` monta os grupos e `stacked` os junta);
     relógio por cima. Texto ganha o véu escuro só se houver algo embaixo dele;
-  - com `cfg.scenes`, usa `SceneRender` sobre o programa do bus;
+  - com `cfg.scenes`, usa `SceneRender` sobre o programa do bus (na interface: o monitor Ao
+    vivo, a tela Cenas e as telas pela rede);
   - sem cenas, usa `SlideView` + `InteractiveScreen`.
+  - **Cenas no telão nativo** (`crates/lumen-render/src/output/scene.rs`): as camadas do
+    `SceneRender` com as mesmas medidas (câmeras com corte, espelho e enquadramento; projeção na
+    caixa; legenda; nome; logo; fundo; cantos arredondados, contorno e sombra do `box-shadow`;
+    animação de entrada; fade entre cenas por cima da anterior, como o `LiveOutput`). A camada
+    Projeção é a projeção inteira (`Output::projection`) desenhada numa textura; a projeção roda
+    sempre, então o vídeo continua tocando (e o som) numa cena só de câmera. "Só projeção" sem
+    efeito vai direto, igual ao telão sem cenas. Tela preta: nada; F2/F3: a projeção toma o telão.
+    Dentro da cena a projeção não tem margem de segurança (como o `SceneRender`).
+  - **Câmeras no telão nativo:** o JPEG vira os planos YUV no processador (`zune-jpeg`, sem
+    converter a cor: metade do trabalho) e a cor vira RGB na placa (`gpu::YuvTex`,
+    `Gpu::yuv_to_rgba`), como no OBS. Várias câmeras ao mesmo tempo (`Output::camera`), fechadas
+    quando saem do ar. Imagem muito reduzida (projeção num canto) junta até 4×4 amostras por pixel
+    no shader, para não serrilhar.
   - **Fundo próprio** (Bíblia no ar, `slide.footer_kind === "reference"`, ou música/texto com
     `text_background_on`): o fundo dele entra no lugar do papel de parede, da mídia, da câmera e do
     interativo embaixo (`SlideView.svelte` `ownBg` e `output.rs` `own_bg`). Mídia por cima do
@@ -291,7 +309,8 @@ scripts/versao.sh       Muda a versão em todos os arquivos (`correcao`, `novida
     em `src/lib/onair.ts`). Com o telão aberto seguindo as cenas, o monitor Ao vivo da direita
     mostra a cena no ar como o telão (`sceneOutput`), não só a projeção.
   - **As duas versões têm que ficar iguais:** `crates/lumen-render/src/output.rs` repete as medidas
-    de `SlideView` e `InteractiveScreen` no quadro 1920×1080. Mudou o visual de um, mude o outro.
+    de `SlideView` e `InteractiveScreen`, e `output/scene.rs` as do `SceneRender`, no quadro
+    1920×1080. Mudou o visual de um, mude o outro.
 - `src-tauri/src`:
   - `main.rs`: comandos e janelas; fechar a janela sai do programa ou esconde na bandeja
     (`general.close_to_tray`, só se o ícone tem onde aparecer);
@@ -316,7 +335,7 @@ scripts/versao.sh       Muda a versão em todos os arquivos (`correcao`, `novida
     tela pela rede): avisa uma vez e só avisa a saída se não voltar em 20 s; o vai e vem de novo em
     até 10 min vai só para o sino, sem o balão (`Presence::arrive`/`leave`). Hoje avisam: celular
     que conecta, sai, pareia ou erra o PIN (`lumen_server::NetEvent`, pelo `Config::on_event`),
-    tela pela rede, mídia e apresentação vindas do celular, telão que abriu na versão web, os erros que a
+    tela pela rede, mídia e apresentação vindas do celular, telão que não abriu ou abriu sem a placa de vídeo, os erros que a
     interface mostra (`live.showError`) e os recados do launcher. Evento novo importante: chame
     `notices::add` (Rust) ou `notices.record` (interface);
   - `launch.rs`, `launcher_link.rs` e `bin/lumen-launcher/` (`main.rs` vigia, `install.rs`
@@ -459,7 +478,8 @@ scripts/versao.sh       Muda a versão em todos os arquivos (`correcao`, `novida
     o Web MIDI;
   - `native.rs`: telões nativos. Uma thread do winit para todas as janelas (só pode haver um
     `EventLoop` por processo) e uma thread de desenho por telão, no ritmo da tela. Esc ou duplo
-    clique fecham; se o nativo falhar, `screens::show` abre a versão web.
+    clique fecham; se a placa de vídeo não abrir de jeito nenhum, `screens::show` avisa e não
+    abre nada (nunca a versão web).
 - `modules.svelte.ts`: módulos ligáveis na tela Plugins (desligado = some do menu).
 - Configurações:
   - `src/lib/settings.ts`: padrões (`DEFAULT_*`), `normalizeGeneral` (completa configurações antigas),
@@ -591,7 +611,7 @@ publicada. Os pacotes não passam pelos artefatos do Actions, que cobram espaço
 cobra); só a execução à mão, sem tag, guarda os pacotes nos artefatos, por 3 dias.
 
 Variáveis úteis no app: `LUMEN_OPEN_SCREENS=main,retorno` abre telas ao iniciar (com um monitor só,
-nada abre sozinho); `LUMEN_RENDER=web` força a versão web; `LUMEN_LIBMPV=/caminho` escolhe a libmpv;
+nada abre sozinho); `WGPU_BACKEND=gl` força a API gráfica do telão; `LUMEN_LIBMPV=/caminho` escolhe a libmpv;
 `XDG_DATA_HOME=pasta` usa outro banco (testes sem mexer nos dados de verdade);
 `LUMEN_ELECTRON=/caminho/electron` escolhe o Electron do navegador embutido (com o app em
 `resources/app`).
@@ -663,7 +683,7 @@ dependências, HTTP na rede local, um recurso sem uso). Não crie avisos novos.
   avisa que falta; PDF funciona.
 - **libmpv:** vídeo no telão nativo e o som (música, e o som do vídeo sem telão: `sound.rs`). Vem dentro do AppImage (`usr/lib`) e do instalador do Windows
   (`libmpv-2.dll` junto do .exe). Ordem de busca em `crates/lumen-render/src/mpv.rs`.
-  Sem ela, o telão usa a versão web. É GPL: os pacotes que a levam seguem a GPL (o código é MIT).
+  Sem ela, os vídeos aparecem parados no telão. É GPL: os pacotes que a levam seguem a GPL (o código é MIT).
 - **GStreamer** (`gstreamer1.0-plugins-good`, `-bad`, `-libav`): vídeo na WebView no Linux (versão web
   dos telões). Os plugins vão dentro do AppImage.
 - **Electron** (navegador embutido): vem dentro dos pacotes (`scripts/vendor-electron.sh`, que o
@@ -828,8 +848,7 @@ Abra o PNG correspondente antes de mexer numa tela.
   (commit "Tira o aviso do telão"). Estados antigos com `alert` continuam abrindo (o campo é
   ignorado). O "alerta discreto" ao pregador (`StageMessage`) é outra coisa e ficou.
 - Plugins de terceiros (WASM/JS). A aba Desenvolver mostra só a proposta da API.
-- Renderizador nativo para retorno do pregador, retorno técnico, cenas e fundo transparente (usam a
-  versão web).
+- Renderizador nativo para retorno do pregador e retorno técnico (usam a versão web).
 - NDI e Chromecast.
 - Chroma key e desfoque de fundo nas cenas; medidores de áudio das fontes.
 - Captura de tela no Wayland (aparece um aviso); som do navegador embutido no aparelho escolhido

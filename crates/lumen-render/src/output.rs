@@ -8,6 +8,13 @@
 //!   o último colocado no ar fica por cima. Texto por cima de algo ganha véu.
 //!   relógio
 //!   dica "Fechar telão" quando o mouse mexe
+//!
+//! Na saída que segue as cenas, isso tudo é a camada "Projeção" da cena no ar
+//! (desenhada numa textura e encaixada na caixa dela), e as outras camadas
+//! (câmeras, legenda, nome, logo, fundo) vêm de `scene.rs`, iguais ao
+//! `SceneRender` da interface web.
+
+mod scene;
 
 use std::collections::HashMap;
 use std::path::{Path, PathBuf};
@@ -21,7 +28,7 @@ use lumen_core::style::{TextAlign, TextPosition, TextStyle};
 use lumen_core::MediaKind;
 use lumen_core::stage::{OutputConfig, OutputLayers};
 
-use crate::gpu::{fit, Compositor, Draw, Fill, Gpu, Tex};
+use crate::gpu::{fit, Compositor, Draw, Fill, Gpu, Plane, Tex, YuvTex};
 use crate::mpv::{self, Player, PlayerOptions};
 use crate::paint::{hex, rgba, Canvas};
 use crate::text::{Shadow, Style};
@@ -330,9 +337,55 @@ impl Video {
 // ---------- Câmera ----------
 
 struct Cam {
-    id: String,
     src: Box<dyn FrameSource>,
+    yuv: Option<YuvTex>,
     tex: Option<Arc<Tex>>,
+    /// Apareceu neste quadro (senão fecha no fim dele).
+    used: bool,
+}
+
+/// Quadro de câmera decodificado.
+enum CamFrame {
+    /// Os três planos do JPEG (Y, Cb, Cr): a cor vira RGB na placa de vídeo.
+    Yuv { w: u32, h: u32, planes: Vec<(u32, u32, usize, Vec<u8>)> },
+    /// Outro formato (cinza, CMYK): já em RGBA.
+    Rgba { w: u32, h: u32, data: Vec<u8> },
+}
+
+/// Decodifica um quadro de câmera. Como no OBS: o processador só tira os planos do JPEG,
+/// sem converter a cor (metade do trabalho de antes).
+fn decode_camera(jpeg: &[u8]) -> Option<CamFrame> {
+    use zune_core::bytestream::ZCursor;
+    use zune_core::colorspace::ColorSpace;
+    let mut d = zune_jpeg::JpegDecoder::new(ZCursor::new(jpeg));
+    if d.decode_headers().is_ok() && d.input_colorspace() == Some(ColorSpace::YCbCr) {
+        let mut raw = d.raw_output();
+        if let (Some(layout), Some(3)) = (raw.layout(), raw.num_components()) {
+            let mut bufs: Vec<Vec<u8>> = (0..3).map(|i| vec![0; layout[i].byte_size]).collect();
+            let ok = {
+                let mut planes: Vec<&mut [u8]> = bufs.iter_mut().map(Vec::as_mut_slice).collect();
+                raw.decode_into_planes(&mut planes).is_ok()
+            };
+            if ok && layout[0].width > 0 && layout[0].height > 0 {
+                let planes = bufs
+                    .into_iter()
+                    .enumerate()
+                    .map(|(i, b)| (layout[i].width as u32, layout[i].height as u32, layout[i].stride, b))
+                    .collect();
+                return Some(CamFrame::Yuv { w: layout[0].width as u32, h: layout[0].height as u32, planes });
+            }
+        }
+    }
+    let img = image::load_from_memory(jpeg).ok()?.to_rgba8();
+    Some(CamFrame::Rgba { w: img.width(), h: img.height(), data: img.into_raw() })
+}
+
+fn sooner(w: Wake, cur: &mut Wake) {
+    *cur = match (*cur, w) {
+        (Wake::Now, _) | (_, Wake::Now) => Wake::Now,
+        (Wake::In(a), Wake::In(b)) => Wake::In(a.min(b)),
+        (Wake::Idle, x) | (x, Wake::Idle) => x,
+    };
 }
 
 // ---------- O telão ----------
@@ -351,7 +404,12 @@ pub struct Output {
     bg_video: Option<Video>,
     /// O player não abriu: espera antes de tentar de novo.
     video_failed: Option<Instant>,
-    cam: Option<Cam>,
+    /// Câmeras abertas (a da projeção e as das cenas), pelo id.
+    cams_live: HashMap<String, Cam>,
+    /// Cenas (saída que segue as cenas): ver `scene.rs`.
+    scene: scene::SceneState,
+    /// Este quadro é de uma cena (a projeção fica sem margem de segurança).
+    scene_mode: bool,
     /// Texturas das camadas desenhadas na CPU, por conteúdo.
     layers: HashMap<String, Arc<Tex>>,
     /// Textura de cada mídia que está na tela (para o fade de saída).
@@ -389,7 +447,9 @@ impl Output {
             video: None,
             bg_video: None,
             video_failed: None,
-            cam: None,
+            cams_live: HashMap::new(),
+            scene: Default::default(),
+            scene_mode: false,
             layers: HashMap::new(),
             media_tex: HashMap::new(),
             f_cam: Fader::default(),
@@ -467,24 +527,97 @@ impl Output {
         self.comp.render_to_rgba(w, h, &draws)
     }
 
-    /// Monta as camadas de agora.
+    /// Monta as camadas de agora: a projeção ou, na saída que segue as cenas, a cena no ar.
     pub fn frame(&mut self) -> (Vec<Draw>, Wake) {
-        let gpu = self.comp.gpu().clone();
         let now = Instant::now();
         let now_ms = lumen_core::engine::now_ms();
+        let Some(st) = self.st.clone() else {
+            return (vec![], Wake::Idle);
+        };
+        for c in self.cams_live.values_mut() {
+            c.used = false;
+        }
+        let bus = self.set.cfg.scenes.then(|| scene::bus_of(&st, &self.set.cfg.id));
+        self.scene_mode = bus.is_some();
+        // A projeção roda sempre, mesmo fora da cena no ar: o vídeo continua tocando (e o som).
+        let (proj, mut wake) = self.projection(&st, now, now_ms);
+        let mut draws = match &bus {
+            Some(bus) => self.scene_draws(&st, bus, proj, now, &mut wake),
+            None => proj,
+        };
+
+        // ----- dica para fechar -----
+        if self.hint_visible() {
+            let cfg = &self.set.cfg;
+            let name = if cfg.name.is_empty() { "telão".to_string() } else { cfg.name.clone() };
+            self.cpu_layer(Cpu::Hint(name), 1.0, &mut draws);
+            sooner(Wake::In(self.hint_until.unwrap().saturating_duration_since(now) + Duration::from_millis(20)), &mut wake);
+        }
+        self.cams_live.retain(|_, c| c.used);
+        (draws, wake)
+    }
+
+    /// A câmera `id` com o quadro mais novo (abre se preciso).
+    fn camera(&mut self, id: &str) -> Option<Arc<Tex>> {
+        if !self.cams_live.contains_key(id) {
+            let src = (self.cams)(id)?;
+            self.cams_live.insert(id.to_string(), Cam { src, yuv: None, tex: None, used: true });
+        }
+        let gpu = self.comp.gpu().clone();
+        let c = self.cams_live.get_mut(id)?;
+        c.used = true;
+        if let Some(jpeg) = c.src.poll() {
+            let target = |c: &mut Cam, w: u32, h: u32| match &c.tex {
+                Some(t) if t.w == w && t.h == h => t.clone(),
+                _ => Arc::new(Tex::new(&gpu, w, h)),
+            };
+            match decode_camera(&jpeg) {
+                Some(CamFrame::Yuv { w, h, planes }) => {
+                    let sizes = [(planes[0].0, planes[0].1), (planes[1].0, planes[1].1), (planes[2].0, planes[2].1)];
+                    if c.yuv.as_ref().is_none_or(|y| y.sizes() != sizes) {
+                        c.yuv = Some(YuvTex::new(&gpu, sizes));
+                    }
+                    let p = |i: usize| Plane { w: planes[i].0, h: planes[i].1, stride: planes[i].2, data: &planes[i].3 };
+                    let yuv = c.yuv.as_ref().unwrap();
+                    yuv.upload(&gpu, &[p(0), p(1), p(2)]);
+                    let t = target(c, w, h);
+                    gpu.yuv_to_rgba(c.yuv.as_ref().unwrap(), &t);
+                    c.tex = Some(t);
+                }
+                Some(CamFrame::Rgba { w, h, data }) => {
+                    let t = target(c, w, h);
+                    t.upload(&gpu, &data, w as usize * 4);
+                    c.tex = Some(t);
+                }
+                None => {}
+            }
+        }
+        c.tex.clone()
+    }
+
+    /// O último quadro de uma câmera já aberta, sem pedir outro (a que está saindo no fade).
+    fn camera_last(&mut self, id: &str) -> Option<Arc<Tex>> {
+        let c = self.cams_live.get_mut(id)?;
+        c.used = true;
+        c.tex.clone()
+    }
+
+    /// Margem de segurança: dentro de uma cena, nenhuma (como o `SceneRender`).
+    fn safe_margin(&self) -> f32 {
+        if self.scene_mode {
+            0.0
+        } else {
+            self.set.cfg.safe_margin as f32
+        }
+    }
+
+    /// O que o telão projeta (a projeção; numa cena, a camada "Projeção").
+    fn projection(&mut self, st: &Arc<LiveState>, now: Instant, now_ms: u64) -> (Vec<Draw>, Wake) {
+        let gpu = self.comp.gpu().clone();
         let images_arrived = self.images.collect(&gpu);
         let mut draws: Vec<Draw> = vec![];
         let mut wake = Wake::Idle;
-        let sooner = |w: Wake, cur: &mut Wake| {
-            *cur = match (*cur, w) {
-                (Wake::Now, _) | (_, Wake::Now) => Wake::Now,
-                (Wake::In(a), Wake::In(b)) => Wake::In(a.min(b)),
-                (Wake::Idle, x) | (x, Wake::Idle) => x,
-            };
-        };
-        let Some(st) = self.st.clone() else {
-            return (draws, Wake::Idle);
-        };
+        let st = st.clone();
         let cfg = self.set.cfg.clone();
         let l: OutputLayers = cfg.layers;
         let mode = st.mode;
@@ -529,32 +662,15 @@ impl Output {
             // câmera
             self.f_cam.set(camera.as_ref().map(|c| format!("cam:{c}")), now, dur);
             if let Some(id) = &camera {
-                if self.cam.as_ref().map(|c| c.id.as_str()) != Some(id.as_str()) {
-                    self.cam = (self.cams)(id).map(|src| Cam { id: id.clone(), src, tex: None });
-                }
-                if let Some(c) = &mut self.cam {
-                    if let Some(jpeg) = c.src.poll() {
-                        if let Ok(img) = image::load_from_memory(&jpeg) {
-                            let img = img.to_rgba8();
-                            let t = match &c.tex {
-                                Some(t) if t.w == img.width() && t.h == img.height() => t.clone(),
-                                _ => Arc::new(Tex::new(&gpu, img.width(), img.height())),
-                            };
-                            t.upload(&gpu, &img, img.width() as usize * 4);
-                            c.tex = Some(t);
-                        }
-                    }
-                }
+                self.camera(id);
                 sooner(Wake::In(Duration::from_millis(33)), &mut wake);
-            } else {
-                self.cam = None;
             }
             for (key, op) in self.f_cam.items(now) {
-                let tex = self.cam.as_ref().filter(|c| format!("cam:{}", c.id) == key).and_then(|c| c.tex.clone());
+                let tex = key.strip_prefix("cam:").and_then(|id| self.camera_last(id));
                 draws.push(Draw::full(Fill::Solid([0, 0, 0, 255]), op));
                 if let Some(t) = tex {
                     let (r, uv) = fit([0.0, 0.0, W as f32, H as f32], t.w, t.h, false);
-                    draws.push(Draw { rect: r, fill: Fill::Tex { tex: t, uv, opaque: true }, opacity: op });
+                    draws.push(Draw::at(r, Fill::Tex { tex: t, uv, opaque: true }, op));
                 }
             }
 
@@ -605,7 +721,7 @@ impl Output {
                 if let Some((t, opaque)) = self.media_tex.get(&key).cloned() {
                     let cover = key.contains("|true|") && is_loop_bg;
                     let (r, uv) = fit([0.0, 0.0, W as f32, H as f32], t.w, t.h, cover);
-                    draws.push(Draw { rect: r, fill: Fill::Tex { tex: t, uv, opaque }, opacity: op });
+                    draws.push(Draw::at(r, Fill::Tex { tex: t, uv, opaque }, op));
                 }
             }
             let alive: std::collections::HashSet<String> = self.f_media.keys().map(str::to_string).collect();
@@ -635,7 +751,7 @@ impl Output {
             used_images.insert(p.to_string_lossy().to_string());
             if let Some(t) = self.images.get(&p, phys) {
                 let (r, uv) = fit([0.0, 0.0, W as f32, H as f32], t.w, t.h, false);
-                draws.push(Draw { rect: r, fill: Fill::Tex { tex: t, uv, opaque: false }, opacity: op });
+                draws.push(Draw::at(r, Fill::Tex { tex: t, uv, opaque: false }, op));
             }
         }
 
@@ -689,13 +805,6 @@ impl Output {
 
         let it_end = draws.len();
 
-        // ----- dica para fechar -----
-        if self.hint_visible() {
-            let name = if cfg.name.is_empty() { "telão".to_string() } else { cfg.name.clone() };
-            self.cpu_layer(Cpu::Hint(name), 1.0, &mut draws);
-            sooner(Wake::In(self.hint_until.unwrap().saturating_duration_since(now) + Duration::from_millis(20)), &mut wake);
-        }
-
         // Faltando camadas antigas, limpa.
         let keep: std::collections::HashSet<String> = self
             .f_text
@@ -732,7 +841,7 @@ impl Output {
                 used.insert(p.to_string_lossy().to_string());
                 if let Some(t) = self.images.get(&p, phys_cover(phys)) {
                     let (r, uv) = fit(full, t.w, t.h, true);
-                    draws.push(Draw { rect: r, fill: Fill::Tex { tex: t, uv, opaque: false }, opacity: 1.0 });
+                    draws.push(Draw::at(r, Fill::Tex { tex: t, uv, opaque: false }, 1.0));
                 }
             }
             Background::Video { file, thumb } => {
@@ -749,7 +858,7 @@ impl Output {
                         v.frame(&self.comp.gpu().clone(), phys_cover(phys));
                         if let Some(t) = v.tex.clone() {
                             let (r, uv) = fit(full, t.w, t.h, true);
-                            draws.push(Draw { rect: r, fill: Fill::Tex { tex: t, uv, opaque: true }, opacity: 1.0 });
+                            draws.push(Draw::at(r, Fill::Tex { tex: t, uv, opaque: true }, 1.0));
                         }
                     }
                     *wake = Wake::Now;
@@ -760,7 +869,7 @@ impl Output {
                     used.insert(p.to_string_lossy().to_string());
                     if let Some(t) = self.images.get(&p, phys_cover(phys)) {
                         let (r, uv) = fit(full, t.w, t.h, true);
-                        draws.push(Draw { rect: r, fill: Fill::Tex { tex: t, uv, opaque: false }, opacity: 1.0 });
+                        draws.push(Draw::at(r, Fill::Tex { tex: t, uv, opaque: false }, 1.0));
                     }
                 }
             }
@@ -780,7 +889,13 @@ impl Output {
         let c = &self.set.cfg;
         format!(
             "text:{}\u{0}{}\u{0}{:?}\u{0}{scrim}\u{0}{}\u{0}{}\u{0}{}\u{0}{:?}",
-            s.label, s.text, s.footer, c.safe_margin, c.text_scale, self.set.text_effects, self.set.text
+            s.label,
+            s.text,
+            s.footer,
+            self.safe_margin(),
+            c.text_scale,
+            self.set.text_effects,
+            self.set.text
         )
     }
 
@@ -789,7 +904,7 @@ impl Output {
         let key = match &layer {
             Cpu::Text { slide, scrim } => self.text_key(slide, *scrim),
             Cpu::Logo => format!("logo:{}", self.set.church),
-            Cpu::Clock(t) => format!("clock:{t}:{}", self.set.cfg.safe_margin),
+            Cpu::Clock(t) => format!("clock:{t}:{}", self.safe_margin()),
             Cpu::Note => "note".into(),
             Cpu::Interactive(v) => format!("it:{}", v.key),
             Cpu::Hint(n) => format!("hint:{n}"),
@@ -799,7 +914,7 @@ impl Output {
             return;
         }
         let mut c = Canvas::new(self.s);
-        let sm = self.set.cfg.safe_margin as f32;
+        let sm = self.safe_margin();
         match layer {
             Cpu::Text { slide, scrim } => draw_text(&mut c, slide, scrim, sm, self.set.cfg.text_scale as f32, self.set.text_effects, &self.set.text),
             Cpu::Logo => draw_logo(&mut c, &self.set.church),

@@ -53,8 +53,8 @@
   }
 
   function pickProfile(pr: Exclude<Profile, "custom">) {
-    // Motor, taxa de quadros e telão nativo não dependem do perfil.
-    live.perf = { ...forProfile(pr), native_render: p.native_render, render_backend: p.render_backend, output_fps: p.output_fps };
+    // Motor e taxa de quadros não dependem do perfil.
+    live.perf = { ...forProfile(pr), render_backend: p.render_backend, output_fps: p.output_fps };
   }
 
   function restoreRender() {
