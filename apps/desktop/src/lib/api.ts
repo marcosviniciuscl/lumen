@@ -398,6 +398,8 @@ export type Command =
   | { type: "show_camera"; id: string }
   | { type: "hide_camera" }
   | { type: "stop_audio" }
+  /** O relógio: o vídeo e a música que chegaram ao fim saem do ar (hold = o vídeo fica). */
+  | { type: "media_ended"; hold?: boolean }
   | { type: "clear_live" }
   | { type: "set_transition"; transition: Transition; ms: number }
   | { type: "set_bible_version"; version: string }

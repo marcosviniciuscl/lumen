@@ -11,6 +11,7 @@
     type Crop, type Enter, type Fit, type Layer, type LayerKind, type SceneDef, type Strength, type Trigger,
   } from "../scenes";
   import Icon from "./Icon.svelte";
+  import { openMenu, type MenuEntry } from "../context.svelte";
   import PhotoPicker from "./PhotoPicker.svelte";
   import SceneRender from "./SceneRender.svelte";
   import Select from "./Select.svelte";
@@ -293,6 +294,30 @@
     dragLayer = null;
   }
 
+  // ---- Botão direito na camada (na lista e no quadro) ----
+  function sendTo(l: Layer, front: boolean) {
+    change(() => {
+      const rest = draft.layers.filter((x) => x.id !== l.id);
+      // "Para trás" para em cima do fundo: atrás dele a camada sumiria.
+      const base = (x: Layer) => x.type === "background" || isBackdrop(draft.layers, x);
+      let back = 0;
+      if (!base(l)) while (back < rest.length && base(rest[back])) back++;
+      rest.splice(front ? rest.length : back, 0, l);
+      draft.layers = rest;
+    });
+  }
+  const layerOptions = (l: Layer): MenuEntry[] => [
+    { label: "Trazer para frente", icon: "layers", run: () => sendTo(l, true) },
+    { label: "Enviar para trás", icon: "layers", run: () => sendTo(l, false) },
+    { label: l.visible ? "Esconder" : "Mostrar", icon: l.visible ? "eyeOff" : "eye", run: () => change(() => (l.visible = !l.visible)) },
+    "-",
+    { label: "Remover camada", icon: "trash", danger: true, run: () => removeLayer(l.id) },
+  ];
+  function layerMenu(e: MouseEvent, l: Layer) {
+    choose(l.id);
+    openMenu(e, layerOptions(l));
+  }
+
   // ---- Automação (no telão aberto) ----
   const triggers: Trigger[] = ["bible", "song", "video", "black"];
   const hasAuto = (t: Trigger) => !!output && draft.auto.some((a) => a.on === t && a.output === output.id);
@@ -323,6 +348,8 @@
   function startDrag(e: PointerEvent, l: Layer, handle: string | null) {
     e.preventDefault();
     e.stopPropagation();
+    // Botão direito abre as opções da camada, não arrasta.
+    if (e.button === 2) return;
     // Ctrl + clique (sem arrastar) junta ou tira da seleção; arrastando, move sem encaixe.
     const ctrl = (e.ctrlKey || e.metaKey) && !handle;
     const addedNow = ctrl && !inGroup(l.id);
@@ -575,6 +602,7 @@
             ondragover={(e) => e.preventDefault()}
             ondrop={() => dropLayer(l.id)}
             onclick={(e) => choose(l.id, e.ctrlKey || e.metaKey)}
+            oncontextmenu={(e) => layerMenu(e, l)}
             onkeydown={(e) => e.key === "Enter" && choose(l.id)}>
             <span class="grip"><Icon name="grip" size={14} /></span>
             <span class={["ic", l.type]}>
@@ -634,6 +662,7 @@
                 class={["box", { on: selected === l.id, grp: also.includes(l.id), cut: hasCrop(l.crop) }]}
                 role="presentation"
                 style:left={`${l.x}%`} style:top={`${l.y}%`} style:width={`${l.w}%`} style:height={`${l.h}%`}
+                oncontextmenu={(e) => layerMenu(e, l)}
                 onpointerdown={(e) => startDrag(e, l, null)}>
                 {#if selected === l.id}
                   {#each ["nw", "n", "ne", "e", "se", "s", "sw", "w"] as h}

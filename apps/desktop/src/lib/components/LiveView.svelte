@@ -39,7 +39,7 @@
     /** Abre a busca geral (Ctrl+K), já com o texto digitado. */
     onsearch: (text: string) => void;
     /** Abre outra tela: o item em Músicas, a aba da Mídia. */
-    onopen: (view: Go, opt?: { item?: string; tab?: MediaTab }) => void;
+    onopen: (view: Go, opt?: { item?: string; tab?: MediaTab; edit?: boolean }) => void;
   } = $props();
 
   const s = $derived(live.state);
@@ -190,7 +190,7 @@
     {:else if o.kind === "text" && o.item.kind === "bible"}
       <LiveBible item={o.item} />
     {:else if o.kind === "text"}
-      <LiveSlides item={o.item} />
+      <LiveSlides item={o.item} onedit={(item) => onopen("songs", { item, edit: true })} />
     {:else if o.kind === "video"}
       <LiveVideo item={o.item} />
     {:else if o.kind === "image"}

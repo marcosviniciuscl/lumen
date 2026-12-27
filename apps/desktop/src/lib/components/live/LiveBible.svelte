@@ -5,6 +5,7 @@
   // (nada vai ao ar até clicar num versículo).
   import { onMount, untrack } from "svelte";
   import { live } from "../../live.svelte";
+  import { openMenu, type MenuEntry } from "../../context.svelte";
   import { api, onBibles, type BibleLookup, type BibleVersion, type ServiceItem } from "../../api";
   import { BIBLE_BOOKS } from "../../bibleBooks";
   import Select from "../Select.svelte";
@@ -86,6 +87,17 @@
     else if (viewing) live.send({ type: "show_bible", reference: `${viewing.book} ${viewing.chapter}:${r.n}`, version: abbrev, preview });
   }
 
+  function options(r: Row): MenuEntry[] {
+    const reference = `${shown.book} ${shown.chapter}:${r.n}`;
+    const project = (preview: boolean) => () =>
+      live.send(r.slide >= 0 ? { type: preview ? "preview" : "go_live", item: item.id, slide: r.slide } : { type: "show_bible", reference, version: abbrev, preview });
+    return [
+      { label: "Projetar", icon: "play", run: project(false) },
+      { label: "Deixar na prévia", icon: "eye", run: project(true) },
+      { label: "Adicionar ao culto", icon: "plus", run: () => live.send({ type: "add_bible", reference, version: abbrev }) },
+    ];
+  }
+
   // Outra versão: o mesmo versículo vai ao ar nela.
   function useVersion(abbrev: string) {
     if (abbrev.toUpperCase() === at.version.toUpperCase()) return;
@@ -127,7 +139,8 @@
   <div class="lb-list scroll" bind:this={listEl}>
     {#if otherError}<p class="lb-err">{otherError}</p>{/if}
     {#each rows as r (`${r.n}-${r.slide}`)}
-      <button class={["lb-v", { on: r.slide >= 0 && r.slide === liveSlide, nx: r.slide >= 0 && r.slide === nextSlide }]} onclick={(e) => click(e, r)}>
+      <button class={["lb-v", { on: r.slide >= 0 && r.slide === liveSlide, nx: r.slide >= 0 && r.slide === nextSlide }]} onclick={(e) => click(e, r)}
+        oncontextmenu={(e) => openMenu(e, options(r))}>
         <span class="lb-n">{r.n}</span>
         <span class="lb-t">{r.text}</span>
         {#if r.slide >= 0 && r.slide === liveSlide}<span class="lb-tag">No ar</span>{:else if r.slide >= 0 && r.slide === nextSlide}<span class="lb-tag nx">Próximo</span>{/if}

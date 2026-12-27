@@ -147,6 +147,12 @@ pub enum Command {
     ClearMedia,
     /// Para a música.
     StopAudio,
+    /// O relógio (`Engine::tick`): o vídeo e a música que chegaram ao fim saem do ar. `hold`: o
+    /// vídeo fica no último quadro (Configurações › Vídeos e imagens).
+    MediaEnded {
+        #[serde(default)]
+        hold: bool,
+    },
     /// Troca o papel de parede (fica salvo).
     SetWallpaper { wallpaper: Background },
     /// Tira tudo (texto, mídia, câmera e interativo): o telão volta ao papel de parede.
@@ -428,13 +434,22 @@ impl Engine {
 
     /// Automações que dependem do relógio; o programa chama a cada `TICK_MS`. A contagem que
     /// zerou sai do telão `COUNTDOWN_OFF_MS` depois (Configurações › Geral,
-    /// `countdown_auto_off`) e o quiz no automático mostra a resposta e passa para a próxima.
+    /// `countdown_auto_off`), o quiz no automático mostra a resposta e passa para a próxima, e o
+    /// vídeo e a música que acabaram saem do ar (senão seguiam "no telão" na janela e no celular).
     /// Devolve `true` se a contagem saiu do telão.
     pub fn tick(&self, now: u64) -> bool {
-        let (expired, quiz) = {
+        let (expired, quiz, (video, audio)) = {
             let s = self.tx.borrow();
-            (s.interactive.countdown_expired(now, COUNTDOWN_OFF_MS), s.interactive.quiz_due(now))
+            (s.interactive.countdown_expired(now, COUNTDOWN_OFF_MS), s.interactive.quiz_due(now), ended(&s, now))
         };
+        if video || audio {
+            let hold = video && crate::GeneralSettings::load(&self.db()).map(|g| g.video_end_hold).unwrap_or(false);
+            if !hold || audio {
+                if let Err(e) = self.apply(Command::MediaEnded { hold }) {
+                    tracing::warn!("tirar a mídia que acabou falhou: {e}");
+                }
+            }
+        }
         if quiz {
             if let Err(e) = self.apply(Command::QuizTick) {
                 tracing::warn!("automático do quiz falhou: {e}");
@@ -1056,6 +1071,15 @@ fn silence_video(s: &mut LiveState) {
     }
 }
 
+/// O vídeo e a música no ar que já tocaram até o fim (sem repetir). Pausado não conta.
+fn ended(s: &LiveState, now: u64) -> (bool, bool) {
+    let over = |m: &Option<MediaRef>, kind: MediaKind, pb: &Playback| {
+        m.as_ref().is_some_and(|m| m.kind == kind && !m.looped && m.duration_ms > 0) && pb.playing
+            && pb.position_at(now) >= m.as_ref().map_or(0, |m| m.duration_ms)
+    };
+    (over(&s.live_media, MediaKind::Video, &s.playback), over(&s.live_audio, MediaKind::Audio, &s.audio_playback))
+}
+
 fn stop_audio(s: &mut LiveState) {
     s.live_audio = None;
     s.live_audio_item = None;
@@ -1391,6 +1415,17 @@ fn apply_to_state(s: &mut LiveState, cmd: Command, new_item: Option<ServiceItem>
             s.interactive.apply(c, now_ms()).map_err(Error::Invalid)?;
         }
         Command::StopAudio => stop_audio(s),
+        Command::MediaEnded { hold } => {
+            // Confere de novo: entre a olhada do relógio e agora o operador pode ter posto outra coisa.
+            let (video, audio) = ended(s, now_ms());
+            if video && !hold {
+                s.live_media = None;
+                s.live_media_item = None;
+            }
+            if audio {
+                stop_audio(s);
+            }
+        }
         Command::ClearLive => {
             s.live = None;
             s.live_media = None;
@@ -2031,6 +2066,63 @@ mod tests {
         let g = crate::GeneralSettings { countdown_auto_off: false, ..Default::default() };
         g.save(&e.db()).unwrap();
         assert!(!e.tick(u64::MAX / 2));
+    }
+
+    #[test]
+    fn finished_video_and_song_leave_the_air_by_themselves() {
+        let e = Engine::new(Db::open_in_memory().unwrap());
+        let add = |kind, file: &str, looped| {
+            let id = e.db().add_media(kind, file, file, 1000, false).unwrap().id;
+            e.db().set_media_info(id, &crate::media::MediaInfo { width: 0, height: 0, duration_ms: 60_000 }).unwrap();
+            if looped {
+                e.db().set_media_flags(id, false, true).unwrap();
+            }
+            e.apply(Command::AddMedia { media_id: id, adhoc: true }).unwrap();
+            e.snapshot().service.items.last().unwrap().id
+        };
+        let video = add(MediaKind::Video, "v.mp4", false);
+        let song = add(MediaKind::Audio, "h.mp3", false);
+        let on_loop = add(MediaKind::Video, "l.mp4", true);
+        // `MediaEnded` usa o relógio de verdade: adianta a mídia em vez da hora.
+        let seek_end = |song: bool| {
+            e.tx.send_modify(|s| {
+                let p = if song { &mut s.audio_playback } else { &mut s.playback };
+                (p.position_ms, p.at_ms) = (60_000, now_ms());
+            });
+        };
+        let on_air = || (e.snapshot().live_media.is_some(), e.snapshot().live_audio.is_some());
+
+        e.apply(Command::GoLive { item: video, slide: 0 }).unwrap();
+        e.tick(now_ms());
+        assert_eq!(on_air(), (true, false), "ainda tocando: fica");
+        seek_end(false);
+        // Pausado no fim não sai; tocando, sai.
+        e.tx.send_modify(|s| s.playback.playing = false);
+        e.tick(now_ms());
+        assert_eq!(on_air(), (true, false));
+        e.tx.send_modify(|s| s.playback.playing = true);
+        e.tick(now_ms());
+        assert_eq!(on_air(), (false, false));
+        assert_eq!(e.snapshot().live_media_item, None);
+
+        // Em repetição: continua.
+        e.apply(Command::GoLive { item: on_loop, slide: 0 }).unwrap();
+        seek_end(false);
+        e.tick(now_ms());
+        assert_eq!(on_air(), (true, false));
+
+        // "Ficar no último quadro": o vídeo fica, a música sai.
+        let g = crate::GeneralSettings { video_end_hold: true, ..Default::default() };
+        g.save(&e.db()).unwrap();
+        e.apply(Command::GoLive { item: song, slide: 0 }).unwrap();
+        seek_end(true);
+        e.tick(now_ms());
+        assert!(e.snapshot().live_audio.is_none() && e.snapshot().live_audio_item.is_none());
+        e.apply(Command::GoLive { item: video, slide: 0 }).unwrap();
+        seek_end(false);
+        let rev = e.snapshot().revision;
+        e.tick(now_ms());
+        assert_eq!((on_air(), e.snapshot().revision), ((true, false), rev), "fica, e sem mexer no estado a cada volta");
     }
 
     #[test]

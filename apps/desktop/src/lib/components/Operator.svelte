@@ -46,8 +46,10 @@
   let mediaTab = $state<MediaTab>((localStorage.getItem("lumen-media-tab") as MediaTab) || "videos");
   // Na tela Ao vivo, clicar num item do culto abre o item: foto, vídeo e áudio na Mídia, o resto
   // em Músicas.
-  function openPicked(id: string) {
-    if (view !== "live") return;
+  // Editar a letra do que está no ar (Ao vivo › botão direito): abre em Músicas já no editor.
+  let editSong = $state(false);
+  function openPicked(id: string, open = false) {
+    if (view !== "live" && !open) return;
     const kind = live.item(id)?.kind;
     if (kind && isMediaItem(kind)) {
       mediaTab = kind === "video" ? "videos" : kind === "image" ? "images" : "audios";
@@ -269,9 +271,9 @@
 
   <section class="center">
     {#if view === "live"}
-      <LiveView onsearch={openSearch} onopen={(v, opt) => { if (opt?.item) selectedId = opt.item; if (opt?.tab) mediaTab = opt.tab; view = v; }} />
+      <LiveView onsearch={openSearch} onopen={(v, opt) => { if (opt?.item) selectedId = opt.item; editSong = !!opt?.edit; if (opt?.tab) mediaTab = opt.tab; view = v; }} />
     {:else if view === "songs"}
-      <SongsView bind:selectedId />
+      <SongsView bind:selectedId bind:editNow={editSong} />
     {:else if view === "bible"}
       <BibleView />
     {:else if view === "media"}

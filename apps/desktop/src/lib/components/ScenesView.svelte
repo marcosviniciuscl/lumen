@@ -12,6 +12,7 @@
   import { screens } from "../screens.svelte";
   import { busOf, layer, slotLabel, usesCamera, type SceneDef } from "../scenes";
   import Icon from "./Icon.svelte";
+  import { openMenu, type MenuEntry } from "../context.svelte";
   import SceneRender from "./SceneRender.svelte";
   import ScreenCopy from "./ScreenCopy.svelte";
   import CameraFeed from "./CameraFeed.svelte";
@@ -42,6 +43,15 @@
   const take = (cut: boolean) => out && send({ type: "scene_take", output: out.id, cut });
   const setMs = (ms: number) => out && send({ type: "set_scene_transition", output: out.id, ms });
 
+  // Barra do fade: acompanha o arrasto; vale ao soltar.
+  const FADE_MAX = 2000;
+  let dragMs = $state<number | null>(null);
+  const fadeMs = $derived(dragMs ?? bus?.transition_ms ?? 0);
+  $effect(() => {
+    void bus?.transition_ms;
+    dragMs = null;
+  });
+
   async function follow(o: OutputConfig) {
     try {
       await screens.save(screens.list.map((x) => (x.id === o.id ? { ...x, scenes: true } : x)));
@@ -59,6 +69,18 @@
       scene: { id, name: "Nova cena", template: null, auto: [], layers: [layer("projecao", { type: "projection" }, 0, 0, 100, 100)] },
     };
   }
+
+  const edit = (sc: SceneDef) => (editing = { scene: $state.snapshot(sc) as SceneDef, isNew: false });
+  function removeScene(sc: SceneDef) {
+    if (confirm(`Apagar a cena “${sc.name}”?`)) send({ type: "delete_scene", id: sc.id });
+  }
+  const sceneOptions = (sc: SceneDef): MenuEntry[] => [
+    { label: "Pôr no ar", icon: "play", run: () => toAir(sc.id) },
+    { label: "Pôr na prévia", icon: "eye", run: () => toPreview(sc.id) },
+    "-",
+    { label: "Editar", icon: "edit", run: () => edit(sc) },
+    { label: "Apagar", icon: "trash", danger: true, run: () => removeScene(sc) },
+  ];
 
   // ---- Arrastar para reordenar ----
   let dragging = $state<string | null>(null);
@@ -144,6 +166,18 @@
       live.showError(String(e));
     }
   }
+  // As opções dos botões do cartão da fonte (celular se desliga no próprio celular).
+  const canTurnOff = (id: string) => !inNet && sourceKind(id) !== "phone";
+  const sourceOptions = (id: string): MenuEntry[] => canTurnOff(id) ? [
+    !!browserIdOf(id) && { label: "Mexer na página", icon: "globe", run: () => (pageOpen = browserIdOf(id)) },
+    { label: "Desligar", icon: "x", run: () => turnOff(id) },
+  ] : [];
+  const canRetry = (w: WaitingSource) => !w.device.startsWith("janela:") && !w.device.startsWith("tela:") && w.note !== "desconectada";
+  const waitingOptions = (w: WaitingSource): MenuEntry[] => [
+    canRetry(w) && { label: "Tentar de novo", icon: "restart", run: () => retry(w) },
+    { label: "Esquecer", icon: "x", run: () => forgetSource(w) },
+  ];
+
   // Em quais telões uma vaga (ou a projeção) está no ar agora.
   function usedIn(test: (sc: SceneDef) => boolean) {
     if (!s) return "";
@@ -212,9 +246,11 @@
         <button class="trans" onclick={() => take(false)} title="Troca com a transição">
           <Icon name="chevronRight" size={20} /> Transição
         </button>
-        <span class="ms">{bus.transition_ms ? `Fade · ${bus.transition_ms} ms` : "Sem fade"}</span>
-        <input class="tbar" type="range" min="0" max="2000" step="100" value={bus.transition_ms}
-          aria-label="Duração da transição" onchange={(e) => setMs(Number(e.currentTarget.value))} />
+        <span class="ms">{fadeMs ? `Fade · ${fadeMs} ms` : "Sem fade"}</span>
+        <div class="tbar" style:--p={fadeMs / FADE_MAX}>
+          <input type="range" min="0" max={FADE_MAX} step="100" value={fadeMs} aria-label="Duração da transição"
+            oninput={(e) => (dragMs = Number(e.currentTarget.value))} onchange={(e) => setMs(Number(e.currentTarget.value))} />
+        </div>
       </div>
       <div class="col">
         <div class="cap"><span class="lbl air">No ar · {out.name}</span> {program?.name ?? "—"}</div>
@@ -244,12 +280,13 @@
           ondragend={() => { dragging = null; over = null; }}
           onclick={() => toPreview(sc.id)}
           ondblclick={() => toAir(sc.id)}
+          oncontextmenu={(e) => openMenu(e, sceneOptions(sc))}
           onkeydown={(e) => e.key === "Enter" && toPreview(sc.id)}>
           <div class="thumb">
             <SceneRender scene={sc} cfg={out} />
             {#if bus.program === sc.id}<span class="badge air">No ar</span>
             {:else if bus.preview === sc.id}<span class="badge pv">Prévia</span>{/if}
-            <button class="edit" title="Editar cena" onclick={(e) => { e.stopPropagation(); editing = { scene: $state.snapshot(sc) as SceneDef, isNew: false }; }}>
+            <button class="edit" title="Editar cena" onclick={(e) => { e.stopPropagation(); edit(sc); }}>
               <Icon name="edit" size={14} />
             </button>
           </div>
@@ -282,7 +319,7 @@
     </div>
     <div class="sources">
       {#each s.cameras.map((c) => ({ c, slot: s.scene_set.slots.indexOf(c.id) })) as { c, slot } (c.id)}
-        <div class="src">
+        <div class="src" role="group" aria-label={c.name} oncontextmenu={(e) => openMenu(e, sourceOptions(c.id))}>
           <div class="top">
             <span class="feed"><CameraFeed id={c.id} live={live.perf.live_thumbnails} cover /></span>
             <div class="info">
@@ -291,7 +328,7 @@
               <span class="small"><span class="dot ok"></span> conectada</span>
             </div>
           </div>
-          {#if !inNet && sourceKind(c.id) !== "phone"}
+          {#if canTurnOff(c.id)}
             <div class="src-act">
               {#if browserIdOf(c.id)}
                 <button class="sm" onclick={() => (pageOpen = browserIdOf(c.id))}><Icon name="globe" size={13} /> Mexer na página</button>
@@ -320,7 +357,7 @@
         <span class="muted small">{usedIn(usesProjection)}</span>
       </div>
       {#each waiting as w (w.device)}
-        <div class="src off">
+        <div class="src off" role="group" aria-label={w.name} oncontextmenu={(e) => openMenu(e, waitingOptions(w))}>
           <div class="top">
             <span class="feed empty"><Icon name={w.device.startsWith("web:") ? "globe" : w.device.startsWith("tela:") || w.device.startsWith("janela:") ? "monitor" : "camera"} size={22} /></span>
             <div class="info">
@@ -330,7 +367,7 @@
             </div>
           </div>
           <div class="src-act">
-            {#if !w.device.startsWith("janela:") && !w.device.startsWith("tela:") && w.note !== "desconectada"}
+            {#if canRetry(w)}
               <button class="sm" onclick={() => retry(w)}>Tentar de novo</button>
             {/if}
             <button class="sm ghost" title="Não volta mais sozinha" onclick={() => forgetSource(w)}>Esquecer</button>
@@ -406,7 +443,15 @@
   .trans { height: 76px; display: flex; flex-direction: column; align-items: center; justify-content: center; gap: 2px;
     background: var(--pr); color: #fff; }
   .ms { font-size: 11px; color: var(--mu); }
-  .tbar { writing-mode: vertical-lr; direction: rtl; width: 22px; height: 110px; accent-color: var(--pr); }
+  /* Desenhada aqui: em pé, o WebKit pinta a parte cheia a partir do topo, longe da bolinha. */
+  .tbar { position: relative; width: 22px; height: 110px; }
+  .tbar::before { content: ""; position: absolute; inset: 0 8px; border-radius: 3px;
+    background: linear-gradient(to top, var(--pr) calc(10px + var(--p) * (100% - 20px)), var(--s3) 0); }
+  .tbar input { -webkit-appearance: none; appearance: none; position: absolute; inset: 0; writing-mode: vertical-lr; direction: rtl;
+    width: 22px; height: 110px; margin: 0; padding: 0; border: 0; background: none; cursor: pointer; }
+  .tbar input::-webkit-slider-thumb { -webkit-appearance: none; width: 20px; height: 20px; border-radius: 50%; background: #fff;
+    box-shadow: 0 1px 4px rgba(0, 0, 0, 0.35); }
+  .tbar input:focus-visible { outline: 2px solid var(--pr); outline-offset: 2px; border-radius: 11px; }
   .row-head { display: flex; align-items: center; gap: 16px; margin-top: 10px; }
   .label { font-size: 12px; font-weight: 800; letter-spacing: 0.14em; color: var(--mu); text-transform: uppercase; }
   .small { font-size: 12px; }

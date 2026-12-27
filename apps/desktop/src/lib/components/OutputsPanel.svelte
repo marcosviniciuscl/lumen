@@ -6,6 +6,7 @@
   import { onMount } from "svelte";
   import { api, onMedia, type MediaItem } from "../api";
   import Icon from "./Icon.svelte";
+  import { openMenu } from "../context.svelte";
   import SlideView from "./SlideView.svelte";
   import Player from "./Player.svelte";
   import LiveTools from "./LiveTools.svelte";
@@ -62,6 +63,11 @@
     { mode: "logo", label: "Logo da igreja" },
     { mode: "black", label: "Tela preta" },
   ];
+  // Botão direito no monitor: o Ocultar e as opções do "⋯".
+  const monitorOptions = () =>
+    [{ mode: "clear" as const, label: "Ocultar o texto" }, ...SCREEN_MODES].map((m) => ({
+      label: m.label, key: keyOf(m.mode), on: live.state?.mode === m.mode, run: () => live.send({ type: "toggle_mode", mode: m.mode }),
+    }));
   let moreOpen = $state(false);
   let moreEl: HTMLElement | undefined = $state();
   const keyOf = (id: ActionId) => {
@@ -100,6 +106,7 @@
       {/if}
     </div>
     <div class="monitor live-m" role="button" tabindex="0" title="Abrir a tela Ao vivo"
+      oncontextmenu={(e) => openMenu(e, monitorOptions())}
       onclick={() => onopen?.()} onkeydown={(e) => e.key === "Enter" && onopen?.()}>
       <ScreenCopy id={copied}>
         {#if onScene}

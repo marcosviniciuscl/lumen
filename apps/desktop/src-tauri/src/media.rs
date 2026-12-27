@@ -4,6 +4,7 @@
 
 use std::path::{Path, PathBuf};
 
+use lumen_core::engine::Command;
 use lumen_core::media::{self, MediaFilter, MediaInfo, MediaItem, MediaKind};
 use tauri::{AppHandle, Emitter, Manager};
 
@@ -193,7 +194,15 @@ pub fn rename_media(app: AppHandle, id: i64, name: String) -> CmdResult<()> {
 
 #[tauri::command]
 pub fn set_media_flags(app: AppHandle, id: i64, background: bool, looped: bool) -> CmdResult<()> {
-    app.state::<AppState>().engine.db().set_media_flags(id, background, looped).map_err(err)?;
+    let engine = &app.state::<AppState>().engine;
+    engine.db().set_media_flags(id, background, looped).map_err(err)?;
+    // Quem já está no culto ou no ar acompanha: senão, marcar "Repetir" num vídeo que já foi
+    // projetado não valia, e ele saía do ar no fim.
+    for item in &engine.snapshot().service.items {
+        if item.media.as_ref().is_some_and(|m| m.id == id && m.looped != looped) {
+            engine.apply(Command::SetItemLoop { item: item.id, looped }).map_err(err)?;
+        }
+    }
     changed(&app);
     Ok(())
 }

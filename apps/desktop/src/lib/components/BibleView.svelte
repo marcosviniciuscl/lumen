@@ -8,6 +8,7 @@
   import { describeImport, pickAndImportBible } from "../bibleImport";
   import { BIBLE_BOOKS, NEW_TESTAMENT, OLD_TESTAMENT } from "../bibleBooks";
   import Icon from "./Icon.svelte";
+  import { openMenu } from "../context.svelte";
   import Select from "./Select.svelte";
 
   let versions = $state<BibleVersion[]>([]);
@@ -92,9 +93,9 @@
     aim = null;
   }
 
-  /** Para preparar o culto: entra só o que foi digitado ("jo 3 16-18"), sem projetar. */
-  async function addToService() {
-    if (result) await live.send({ type: "add_bible", reference: result.display, version });
+  /** Para preparar o culto: entra só o que foi digitado ("jo 3 16-18") ou o versículo, sem projetar. */
+  async function addToService(verse?: number) {
+    if (result) await live.send({ type: "add_bible", reference: verse ? `${result.book_name} ${result.chapter}:${verse}` : result.display, version });
   }
 
   function onKey(e: KeyboardEvent) {
@@ -288,6 +289,11 @@
               <button
                 class={["verse", { aim: inAim(v.verse), live: here(liveAt, v.verse), prev: here(prevAt, v.verse) }]}
                 onclick={(e) => clickVerse(e, v.verse)}
+                oncontextmenu={(e) => openMenu(e, [
+                  { label: "Projetar", icon: "play", run: () => show(v.verse) },
+                  { label: "Deixar na prévia", icon: "eye", run: () => show(v.verse, true) },
+                  { label: "Adicionar ao culto", icon: "plus", run: () => addToService(v.verse) },
+                ])}
               >
                 <span class="num">{v.verse}</span>
                 <span class="vt">{v.text}</span>
@@ -296,7 +302,7 @@
             {/each}
           </div>
           <div class="actions">
-            <button title="Para preparar o culto: entra o trecho digitado, sem projetar (Shift + Enter)" onclick={addToService}>
+            <button title="Para preparar o culto: entra o trecho digitado, sem projetar (Shift + Enter)" onclick={() => addToService()}>
               <Icon name="plus" size={16} /> Adicionar ao culto
             </button>
             <button class="primary" onclick={() => show(aim?.start ?? 1)}><Icon name="play" size={14} /> Projetar (Enter)</button>

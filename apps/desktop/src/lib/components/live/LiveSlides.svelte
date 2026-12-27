@@ -3,9 +3,10 @@
   // cartões, como em Músicas. Clique projeta; Ctrl + clique só deixa na prévia.
   import { live } from "../../live.svelte";
   import type { ServiceItem } from "../../api";
+  import { openMenu, type MenuEntry } from "../../context.svelte";
   import SlideView from "../SlideView.svelte";
 
-  let { item }: { item: ServiceItem } = $props();
+  let { item, onedit }: { item: ServiceItem; onedit: (item: string) => void } = $props();
 
   const s = $derived(live.state!);
   const liveSlide = $derived(s.live?.item === item.id ? s.live.slide : -1);
@@ -16,6 +17,12 @@
     (e.currentTarget as HTMLElement).blur();
     live.send({ type: e.ctrlKey || e.metaKey ? "preview" : "go_live", item: item.id, slide: i });
   }
+
+  const options = (i: number): MenuEntry[] => [
+    { label: "Projetar", icon: "play", run: () => live.send({ type: "go_live", item: item.id, slide: i }) },
+    { label: "Deixar na prévia", icon: "eye", run: () => live.send({ type: "preview", item: item.id, slide: i }) },
+    item.kind === "song" && !!item.source && { label: "Editar letra", icon: "edit", run: () => onedit(item.id) },
+  ];
 
   // O cartão no ar fica sempre à vista.
   let gridEl: HTMLElement | undefined = $state();
@@ -28,7 +35,7 @@
 <div class="ls scroll">
   <div class={["ls-grid", item.kind]} bind:this={gridEl}>
     {#each item.slides as slide, i}
-      <button class={["ls-card", { on: i === liveSlide, nx: i === nextSlide }]} onclick={(e) => click(e, i)}>
+      <button class={["ls-card", { on: i === liveSlide, nx: i === nextSlide }]} onclick={(e) => click(e, i)} oncontextmenu={(e) => openMenu(e, options(i))}>
         <span class="ls-thumb">
           {#if item.kind === "presentation" || live.perf.live_thumbnails}
             <SlideView {slide} wallpaper={s.wallpaper} effects={live.perf.text_effects} media={item.media ?? null} />

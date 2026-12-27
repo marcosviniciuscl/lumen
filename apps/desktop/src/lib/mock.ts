@@ -359,7 +359,18 @@ if (!isOutputWindow) {
     if (expired && demoGeneral().countdown_auto_off) apply({ type: "interactive_show", what: null });
     // Automático do quiz: mostra a resposta e passa para a próxima.
     if (quizDue(state.interactive, Date.now())) apply({ type: "quiz_tick" });
+    // O vídeo e a música que acabaram saem do ar.
+    const [video, audio] = endedMedia();
+    const hold = video && demoGeneral().video_end_hold;
+    if ((video && !hold) || audio) apply({ type: "media_ended", hold });
   }, 250);
+}
+
+/** O vídeo e a música no ar que já tocaram até o fim (`ended` em engine.rs). */
+function endedMedia(): [boolean, boolean] {
+  const over = (m: typeof state.live_media, kind: string, p: typeof state.playback) =>
+    !!m && m.kind === kind && !m.looped && m.duration_ms > 0 && p.playing && p.position_ms + Date.now() - p.at_ms >= m.duration_ms;
+  return [over(state.live_media, "video", state.playback), over(state.live_audio, "audio", state.audio_playback)];
 }
 
 function apply(cmd: Command) {
@@ -489,6 +500,12 @@ function applyOther(cmd: Command) {
       break;
     case "hide_camera": state.live_camera = null; break;
     case "stop_audio": state.live_audio = null; state.live_audio_item = null; break;
+    case "media_ended": {
+      const [video, audio] = endedMedia();
+      if (video && !cmd.hold) { state.live_media = null; state.live_media_item = null; }
+      if (audio) { state.live_audio = null; state.live_audio_item = null; }
+      break;
+    }
     case "set_wallpaper": state.wallpaper = cmd.wallpaper; localStorage.setItem("lumen-demo-wallpaper", JSON.stringify(cmd.wallpaper)); break;
     case "clear_live":
       state.live = null; state.live_media = null; state.live_media_item = null; state.live_camera = null;
@@ -681,6 +698,9 @@ export const mock = {
       case "rename_media": { mediaLib.find((m) => m.id === args.id)!.name = String(args.name); mediaChanged(); return null; }
       case "set_media_flags": {
         Object.assign(mediaLib.find((m) => m.id === args.id)!, { background: args.background, looped: args.looped });
+        // Quem já está no culto ou no ar acompanha.
+        for (const it of [...state.service.items])
+          if (it.media && it.media.id === args.id && it.media.looped !== args.looped) apply({ type: "set_item_loop", item: it.id, looped: !!args.looped });
         mediaChanged();
         return null;
       }

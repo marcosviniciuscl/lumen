@@ -508,16 +508,14 @@ fn net_notice(app: &AppHandle, engine: &Engine, ev: lumen_server::NetEvent) {
         let outputs = lumen_core::stage::load_outputs(&engine.db()).unwrap_or_default();
         outputs.into_iter().find(|o| o.id == id).map(|o| o.name).filter(|n| !n.is_empty()).unwrap_or_else(|| id.to_string())
     };
+    // O celular no modo tela também entra por aqui (`register_screen` só cria ids `cel-…`).
+    let from_phone = |id: &str| id.starts_with("cel-");
     let who = |name: &str| if name.trim().is_empty() { "Um celular".to_string() } else { format!("“{}”", name.trim()) };
     match ev {
-        DeviceIn { name, role } => {
-            crate::status::phone_in(&name, &role);
-            notices::arrived(app, &format!("dev:{name}"), Level::Ok, "phone", &format!("{} conectou ({})", who(&name), role.to_lowercase()))
-        }
-        DeviceOut { name, role } => {
-            crate::status::phone_out(&name, &role);
-            notices::left(app, &format!("dev:{name}"), Level::Info, "phone", &format!("{} desconectou", who(&name)))
-        }
+        // Celular que conecta e sai aparece só na barra de status: no sino, enchia (pedido do usuário).
+        DeviceIn { name, role } => crate::status::phone_in(&name, &role),
+        DeviceOut { name, role } => crate::status::phone_out(&name, &role),
+        ScreenIn { id } | ScreenOut { id } if from_phone(&id) => {}
         ScreenIn { id } => notices::arrived(app, &format!("tela:{id}"), Level::Ok, "screen", &format!("Tela “{}” conectou pela rede", screen(&id))),
         ScreenOut { id } => notices::left(app, &format!("tela:{id}"), Level::Info, "screen", &format!("Tela “{}” desconectou", screen(&id))),
         Paired { name } => notices::add(app, Level::Ok, "phone", &format!("Celular novo pareado: {}", who(&name)), "Está em Configurações › Controle remoto, onde dá para mudar a função dele.", true),

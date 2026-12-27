@@ -6,6 +6,7 @@
   import { api, inTauri, onMedia, type Background, type Conversion, type MediaFilter, type MediaItem } from "../api";
   import { fmtSize, fmtTime, importBrowserFiles, importPaths, mediaUrl, pickAndImport } from "../media";
   import Icon from "./Icon.svelte";
+  import { openMenu, openMenuAt, type MenuEntry } from "../context.svelte";
   import CameraFeed from "./CameraFeed.svelte";
   import PresentationsView from "./PresentationsView.svelte";
   import { modules } from "../modules.svelte";
@@ -44,7 +45,6 @@
   let picked = $state<number | null>(null);
   let busy = $state(false);
   let dragOver = $state(false);
-  let menuFor = $state<number | null>(null);
   let renaming = $state<{ id: number; name: string } | null>(null);
 
   async function load() {
@@ -167,7 +167,6 @@
   }
 
   async function toggleLoop(m: MediaItem) {
-    menuFor = null;
     try {
       await api.setMediaFlags(m.id, m.background, !m.looped);
       await load();
@@ -189,7 +188,6 @@
 
   // ----- Converter (AV1 e outros formatos pesados → H.264) -----
   const attempt = async (fn: () => Promise<void>) => {
-    menuFor = null;
     try {
       await fn();
     } catch (e) {
@@ -200,13 +198,11 @@
   const canConvert = (m: MediaItem) => m.kind === "video" && !!m.codec && m.codec !== "h264" && !conversions.of(m.id);
   const convLabel = { waiting: "Na fila", running: "Convertendo", ready: "Pronto: entra ao sair do telão" };
   function deleteOriginal(m: MediaItem) {
-    menuFor = null;
     if (!confirm(`Apagar o original de “${m.name}”? Fica só o convertido, e não dá para desfazer.`)) return;
     void attempt(() => api.deleteOriginal(m.id));
   }
 
   async function remove(m: MediaItem) {
-    menuFor = null;
     const scenes = (live.state?.scene_set.scenes ?? []).filter((sc) => sc.layers.some((l) => l.type === "photo" && l.file === m.file));
     const used = scenes.length ? ` Ela sai também das cenas: ${scenes.map((sc) => sc.name).join(", ")}.` : "";
     if (!confirm(`Apagar “${m.name}” da biblioteca? O arquivo copiado para o Lumen também é apagado.${used}`)) return;
@@ -217,6 +213,29 @@
       live.showError(String(e));
     }
   }
+
+  // As opções do ⋮; o botão direito mostra também as dos botões do cartão.
+  const extras = (m: MediaItem): MenuEntry[] => [
+    { label: "Renomear", icon: "edit", run: () => (renaming = { id: m.id, name: m.name }) },
+    m.kind !== "audio" && { label: "Usar como papel de parede", icon: "monitor", run: () => live.send({ type: "set_wallpaper", wallpaper: asBackground(m) }) },
+    m.kind === "image" && { label: "Usar como fundo da Bíblia", icon: "book", run: () => setBibleBackground(m.file) },
+    m.kind === "image" && { label: "Usar como fundo das letras", icon: "music", run: () => setTextBackground(m.file) },
+    m.kind !== "image" && { label: m.looped ? "Não repetir" : "Repetir ao terminar", icon: "repeat", run: () => toggleLoop(m) },
+    canConvert(m) && { label: "Converter para H.264", icon: "zap", run: () => convert(m) },
+    ...(m.original && !conversions.of(m.id)
+      ? [
+          { label: "Voltar ao original", icon: "restart", run: () => attempt(() => api.restoreOriginal(m.id)) },
+          { label: "Apagar o original", icon: "trash", run: () => deleteOriginal(m) },
+        ]
+      : []),
+    { label: "Apagar", icon: "trash", danger: true, run: () => remove(m) },
+  ];
+  const options = (m: MediaItem): MenuEntry[] => [
+    { label: m.kind === "audio" ? "Tocar" : "Projetar", icon: "play", run: () => addToService(m, true) },
+    { label: "Adicionar ao culto", icon: "plus", run: () => addToService(m, false) },
+    "-",
+    ...extras(m),
+  ];
 
   function meta(m: MediaItem) {
     const parts: string[] = [];
@@ -235,7 +254,6 @@
   }
 </script>
 
-<svelte:window onclick={() => (menuFor = null)} />
 
 {#snippet converting(m: MediaItem, c: Conversion)}
   <div class="conv" role="status" aria-label={`${convLabel[c.step]}: ${c.percent}%`}>
@@ -341,6 +359,7 @@
           tabindex="0"
           onclick={() => (picked = m.id)}
           ondblclick={() => primary(m)}
+          oncontextmenu={(e) => { picked = m.id; openMenu(e, options(m)); }}
           onkeydown={(e) => onKey(e, m)}>
           <div class="thumb">
             {#if m.kind === "audio"}
@@ -384,44 +403,9 @@
                 <Icon name="plus" size={14} />
               </button>
             <span class="spacer"></span>
-            <div class="menu-wrap">
-              <button class="ghost sm icon" title="Mais opções" aria-label="Mais opções" onclick={(e) => { e.stopPropagation(); menuFor = menuFor === m.id ? null : m.id; }}>
-                <Icon name="more" size={16} />
-              </button>
-              {#if menuFor === m.id}
-                <div class="menu" role="menu" tabindex="-1" onclick={(e) => e.stopPropagation()} onkeydown={() => {}}>
-                  <button role="menuitem" class="ghost" onclick={() => { menuFor = null; renaming = { id: m.id, name: m.name }; }}><Icon name="edit" size={14} /> Renomear</button>
-                  {#if m.kind !== "audio"}
-                    <button role="menuitem" class="ghost" onclick={() => { menuFor = null; live.send({ type: "set_wallpaper", wallpaper: asBackground(m) }); }}>
-                      <Icon name="monitor" size={14} /> Usar como papel de parede
-                    </button>
-                  {/if}
-                  {#if m.kind === "image"}
-                    <button role="menuitem" class="ghost" onclick={() => { menuFor = null; setBibleBackground(m.file); }}>
-                      <Icon name="book" size={14} /> Usar como fundo da Bíblia
-                    </button>
-                    <button role="menuitem" class="ghost" onclick={() => { menuFor = null; setTextBackground(m.file); }}>
-                      <Icon name="music" size={14} /> Usar como fundo das letras
-                    </button>
-                  {/if}
-                  {#if m.kind !== "image"}
-                    <button role="menuitem" class="ghost" onclick={() => toggleLoop(m)}>
-                      <Icon name="repeat" size={14} /> {m.looped ? "Não repetir" : "Repetir ao terminar"}
-                    </button>
-                  {/if}
-                  {#if canConvert(m)}
-                    <button role="menuitem" class="ghost" onclick={() => convert(m)}><Icon name="zap" size={14} /> Converter para H.264</button>
-                  {/if}
-                  {#if m.original && !conversions.of(m.id)}
-                    <button role="menuitem" class="ghost" onclick={() => attempt(() => api.restoreOriginal(m.id))}>
-                      <Icon name="restart" size={14} /> Voltar ao original
-                    </button>
-                    <button role="menuitem" class="ghost" onclick={() => deleteOriginal(m)}><Icon name="trash" size={14} /> Apagar o original</button>
-                  {/if}
-                  <button role="menuitem" class="ghost danger" onclick={() => remove(m)}><Icon name="trash" size={14} /> Apagar</button>
-                </div>
-              {/if}
-            </div>
+            <button class="ghost sm icon" title="Mais opções" aria-label="Mais opções" aria-haspopup="menu" onclick={(e) => openMenuAt(e, extras(m))}>
+              <Icon name="more" size={16} />
+            </button>
           </div>
         </div>
       {/each}
@@ -494,11 +478,6 @@
   .actions { display: flex; align-items: center; gap: 6px; padding: 6px 8px 10px 12px; }
   .sm { height: 30px; padding: 0 10px; font-size: 12px; }
   .icon { width: 30px; padding: 0; }
-  .menu-wrap { position: relative; }
-  .menu { position: absolute; right: 0; bottom: 34px; z-index: 5; min-width: 210px; display: flex; flex-direction: column;
-    padding: 6px; border-radius: 12px; background: var(--s1); box-shadow: 0 12px 32px rgba(0, 0, 0, 0.35), inset 0 0 0 1px var(--bd); }
-  .menu button { justify-content: flex-start; height: 34px; font-weight: 500; color: var(--tx); }
-  .menu .danger { color: var(--live); }
 
   .empty { flex: 1; display: flex; flex-direction: column; align-items: center; justify-content: center; gap: 10px; text-align: center; }
   .empty h2 { margin: 6px 0 0; font-size: 18px; }

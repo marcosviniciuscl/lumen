@@ -3,9 +3,11 @@
   import { live } from "../live.svelte";
   import { KIND_COLOR as colors, KIND_LABEL as kindLabel } from "../kinds";
   import Icon from "./Icon.svelte";
+  import { openMenu } from "../context.svelte";
 
-  // onpick: o operador clicou num item (na tela Ao vivo, abre o item em Músicas).
-  let { selectedId = $bindable(), onpick }: { selectedId: string | null; onpick?: (id: string) => void } = $props();
+  // onpick: o operador clicou num item (na tela Ao vivo, abre o item em Músicas). open: abre de
+  // qualquer tela (botão direito › Abrir).
+  let { selectedId = $bindable(), onpick }: { selectedId: string | null; onpick?: (id: string, open?: boolean) => void } = $props();
   function pick(id: string) {
     selectedId = id;
     onpick?.(id);
@@ -27,10 +29,7 @@
     overIndex = null;
   }
 
-  function remove(id: string, e: Event) {
-    e.stopPropagation();
-    live.send({ type: "remove_item", item: id });
-  }
+  const remove = (id: string) => live.send({ type: "remove_item", item: id });
 
   function clearAll() {
     if (confirm("Remover todos os itens da ordem do culto?")) live.send({ type: "clear_service" });
@@ -56,6 +55,12 @@
         ondrop={() => drop(i)}
         ondragend={() => { dragId = null; overIndex = null; }}
         onclick={() => pick(item.id)}
+        oncontextmenu={(e) => openMenu(e, [
+          { label: "Abrir", icon: "chevronRight", run: () => { selectedId = item.id; onpick?.(item.id, true); } },
+          { label: item.kind === "audio" ? "Tocar" : "Projetar", icon: "play", run: () => live.send({ type: "go_live", item: item.id, slide: 0 }) },
+          "-",
+          { label: "Remover do culto", icon: "x", danger: true, run: () => remove(item.id) },
+        ])}
         onkeydown={(e) => e.key === "Enter" && pick(item.id)}>
         <span class="bar" style:background={colors[item.kind]}></span>
         <div class="txt">
@@ -68,7 +73,7 @@
         {#if live.state?.live?.item === item.id}
           <span class="badge">AO VIVO</span>
         {/if}
-        <button class="ghost remove" title="Remover" onclick={(e) => remove(item.id, e)}>
+        <button class="ghost remove" title="Remover" onclick={(e) => { e.stopPropagation(); remove(item.id); }}>
           <Icon name="x" size={14} />
         </button>
       </div>

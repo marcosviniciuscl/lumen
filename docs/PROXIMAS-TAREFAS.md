@@ -2,6 +2,25 @@
 
 Leia antes o `AGENTS.md` (regras, estrutura, comandos).
 
+## Avisos de celular, fim do vídeo e botão direito (27/12/2026)
+
+Pedido do usuário, na igreja:
+
+- **Sino:** celular que conecta ou sai não avisa mais (nem o usado como tela); a barra de baixo já
+  mostra. Os avisos desse tipo que estavam guardados saem ao abrir. Continuam: celular autorizado,
+  código errado e TV pela rede.
+- **Fim do vídeo e da música:** saem do ar de verdade e o selo some. "Ver de novo" só aparece com
+  "ficar no último quadro" ligado. Marcar "Repetir" na Mídia passou a valer também para o vídeo que
+  já está no culto ou no ar.
+- **Botão direito:** abre as opções do item em Mídia, Apresentações, Músicas, Culto, slides,
+  versículos, Cenas (cenas e fontes), camadas do editor, monitor Ao vivo e Telas. O menu do
+  navegador não abre mais.
+- **Barra do fade em Cenas:** a parte roxa agora sobe de baixo até a bolinha, e o tempo muda
+  enquanto se arrasta.
+
+**Falta conferir (o usuário testa):** deixar um vídeo e uma música chegarem ao fim, no telão e no
+celular; o botão direito em cada tela da lista; arrastar a barra do fade.
+
 ## Funções dos celulares e "Só câmera" (27/12/2026)
 
 Pedido do usuário: emprestar o celular de alguém só como câmera, cada função ver só o que é dela, o

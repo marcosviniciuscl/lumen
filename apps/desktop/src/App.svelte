@@ -4,6 +4,7 @@
   import { live } from "./lib/live.svelte";
   import { applyTheme } from "./lib/theme";
   import Operator from "./lib/components/Operator.svelte";
+  import ContextMenu from "./lib/components/ContextMenu.svelte";
   import Output from "./lib/components/Output.svelte";
   import Identify from "./lib/components/Identify.svelte";
   import NetPicker from "./lib/components/NetPicker.svelte";
@@ -54,4 +55,5 @@
   <Output id={outputId} />
 {:else}
   <Operator />
+  <ContextMenu />
 {/if}

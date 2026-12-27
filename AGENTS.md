@@ -165,6 +165,9 @@ scripts/versao.sh       Muda a versão em todos os arquivos (`correcao`, `novida
   trecho digitado (para preparar o culto). A versão escolhida por último fica em
   `LiveState.bible_version` (gravada; `SetBibleVersion`) e vale em todo lugar: `ShowBible`/`AddBible`
   sem versão usam ela (ou a primeira instalada).
+- **Vídeo e música que acabam saem do ar de verdade** (`Command::MediaEnded`, também do
+  `Engine::tick`), e com eles o selo "NO TELÃO"/"TOCANDO". Ficam: os que repetem, o vídeo com "ficar
+  no último quadro" (`general.video_end_hold`) e o que não tem duração conhecida.
 - Contagem regressiva que zerou sai do telão sozinha 10 s depois (`Engine::tick`, chamado a cada
   250 ms pela linha "relogio" do `main.rs`; `general.countdown_auto_off`, ligado por padrão).
 - **Queda do programa:** `Engine::save_on_air` grava o que está no ar (`OnAir`: texto, prévia, vídeo e
@@ -288,6 +291,11 @@ scripts/versao.sh       Muda a versão em todos os arquivos (`correcao`, `novida
   ar vem de `onAirName` (`onair.ts`), o mesmo do "Voltar para…" do Ao vivo.
 - Telas que usam as próprias teclas (as setas no editor de cena) chamam `ownKeys` de
   `controls.svelte.ts`: enquanto a função disser que a tecla é dela, o atalho global não roda.
+- **Botão direito = as opções do item** (pedido do usuário; sem prancha, no estilo do menu ⋮ da
+  Mídia): `src/lib/context.svelte.ts` + `ContextMenu.svelte`, um só na janela. Lista nova com
+  opções: `oncontextmenu={(e) => openMenu(e, [...])}`; botão ⋮: `openMenuAt` com as mesmas opções.
+  O menu do navegador não abre em lugar nenhum (`noBrowserMenu`), só o de copiar e colar nos campos
+  de texto. O clique de fora só fecha o menu (o véu o segura): nunca projeta o que está atrás.
 - Listas de escolha: use `components/Select.svelte` (tema escuro, teclado, abre por cima de
   diálogos com o `popover`), nunca `<select>`. Atalhos globais devem ignorar teclas vindas de
   `[role=combobox]`, como já fazem `Operator.svelte` (`typing()`), `ScenesView` e `SceneEditor`.
@@ -368,10 +376,11 @@ scripts/versao.sh       Muda a versão em todos os arquivos (`correcao`, `novida
   - `notices.rs`: central de notificações (o sino no cabeçalho, `NotificationBell.svelte` +
     `src/lib/notices.svelte.ts`). `notices::add` guarda (últimas 200 em `avisos.json`; o mesmo aviso
     repetido em menos de 1 min vira um só, com a contagem) e manda o evento `notice` à janela do
-    operador (`toast` = também o balão). `arrived`/`left` são para quem conecta e sai (celular,
-    tela pela rede): avisa uma vez e só avisa a saída se não voltar em 20 s; o vai e vem de novo em
-    até 10 min vai só para o sino, sem o balão (`Presence::arrive`/`leave`). Hoje avisam: celular
-    que conecta, sai, pareia ou erra o PIN (`lumen_server::NetEvent`, pelo `Config::on_event`),
+    operador (`toast` = também o balão). `arrived`/`left` são para a tela pela rede (TV) que
+    conecta e sai: avisa uma vez e só avisa a saída se não voltar em 20 s; o vai e vem de novo em
+    até 10 min vai só para o sino, sem o balão (`Presence::arrive`/`leave`). **Celular que conecta e
+    sai não avisa** (pedido do usuário: a barra de status já mostra quantos e quais). Hoje avisam:
+    celular que pareia ou erra o PIN (`lumen_server::NetEvent`, pelo `Config::on_event`),
     tela pela rede, mídia e apresentação vindas do celular, telão que não abriu ou abriu sem a placa de vídeo, os erros que a
     interface mostra (`live.showError`) e os recados do launcher. Evento novo importante: chame
     `notices::add` (Rust) ou `notices.record` (interface);

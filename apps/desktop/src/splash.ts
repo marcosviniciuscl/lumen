@@ -11,6 +11,9 @@ import { listen } from "@tauri-apps/api/event";
 import { getVersion } from "@tauri-apps/api/app";
 import type { LauncherInfo } from "./lib/api";
 
+// Sem o menu do navegador no botão direito (context.svelte.ts faz o mesmo na janela do operador).
+window.addEventListener("contextmenu", (e) => e.preventDefault());
+
 const items = [...document.querySelectorAll<HTMLLIElement>("li[data-step]")];
 const fill = document.querySelector<HTMLElement>(".fill")!;
 const doing = document.getElementById("doing")!;

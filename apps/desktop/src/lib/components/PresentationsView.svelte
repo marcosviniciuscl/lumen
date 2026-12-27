@@ -7,6 +7,7 @@
   import { fmtSize, mediaUrl } from "../media";
   import { isPresentation, pickPresentation, presInbox } from "../presentations.svelte";
   import Icon from "./Icon.svelte";
+  import { openMenu, openMenuAt, type MenuEntry } from "../context.svelte";
   import ImportView from "./ImportView.svelte";
   import SlideView from "./SlideView.svelte";
 
@@ -17,7 +18,6 @@
   let request = $state<{ path: string } | null>(null);
   let importing = $state(false);
   let picked = $state<number | null>(null);
-  let menuFor = $state<number | null>(null);
   let renaming = $state<{ id: number; title: string } | null>(null);
 
   async function load() {
@@ -79,7 +79,6 @@
   const project = (p: Presentation) => live.send({ type: "show_presentation", id: p.id });
 
   async function addToService(p: Presentation) {
-    menuFor = null;
     await live.send({ type: "add_presentation", title: p.title, slides: p.slides });
     live.showInfo(`“${p.title}” entrou no culto.`);
   }
@@ -96,7 +95,6 @@
   }
 
   async function remove(p: Presentation) {
-    menuFor = null;
     if (!confirm(`Apagar “${p.title}” da Mídia? As imagens dos slides também são apagadas.`)) return;
     try {
       await api.deletePresentation(p.id);
@@ -105,6 +103,13 @@
       live.showError(String(e));
     }
   }
+
+  // As opções do ⋮; o botão direito mostra também Projetar.
+  const extras = (p: Presentation): MenuEntry[] => [
+    { label: "Adicionar ao culto", icon: "plus", run: () => addToService(p) },
+    { label: "Renomear", icon: "edit", run: () => (renaming = { id: p.id, title: p.title }) },
+    { label: "Apagar", icon: "trash", danger: true, run: () => remove(p) },
+  ];
 
   function meta(p: Presentation) {
     const parts = [`${p.slides.length} slides`];
@@ -120,8 +125,6 @@
     }
   }
 </script>
-
-<svelte:window onclick={() => (menuFor = null)} />
 
 {#if importing}
   <ImportView {request} onclose={() => { importing = false; request = null; load(); }} />
@@ -149,6 +152,7 @@
         tabindex="0"
         onclick={() => (picked = p.id)}
         ondblclick={() => project(p)}
+        oncontextmenu={(e) => { picked = p.id; openMenu(e, [{ label: "Projetar", icon: "play", run: () => project(p) }, ...extras(p)]); }}
         onkeydown={(e) => onKey(e, p)}
       >
         <div class="pthumb">
@@ -177,18 +181,9 @@
             <Icon name="play" size={12} /> Projetar
           </button>
           <span class="spacer"></span>
-          <div class="pmenu-wrap">
-            <button class="ghost sm icon" title="Mais opções" aria-label="Mais opções" onclick={(e) => { e.stopPropagation(); menuFor = menuFor === p.id ? null : p.id; }}>
-              <Icon name="more" size={16} />
-            </button>
-            {#if menuFor === p.id}
-              <div class="pmenu" role="menu" tabindex="-1" onclick={(e) => e.stopPropagation()} onkeydown={() => {}}>
-                <button role="menuitem" class="ghost" onclick={() => addToService(p)}><Icon name="plus" size={14} /> Adicionar ao culto</button>
-                <button role="menuitem" class="ghost" onclick={() => { menuFor = null; renaming = { id: p.id, title: p.title }; }}><Icon name="edit" size={14} /> Renomear</button>
-                <button role="menuitem" class="ghost danger" onclick={() => remove(p)}><Icon name="trash" size={14} /> Apagar</button>
-              </div>
-            {/if}
-          </div>
+          <button class="ghost sm icon" title="Mais opções" aria-label="Mais opções" aria-haspopup="menu" onclick={(e) => openMenuAt(e, extras(p))}>
+            <Icon name="more" size={16} />
+          </button>
         </div>
       </div>
     {/each}
@@ -217,11 +212,6 @@
   .spacer { flex: 1; }
   .sm { height: 30px; padding: 0 10px; font-size: 12px; }
   .icon { width: 30px; padding: 0; }
-  .pmenu-wrap { position: relative; }
-  .pmenu { position: absolute; right: 0; bottom: 34px; z-index: 5; min-width: 210px; display: flex; flex-direction: column;
-    padding: 6px; border-radius: 12px; background: var(--s1); box-shadow: 0 12px 32px rgba(0, 0, 0, 0.35), inset 0 0 0 1px var(--bd); }
-  .pmenu button { justify-content: flex-start; height: 34px; font-weight: 500; color: var(--tx); }
-  .pmenu .danger { color: var(--live); }
   .pempty { flex: 1; display: flex; flex-direction: column; align-items: center; justify-content: center; gap: 10px; text-align: center; }
   .pempty h2 { margin: 6px 0 0; font-size: 18px; }
   .pempty p { max-width: 460px; line-height: 1.6; margin: 0 0 8px; }

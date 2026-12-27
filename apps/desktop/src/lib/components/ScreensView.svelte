@@ -6,6 +6,7 @@
   import { api, type MonitorInfo, type NetworkInfo, type OutputConfig, type OutputRole } from "../api";
   import { roleLabel, screens } from "../screens.svelte";
   import Icon from "./Icon.svelte";
+  import { openMenu, type MenuEntry } from "../context.svelte";
   import LiveOutput from "./LiveOutput.svelte";
   import PreacherView from "./PreacherView.svelte";
   import TechView from "./TechView.svelte";
@@ -76,10 +77,10 @@
     }
   }
 
-  async function remove() {
-    if (!cur || cur.id === "main") return;
-    if (!confirm(`Remover a tela “${cur.name}”?`)) return;
-    const id = cur.id;
+  async function remove(o: OutputConfig) {
+    if (o.id === "main") return;
+    if (!confirm(`Remover a tela “${o.name}”?`)) return;
+    const id = o.id;
     selected = "main";
     await screens.save(screens.list.filter((o) => o.id !== id)).catch((e) => live.showError(String(e)));
   }
@@ -92,6 +93,11 @@
       live.showError(String(e));
     }
   }
+
+  const options = (o: OutputConfig): MenuEntry[] => [
+    !o.network && { label: screens.open.includes(o.id) ? "Fechar" : "Abrir", icon: "monitor", run: () => toggleOpen(o) },
+    o.id !== "main" && { label: "Remover", icon: "trash", danger: true, run: () => remove(o) },
+  ];
 
   const where = (o: OutputConfig) =>
     o.network
@@ -133,6 +139,7 @@
     <div class="grid">
       {#each screens.list as o (o.id)}
         <div class={["card", { sel: o.id === cur?.id }]} role="button" tabindex="0"
+          oncontextmenu={(e) => { selected = o.id; openMenu(e, options(o)); }}
           onclick={() => (selected = o.id)} onkeydown={(e) => e.key === "Enter" && (selected = o.id)}>
           <div class="pv">
             {#if s}
@@ -245,7 +252,7 @@
             </button>
           {/if}
           {#if cur.id !== "main"}
-            <button class="ghost" onclick={remove}><Icon name="trash" size={16} /> Remover</button>
+            <button class="ghost" onclick={() => remove(cur)}><Icon name="trash" size={16} /> Remover</button>
           {/if}
         </div>
       </aside>

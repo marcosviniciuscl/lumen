@@ -1,16 +1,22 @@
 <script lang="ts">
   // Centro da tela: slides do item selecionado + biblioteca de músicas.
   import { live } from "../live.svelte";
-  import { api, type ChordRow, type Song, type SongSummary } from "../api";
+  import { api, type ChordRow, type ServiceItem, type Song, type SongSummary } from "../api";
   import { keyRoot, keysLike, stepKey } from "../chords";
   import { recent } from "../recent.svelte";
   import Icon from "./Icon.svelte";
+  import { openMenu, type MenuEntry } from "../context.svelte";
   import SlideView from "./SlideView.svelte";
   import SongEditor from "./SongEditor.svelte";
   import Select from "./Select.svelte";
   import { isMediaItem } from "../media";
 
-  let { selectedId = $bindable(), searchFocus = 0 }: { selectedId: string | null; searchFocus?: number } = $props();
+  let { selectedId = $bindable(), searchFocus = 0, editNow = $bindable(false) }: {
+    selectedId: string | null;
+    searchFocus?: number;
+    /** Abre já editando a letra do item escolhido. */
+    editNow?: boolean;
+  } = $props();
 
   // Foto, vídeo e áudio (Mídia) não são letra: não aparecem aqui (no culto, abrem na Mídia).
   const item = $derived.by(() => {
@@ -159,6 +165,12 @@
     }
   }
 
+  $effect(() => {
+    if (!editNow) return;
+    editNow = false;
+    if (item?.kind === "song" && item.source) void edit(Number(item.source));
+  });
+
   function onSearchKey(e: KeyboardEvent) {
     const i = results.findIndex((r) => r.id === picked);
     if (e.key === "ArrowDown") {
@@ -181,6 +193,11 @@
     const type = e.ctrlKey || e.metaKey ? "preview" : "go_live";
     live.send({ type, item: item.id, slide: index });
   }
+  const slideOptions = (it: ServiceItem, i: number): MenuEntry[] => [
+    { label: "Projetar", icon: "play", run: () => live.send({ type: "go_live", item: it.id, slide: i }) },
+    { label: "Deixar na prévia", icon: "eye", run: () => live.send({ type: "preview", item: it.id, slide: i }) },
+    it.kind === "song" && !!it.source && { label: "Editar letra", icon: "edit", run: () => edit(Number(it.source)) },
+  ];
 </script>
 
 <div class="view">
@@ -210,7 +227,7 @@
       {#if shown === "slides"}
       <div class="grid">
         {#each item.slides as slide, i}
-          <button class={["card", { live: isLive(i), prev: isPrev(i) }]} onclick={(e) => clickSlide(e, i)}>
+          <button class={["card", { live: isLive(i), prev: isPrev(i) }]} onclick={(e) => clickSlide(e, i)} oncontextmenu={(e) => openMenu(e, slideOptions(item, i))}>
             <div class="thumb">
               {#if live.perf.live_thumbnails}
                 <SlideView {slide} wallpaper={live.state!.wallpaper} effects={live.perf.text_effects} media={item.media ?? null} />
@@ -230,7 +247,7 @@
         <div class="read" bind:this={readEl}>
           {#each item.slides as slide, i}
             {#if i === 0 || item.slides[i - 1].label !== slide.label}<div class="sec">{slide.label}</div>{/if}
-            <button class={["blk", "lyr", { live: isLive(i), prev: isPrev(i) }]} onclick={(e) => clickSlide(e, i)}>
+            <button class={["blk", "lyr", { live: isLive(i), prev: isPrev(i) }]} onclick={(e) => clickSlide(e, i)} oncontextmenu={(e) => openMenu(e, slideOptions(item, i))}>
               {slide.text || "(slide vazio)"}
             </button>
           {/each}
@@ -251,7 +268,7 @@
           <div class="read sheet" bind:this={readEl}>
             {#each item.slides as slide, i}
               {#if i === 0 || item.slides[i - 1].label !== slide.label}<div class="sec">{slide.label}</div>{/if}
-              <button class={["blk", { live: isLive(i), prev: isPrev(i) }]} onclick={(e) => clickSlide(e, i)}>
+              <button class={["blk", { live: isLive(i), prev: isPrev(i) }]} onclick={(e) => clickSlide(e, i)} oncontextmenu={(e) => openMenu(e, slideOptions(item, i))}>
                 {#each slide.chords?.length ? slide.chords : plainRows(slide.text) as r}
                   {#if r.chords}<span class="ch">{r.chords}</span>{/if}
                   {#if r.text}<span class="tx">{r.text}</span>{/if}
@@ -322,6 +339,12 @@
           title="Clique abre; duplo clique projeta"
           onclick={() => open(r.id)}
           ondblclick={() => open(r.id, true)}
+          oncontextmenu={(e) => openMenu(e, [
+            { label: "Abrir", icon: "chevronRight", run: () => open(r.id) },
+            { label: "Projetar", icon: "play", run: () => open(r.id, true) },
+            { label: "Adicionar ao culto", icon: "plus", run: () => add(r.id) },
+            { label: "Editar letra", icon: "edit", run: () => edit(r.id) },
+          ])}
           onkeydown={(e) => e.key === "Enter" && open(r.id)}>
           <span class="t">{r.title}</span>
           <span class="a muted">{r.artist}</span>

@@ -50,7 +50,7 @@ struct NoticeEvent<'a> {
     toast: bool,
 }
 
-/// Quem está conectado (celular, tela pela rede), para avisar uma vez só.
+/// Quem está conectado (tela pela rede), para avisar uma vez só.
 #[derive(Default)]
 struct Presence {
     count: u32,
@@ -132,10 +132,20 @@ impl Notices {
     }
 }
 
+/// Celular que conecta e sai não vai mais para o sino: tira os avisos disso que ficaram das versões
+/// de antes, também os do celular no modo tela (a tela tem o nome dele).
+fn drop_phone_traffic(list: &mut Vec<Notice>) {
+    let quoted = |t: &str| t.split_once('“').and_then(|(_, r)| r.split_once('”')).map(|(name, _)| name.to_string());
+    let traffic = |n: &Notice| n.title.ends_with(" desconectou") || n.title.contains(" conectou");
+    let phones: Vec<String> = list.iter().filter(|n| n.kind == "phone" && traffic(n)).filter_map(|n| quoted(&n.title)).collect();
+    list.retain(|n| !traffic(n) || !(n.kind == "phone" || n.kind == "screen" && quoted(&n.title).is_some_and(|q| phones.contains(&q))));
+}
+
 /// Lê as guardadas e os recados que o launcher deixou. Chamar no `setup`.
 pub fn init(app: &AppHandle, data: &Path) {
     let file = data.join("avisos.json");
-    let list: Vec<Notice> = std::fs::read(&file).ok().and_then(|b| serde_json::from_slice(&b).ok()).unwrap_or_default();
+    let mut list: Vec<Notice> = std::fs::read(&file).ok().and_then(|b| serde_json::from_slice(&b).ok()).unwrap_or_default();
+    drop_phone_traffic(&mut list);
     let st = app.state::<Notices>();
     let mut inner = st.lock();
     inner.next = list.iter().map(|n| n.id).max().unwrap_or(0);
@@ -196,7 +206,7 @@ pub fn add_waiting(app: &AppHandle, level: Level, kind: &str, title: &str, body:
     tracing::debug!(target: "lumen::tela", "notificação (quando a tela voltar): {title} {body}");
 }
 
-/// Um celular ou uma tela conectou. Avisa só na primeira conexão e não de
+/// Uma tela pela rede (TV, outro computador) conectou. Avisa só na primeira conexão e não de
 /// novo se ele caiu e voltou logo.
 pub fn arrived(app: &AppHandle, key: &str, level: Level, kind: &str, title: &str) {
     let Some(st) = app.try_state::<Notices>() else { return };
@@ -268,6 +278,24 @@ pub fn notice_add(app: AppHandle, level: Level, kind: String, title: String, bod
 #[cfg(test)]
 mod tests {
     use super::*;
+
+    #[test]
+    fn old_phone_traffic_leaves_the_bell() {
+        let mut i = Inner::default();
+        for (kind, title) in [
+            ("phone", "“moto e32” conectou (pregador)"),
+            ("phone", "“moto e32” desconectou"),
+            ("screen", "Tela “moto e32” conectou pela rede"),
+            ("phone", "Celular novo pareado: “moto e32”"),
+            ("screen", "Tela “TV da entrada” desconectou"),
+            ("screen", "Tela “Telão principal” não abriu"),
+        ] {
+            i.push(1_000, Level::Info, kind, title, "");
+        }
+        drop_phone_traffic(&mut i.list);
+        let left: Vec<_> = i.list.iter().map(|n| n.title.as_str()).collect();
+        assert_eq!(left, ["Celular novo pareado: “moto e32”", "Tela “TV da entrada” desconectou", "Tela “Telão principal” não abriu"]);
+    }
 
     #[test]
     fn repeated_notice_becomes_one_with_count() {
