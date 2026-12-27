@@ -64,7 +64,7 @@
     <div id="cfg-papel-de-parede" class="pad"><WallpaperPicker bind:value={wallpaper} /></div>
   </Card>
 
-  <Card title="Vídeos" onrestore={() => { g.video_end_hold = false; tweakPerf({ video_backgrounds: base.video_backgrounds, hw_decode: base.hw_decode }); }}>
+  <Card title="Vídeos" onrestore={() => { g.video_end_hold = false; g.auto_convert = false; tweakPerf({ video_backgrounds: base.video_backgrounds, hw_decode: base.hw_decode }); }}>
     <Row label="Ao terminar o vídeo" hint="Vídeos que não repetem. “Sumir” mostra o que está embaixo (o fundo ou a letra)."
       changed={g.video_end_hold}>
       <Seg value={g.video_end_hold ? "hold" : "hide"} onchange={(v) => (g.video_end_hold = v === "hold")}
@@ -73,6 +73,10 @@
     <Row label="Vídeo como fundo" hint="Fundos animados nas músicas. Desligado, aparece a imagem parada."
       changed={live.perf.video_backgrounds !== base.video_backgrounds}>
       <input type="checkbox" class="switch" checked={live.perf.video_backgrounds} onchange={(e) => tweakPerf({ video_backgrounds: e.currentTarget.checked })} />
+    </Row>
+    <Row label="Converter vídeos ao importar" changed={g.auto_convert}
+      hint="Vídeos em AV1 e outros formatos pesados viram H.264 sozinhos, com o telão sem vídeo. Desligado, a Mídia mostra o botão Converter.">
+      <input type="checkbox" class="switch" bind:checked={g.auto_convert} />
     </Row>
     <Row label="Decodificação de vídeo por hardware" hint="Usa a placa de vídeo. Desligue se os vídeos travarem ou ficarem verdes."
       changed={live.perf.hw_decode !== base.hw_decode}>

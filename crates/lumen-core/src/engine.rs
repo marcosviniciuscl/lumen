@@ -375,6 +375,45 @@ impl Engine {
         true
     }
 
+    /// A mídia `id` trocou de arquivo (vídeo convertido, ou de volta ao original): o culto, o que
+    /// está carregado e o papel de parede passam a usar o novo.
+    pub fn media_file_changed(&self, id: i64, from: &str, to: &str) {
+        let (mut service, mut wall) = (false, None);
+        self.tx.send_if_modified(|s| {
+            let mut changed = false;
+            let items = s.service.items.iter_mut().filter_map(|i| i.media.as_mut());
+            for m in items.filter(|m| m.id == id && m.file == from) {
+                m.file = to.into();
+                service = true;
+            }
+            for m in [&mut s.live_media, &mut s.preview_media, &mut s.live_audio].into_iter().flatten() {
+                if m.id == id && m.file == from {
+                    m.file = to.into();
+                    changed = true;
+                }
+            }
+            if let Background::Video { file, .. } = &mut s.wallpaper {
+                if file == from {
+                    *file = to.into();
+                    wall = Some(s.wallpaper.clone());
+                }
+            }
+            changed |= service || wall.is_some();
+            if changed {
+                s.revision += 1;
+            }
+            changed
+        });
+        if service {
+            self.persist_service();
+        }
+        if let Some(json) = wall.and_then(|w| serde_json::to_string(&w).ok()) {
+            if let Err(e) = self.db().set_setting(WALLPAPER_KEY, &json) {
+                tracing::warn!("não consegui salvar o papel de parede: {e}");
+            }
+        }
+    }
+
     pub fn db(&self) -> MutexGuard<'_, Db> {
         self.db.lock().unwrap_or_else(|e| e.into_inner())
     }
@@ -2131,6 +2170,29 @@ mod tests {
         e.apply(Command::SetMediaLayer { media_id: bg, sound: true }).unwrap();
         let s = e.snapshot();
         assert!(s.playback.playing && !s.playback.muted && !s.audio_playback.playing);
+    }
+
+    #[test]
+    fn converted_media_changes_everywhere() {
+        let db = Db::open_in_memory().unwrap();
+        let v = db.add_media(crate::MediaKind::Video, "Fundo", "a.webm", 1, false).unwrap();
+        let other = db.add_media(crate::MediaKind::Video, "Outro", "o.mp4", 1, false).unwrap();
+        let e = Engine::new(db);
+        for id in [v.id, other.id] {
+            e.apply(Command::AddMedia { media_id: id, adhoc: false }).unwrap();
+        }
+        e.apply(Command::SetWallpaper { wallpaper: Background::Video { file: "a.webm".into(), thumb: None } }).unwrap();
+        let before = e.snapshot().revision;
+        e.media_file_changed(v.id, "a.webm", "b.mp4");
+        let s = e.snapshot();
+        let files: Vec<_> = s.service.items.iter().map(|i| i.media.as_ref().unwrap().file.clone()).collect();
+        assert_eq!(files, ["b.mp4", "o.mp4"]);
+        assert_eq!(s.wallpaper, Background::Video { file: "b.mp4".into(), thumb: None });
+        assert!(s.revision > before);
+        assert!(e.db().setting(WALLPAPER_KEY).unwrap().unwrap().contains("b.mp4"), "gravado");
+        assert!(e.db().setting(SERVICE_KEY).unwrap().unwrap().contains("b.mp4"), "gravado");
+        e.media_file_changed(v.id, "nada.mp4", "c.mp4");
+        assert_eq!(e.snapshot().revision, s.revision, "nada usava: nada muda");
     }
 
     #[test]

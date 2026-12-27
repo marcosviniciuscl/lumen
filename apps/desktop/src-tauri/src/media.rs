@@ -119,6 +119,10 @@ pub async fn import_media(app: AppHandle, paths: Vec<String>, background: bool) 
     .await
     .map_err(err)?;
     changed(&app);
+    let videos: Vec<i64> = result.added.iter().filter(|m| m.kind == MediaKind::Video).map(|m| m.id).collect();
+    if !videos.is_empty() {
+        crate::convert::look_at_new(&app, videos);
+    }
     Ok(result)
 }
 
@@ -199,13 +203,18 @@ pub fn set_media_flags(app: AppHandle, id: i64, background: bool, looped: bool) 
 #[tauri::command]
 pub fn delete_media(app: AppHandle, id: i64) -> CmdResult<()> {
     let dir = media_dir(&app)?;
+    crate::convert::cancel_conversion(app.clone(), id);
     let m = app.state::<AppState>().engine.db().delete_media(id).map_err(err)?;
-    let _ = std::fs::remove_file(dir.join(&m.file));
-    if let Some(t) = m.thumb {
-        let _ = std::fs::remove_file(dir.join(t));
-    }
+    remove_files(&dir, &m);
     changed(&app);
     Ok(())
+}
+
+/// Apaga do disco o arquivo, a miniatura e o original guardado (vídeo convertido).
+pub fn remove_files(dir: &Path, m: &MediaItem) {
+    for f in [Some(&m.file), m.thumb.as_ref(), m.original.as_ref()].into_iter().flatten() {
+        let _ = std::fs::remove_file(dir.join(f));
+    }
 }
 
 #[cfg(test)]

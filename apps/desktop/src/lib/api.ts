@@ -48,6 +48,8 @@ export type GeneralSettings = {
   song_blank_end: boolean;
   /** Vídeo que não repete fica no último quadro ao terminar. */
   video_end_hold: boolean;
+  /** Vídeo importado em formato pesado é convertido sozinho. */
+  auto_convert: boolean;
   /** Fechar a janela deixa o Lumen na bandeja (perto do relógio) em vez de sair. */
   close_to_tray: boolean;
   /** Com o Lumen aberto, a tela do computador não apaga sozinha. */
@@ -193,7 +195,15 @@ export type MediaItem = {
   size_bytes: number;
   background: boolean;
   looped: boolean;
+  /** Formato da imagem do vídeo ("h264", "av1"…); vazio = ainda não visto. */
+  codec?: string;
+  /** Formato que a placa de vídeo não ajuda a tocar: oferece converter. */
+  heavy?: boolean;
+  /** Convertido: o arquivo de antes, guardado. */
+  original?: string | null;
 };
+/** Vídeo sendo convertido: na fila, convertendo ou pronto (espera sair do telão). */
+export type Conversion = { id: number; percent: number; step: "waiting" | "running" | "ready" };
 export type MediaInfo = { width: number; height: number; duration_ms: number };
 export type MediaFilter = "all" | "images" | "videos" | "audios" | "backgrounds";
 export type MediaImport = { added: MediaItem[]; skipped: [string, string][] };
@@ -413,6 +423,12 @@ export async function onMedia(cb: () => void) {
   else if (!inNet) mock.onMedia(cb);
 }
 
+/** Andamento das conversões de vídeo. */
+export async function onConversions(cb: (l: Conversion[]) => void) {
+  if (inTauri) await listen<Conversion[]>("conversions", (e) => cb(e.payload));
+  else if (!inNet) mock.onConversions(cb);
+}
+
 /** A lista de apresentações mudou (importou, apagou, chegou do celular). */
 export async function onPresentations(cb: () => void) {
   if (inTauri) await listen("presentations", () => cb());
@@ -459,6 +475,12 @@ export const api = {
   setMediaFlags: (id: number, background: boolean, looped: boolean) =>
     invoke<void>("set_media_flags", { id, background, looped }),
   deleteMedia: (id: number) => invoke<void>("delete_media", { id }),
+  conversions: () => invoke<Conversion[]>("conversions"),
+  /** Converte o vídeo para H.264 no lugar; o original fica guardado. */
+  convertMedia: (id: number) => invoke<void>("convert_media", { id }),
+  cancelConversion: (id: number) => invoke<void>("cancel_conversion", { id }),
+  restoreOriginal: (id: number) => invoke<void>("restore_original", { id }),
+  deleteOriginal: (id: number) => invoke<void>("delete_original", { id }),
   getState: () => invoke<LiveState>("get_state"),
   importPresentation: (path: string, mode: "image" | "text") => invoke<Converted>("import_presentation", { path, mode }),
   /** `all`: o que a conversão gerou; `slides`: o que fica (as imagens do resto são apagadas). */

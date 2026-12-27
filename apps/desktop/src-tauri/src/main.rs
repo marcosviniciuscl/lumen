@@ -9,6 +9,7 @@ mod debug;
 mod sound;
 mod capture;
 mod config;
+mod convert;
 mod hardware;
 mod launch;
 mod launcher_link;
@@ -380,6 +381,9 @@ async fn restart_server(app: AppHandle) {
                 // A janela do operador gera a miniatura e descobre a duração.
                 let _ = app.emit("media_uploaded", m.clone());
                 let _ = app.emit("media", ());
+                if m.kind == lumen_core::MediaKind::Video {
+                    convert::look_at_new(&app, vec![m.id]);
+                }
             })
         }),
         on_presentation: Some({
@@ -763,6 +767,7 @@ fn main() {
             app.manage(AppState { engine: engine.clone(), server: Mutex::new(None) });
             app.manage(screens::SysState::default());
             app.manage(capture::Captures::default());
+            app.manage(convert::Conversions::default());
             app.manage(browser::Browsers::default());
             browser::start(app.handle());
             app.manage(tunnel::Tunnel::default());
@@ -817,6 +822,7 @@ fn main() {
             // Servidor de rede para app Android, navegador e telas Wi-Fi.
             tauri::async_runtime::spawn(restart_server(app.handle().clone()));
             config::start_housekeeping(app.handle());
+            convert::start(app.handle());
             midi::start(app.handle());
 
             // Bíblias livres que vêm com o Lumen: instala na primeira vez, sem
@@ -912,6 +918,11 @@ fn main() {
             media::rename_media,
             media::set_media_flags,
             media::delete_media,
+            convert::conversions,
+            convert::convert_media,
+            convert::cancel_conversion,
+            convert::restore_original,
+            convert::delete_original,
             monitors,
             open_output,
             close_output,

@@ -35,6 +35,7 @@
   import UpdateButton from "./UpdateButton.svelte";
   import WindowControls from "./WindowControls.svelte";
   import { isMediaItem, processMedia, repairVideoThumbs } from "../media";
+  import { conversions } from "../conversions.svelte";
   import { onMount, untrack } from "svelte";
 
   type View = "live" | "songs" | "bible" | "media" | "scenes" | "screens" | "interactive" | "plugins" | "settings";
@@ -94,6 +95,7 @@
     // Miniaturas de vídeo pretas (feitas antes da correção): refaz uma vez,
     // depois que a janela já abriu.
     const repair = setTimeout(() => void repairVideoThumbs(), 4000);
+    conversions.init();
     void onMediaUploaded((m) => {
       live.showInfo(`Chegou do celular: ${m.name}`);
       uploads = uploads.then(() =>

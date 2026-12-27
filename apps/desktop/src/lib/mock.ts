@@ -1,7 +1,7 @@
 // Núcleo simulado para abrir a interface no navegador comum (npm run dev),
 // sem o Tauri. Serve só para desenvolver e revisar telas: o comportamento
 // de verdade está em crates/lumen-core (Rust).
-import type { Command, GeneralSettings, LiveState, MediaFilter, MediaItem, MediaKind, OutputConfig, Presentation, ServiceItem, Slide, Song, SongSummary } from "./api";
+import type { Command, Conversion, GeneralSettings, LiveState, MediaFilter, MediaItem, MediaKind, OutputConfig, Presentation, ServiceItem, Slide, Song, SongSummary } from "./api";
 import { DEFAULT_STACK, raiseOf, restack, visualAir } from "./stack";
 import { BUILTIN_BACKGROUNDS } from "./backgrounds";
 import { DEFAULT_GENERAL, normalizeGeneral } from "./settings";
@@ -172,6 +172,25 @@ function songItem(id: number): ServiceItem {
 const mediaLib: MediaItem[] = [];
 const mediaListeners = new Set<() => void>();
 const mediaChanged = () => mediaListeners.forEach((l) => l());
+
+// Conversão de vídeo de mentira: só o andamento.
+let converting: Conversion[] = [];
+const convListeners: ((l: Conversion[]) => void)[] = [];
+const convChanged = () => convListeners.forEach((l) => l(converting.map((c) => ({ ...c }))));
+function convertStep() {
+  const c = converting[0];
+  if (!c) return;
+  c.step = "running";
+  c.percent = Math.min(100, c.percent + 4);
+  if (c.percent === 100) {
+    const m = mediaLib.find((x) => x.id === c.id);
+    if (m) Object.assign(m, { codec: "h264", heavy: false, original: m.file });
+    converting = converting.slice(1);
+    mediaChanged();
+  }
+  convChanged();
+  if (converting.length) setTimeout(convertStep, 200);
+}
 
 // ----- Apresentações (demonstração: uma de exemplo, em texto; importar só no programa instalado) -----
 const presentations: Presentation[] = [
@@ -534,6 +553,7 @@ export const mock = {
   onGeneral(cb: (g: GeneralSettings) => void) {
     generalListeners.add(cb);
   },
+  onConversions(cb: (l: Conversion[]) => void) { convListeners.push(cb); },
   onMedia(cb: () => void) {
     mediaListeners.add(cb);
   },
@@ -661,6 +681,22 @@ export const mock = {
       case "rename_media": { mediaLib.find((m) => m.id === args.id)!.name = String(args.name); mediaChanged(); return null; }
       case "set_media_flags": {
         Object.assign(mediaLib.find((m) => m.id === args.id)!, { background: args.background, looped: args.looped });
+        mediaChanged();
+        return null;
+      }
+      case "conversions": return converting.map((c) => ({ ...c }));
+      case "convert_media": {
+        if (converting.some((c) => c.id === args.id)) return null;
+        converting = [...converting, { id: Number(args.id), percent: 0, step: "waiting" }];
+        convChanged();
+        if (converting.length === 1) setTimeout(convertStep, 200);
+        return null;
+      }
+      case "cancel_conversion": converting = converting.filter((c) => c.id !== args.id); convChanged(); return null;
+      case "restore_original": case "delete_original": {
+        const m = mediaLib.find((x) => x.id === args.id)!;
+        if (cmd === "restore_original") Object.assign(m, { codec: "av1", heavy: true });
+        m.original = null;
         mediaChanged();
         return null;
       }

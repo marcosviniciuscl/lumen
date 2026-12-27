@@ -440,6 +440,7 @@ fn expire_phone_media(app: &AppHandle) {
     let st = app.state::<AppState>();
     let s = st.engine.snapshot();
     let mut in_use: std::collections::HashSet<i64> = s.service.items.iter().filter_map(|i| i.media.as_ref().map(|m| m.id)).collect();
+    in_use.extend(crate::convert::converting(app));
     in_use.extend([&s.live_media, &s.preview_media, &s.live_audio].into_iter().flatten().map(|m| m.id));
     let gone = {
         let db = st.engine.db();
@@ -450,10 +451,7 @@ fn expire_phone_media(app: &AppHandle) {
         Ok(list) if !list.is_empty() => {
             if let Ok(dir) = crate::media::media_dir(app) {
                 for m in &list {
-                    let _ = fs::remove_file(dir.join(&m.file));
-                    if let Some(t) = &m.thumb {
-                        let _ = fs::remove_file(dir.join(t));
-                    }
+                    crate::media::remove_files(&dir, m);
                 }
             }
             tracing::info!("{} arquivo(s) enviados por celular passaram do prazo e saíram da biblioteca", list.len());

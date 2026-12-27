@@ -78,6 +78,21 @@ pub struct MediaItem {
     /// Vídeo recomeça sozinho ao terminar.
     #[serde(default)]
     pub looped: bool,
+    /// Formato da imagem do vídeo, como o ffmpeg chama ("h264", "av1"…); vazio = ainda não visto.
+    #[serde(default)]
+    pub codec: String,
+    /// Vídeo num formato que as placas de vídeo comuns não ajudam a tocar (`heavy_codec`).
+    #[serde(default)]
+    pub heavy: bool,
+    /// Convertido: o arquivo de antes, guardado para poder voltar.
+    #[serde(default, skip_serializing_if = "Option::is_none")]
+    pub original: Option<String>,
+}
+
+/// H.264, HEVC e VP9 tocam com a ajuda da placa de vídeo em quase todo computador; o resto (AV1,
+/// por exemplo) fica com o processador.
+pub fn heavy_codec(codec: &str) -> bool {
+    !matches!(codec, "" | "?" | "h264" | "hevc" | "vp9")
 }
 
 /// Dados que a interface descobre ao abrir o arquivo (tamanho, duração).
@@ -101,13 +116,16 @@ CREATE TABLE IF NOT EXISTS media (
     size_bytes  INTEGER NOT NULL DEFAULT 0,
     background  INTEGER NOT NULL DEFAULT 0,
     looped      INTEGER NOT NULL DEFAULT 0,
-    added_at    INTEGER NOT NULL DEFAULT (unixepoch())
+    added_at    INTEGER NOT NULL DEFAULT (unixepoch()),
+    codec       TEXT    NOT NULL DEFAULT '',
+    original    TEXT
 );
 "#;
 
-const COLS: &str = "id, kind, name, file, thumb, width, height, duration_ms, size_bytes, background, looped";
+const COLS: &str = "id, kind, name, file, thumb, width, height, duration_ms, size_bytes, background, looped, codec, original";
 
 fn row(r: &Row) -> rusqlite::Result<MediaItem> {
+    let codec: String = r.get(11)?;
     Ok(MediaItem {
         id: r.get(0)?,
         kind: MediaKind::parse(&r.get::<_, String>(1)?),
@@ -120,6 +138,9 @@ fn row(r: &Row) -> rusqlite::Result<MediaItem> {
         size_bytes: r.get::<_, i64>(8)? as u64,
         background: r.get(9)?,
         looped: r.get(10)?,
+        heavy: heavy_codec(&codec),
+        codec,
+        original: r.get(12)?,
     })
 }
 
@@ -187,6 +208,28 @@ impl Db {
             "UPDATE media SET width = ?2, height = ?3, duration_ms = ?4 WHERE id = ?1",
             params![id, info.width, info.height, info.duration_ms as i64],
         )?;
+        Ok(())
+    }
+
+    /// Formato do vídeo ("?" = o ffmpeg não reconheceu).
+    pub fn set_media_codec(&self, id: i64, codec: &str) -> Result<()> {
+        self.conn().execute("UPDATE media SET codec = ?2 WHERE id = ?1", params![id, codec])?;
+        Ok(())
+    }
+
+    /// O vídeo passa a usar outro arquivo: o convertido (`original` = o de antes) ou, de volta, o
+    /// original (`None`). Nome, miniatura, repetição e lugar na biblioteca ficam.
+    pub fn swap_media_file(&self, id: i64, file: &str, codec: &str, size_bytes: u64, original: Option<&str>) -> Result<()> {
+        self.conn().execute(
+            "UPDATE media SET file = ?2, codec = ?3, size_bytes = ?4, original = ?5 WHERE id = ?1",
+            params![id, file, codec, size_bytes as i64, original],
+        )?;
+        Ok(())
+    }
+
+    /// O original de um vídeo convertido foi apagado.
+    pub fn forget_media_original(&self, id: i64) -> Result<()> {
+        self.conn().execute("UPDATE media SET original = NULL WHERE id = ?1", [id])?;
         Ok(())
     }
 
@@ -312,6 +355,23 @@ mod tests {
         assert!(db.rename_media(img.id, "  ").is_err());
         assert_eq!(db.delete_media(img.id).unwrap().file, "a.jpg");
         assert!(db.get_media(img.id).is_err());
+    }
+
+    #[test]
+    fn converted_video_keeps_its_place_and_the_original() {
+        let db = Db::open_in_memory().unwrap();
+        let v = db.add_media(MediaKind::Video, "Testemunho", "a.webm", 20, false).unwrap();
+        assert!(v.codec.is_empty() && !v.heavy, "ainda não visto: não oferece converter");
+        db.set_media_codec(v.id, "av1").unwrap();
+        assert!(db.get_media(v.id).unwrap().heavy);
+        db.swap_media_file(v.id, "b.mp4", "h264", 50, Some("a.webm")).unwrap();
+        let c = db.get_media(v.id).unwrap();
+        assert_eq!((c.name.as_str(), c.file.as_str(), c.original.as_deref(), c.size_bytes, c.heavy), ("Testemunho", "b.mp4", Some("a.webm"), 50, false));
+        db.forget_media_original(v.id).unwrap();
+        assert!(db.get_media(v.id).unwrap().original.is_none());
+        for (codec, heavy) in [("hevc", false), ("vp9", false), ("?", false), ("av1", true), ("mpeg2video", true)] {
+            assert_eq!(heavy_codec(codec), heavy, "{codec}");
+        }
     }
 
     #[test]

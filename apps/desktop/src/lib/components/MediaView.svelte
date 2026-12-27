@@ -3,13 +3,14 @@
   // (leve até em computador fraco); vídeo toca de verdade só no telão.
   import { onMount } from "svelte";
   import { live } from "../live.svelte";
-  import { api, inTauri, onMedia, type Background, type MediaFilter, type MediaItem } from "../api";
+  import { api, inTauri, onMedia, type Background, type Conversion, type MediaFilter, type MediaItem } from "../api";
   import { fmtSize, fmtTime, importBrowserFiles, importPaths, mediaUrl, pickAndImport } from "../media";
   import Icon from "./Icon.svelte";
   import CameraFeed from "./CameraFeed.svelte";
   import PresentationsView from "./PresentationsView.svelte";
   import { modules } from "../modules.svelte";
   import { isPresentation, presInbox } from "../presentations.svelte";
+  import { conversions } from "../conversions.svelte";
 
   type Mode = "videos" | "images" | "audios" | "presentations";
   // `onmode`: mostra as abas Vídeos / Imagens / Áudios (tela "Mídia").
@@ -64,12 +65,13 @@
   });
 
   onMount(() => {
+    conversions.init();
     onMedia(load);
     const onErr = (e: Event) => {
       const m = (e as CustomEvent<MediaItem>).detail;
       live.showError(
         m.kind === "video"
-          ? `“${m.name}” não abre neste computador. Converta para MP4 (H.264) ou WebM e importe de novo.`
+          ? `A prévia de “${m.name}” não abre neste computador. Use “Converter para H.264” no menu ⋮ do vídeo.`
           : m.kind === "audio"
             ? `O áudio “${m.name}” não abriu. Use MP3, M4A, OGG ou WAV.`
             : `A imagem “${m.name}” não abriu. Use JPG, PNG ou WebP.`,
@@ -185,6 +187,24 @@
     }
   }
 
+  // ----- Converter (AV1 e outros formatos pesados → H.264) -----
+  const attempt = async (fn: () => Promise<void>) => {
+    menuFor = null;
+    try {
+      await fn();
+    } catch (e) {
+      live.showError(String(e));
+    }
+  };
+  const convert = (m: MediaItem) => attempt(() => api.convertMedia(m.id));
+  const canConvert = (m: MediaItem) => m.kind === "video" && !!m.codec && m.codec !== "h264" && !conversions.of(m.id);
+  const convLabel = { waiting: "Na fila", running: "Convertendo", ready: "Pronto: entra ao sair do telão" };
+  function deleteOriginal(m: MediaItem) {
+    menuFor = null;
+    if (!confirm(`Apagar o original de “${m.name}”? Fica só o convertido, e não dá para desfazer.`)) return;
+    void attempt(() => api.deleteOriginal(m.id));
+  }
+
   async function remove(m: MediaItem) {
     menuFor = null;
     if (!confirm(`Apagar “${m.name}” da biblioteca? O arquivo copiado para o Lumen também é apagado.`)) return;
@@ -214,6 +234,18 @@
 </script>
 
 <svelte:window onclick={() => (menuFor = null)} />
+
+{#snippet converting(m: MediaItem, c: Conversion)}
+  <div class="conv" role="status" aria-label={`${convLabel[c.step]}: ${c.percent}%`}>
+    <span class={["conv-ring", { "conv-wait": c.step === "waiting" }]} style:--p={`${c.percent}%`}>
+      <b>{c.step === "waiting" ? "…" : `${c.percent}%`}</b>
+    </span>
+    <span class="conv-txt">{convLabel[c.step]}</span>
+    <button class="conv-x" onclick={(e) => { e.stopPropagation(); void attempt(() => api.cancelConversion(m.id)); }} ondblclick={(e) => e.stopPropagation()}>
+      Cancelar
+    </button>
+  </div>
+{/snippet}
 
 <div
   class={["view", { drag: dragOver }]}
@@ -321,6 +353,14 @@
             <div class="tags">
               {#if m.kind !== "image" && m.looped}<span class="tag" title="Repete ao terminar"><Icon name="repeat" size={10} /></span>{/if}
             </div>
+            {#if conversions.of(m.id)}
+              {@render converting(m, conversions.of(m.id)!)}
+            {:else if m.heavy}
+              <button class="conv-btn" title={`Formato ${(m.codec ?? "").toUpperCase()}: pesa para tocar. Converter para H.264 (o original fica guardado).`}
+                onclick={(e) => { e.stopPropagation(); convert(m); }} ondblclick={(e) => e.stopPropagation()}>
+                <Icon name="zap" size={13} /> Converter
+              </button>
+            {/if}
           </div>
           <div class="info">
             {#if renaming?.id === m.id}
@@ -366,6 +406,15 @@
                     <button role="menuitem" class="ghost" onclick={() => toggleLoop(m)}>
                       <Icon name="repeat" size={14} /> {m.looped ? "Não repetir" : "Repetir ao terminar"}
                     </button>
+                  {/if}
+                  {#if canConvert(m)}
+                    <button role="menuitem" class="ghost" onclick={() => convert(m)}><Icon name="zap" size={14} /> Converter para H.264</button>
+                  {/if}
+                  {#if m.original && !conversions.of(m.id)}
+                    <button role="menuitem" class="ghost" onclick={() => attempt(() => api.restoreOriginal(m.id))}>
+                      <Icon name="restart" size={14} /> Voltar ao original
+                    </button>
+                    <button role="menuitem" class="ghost" onclick={() => deleteOriginal(m)}><Icon name="trash" size={14} /> Apagar o original</button>
                   {/if}
                   <button role="menuitem" class="ghost danger" onclick={() => remove(m)}><Icon name="trash" size={14} /> Apagar</button>
                 </div>
@@ -422,6 +471,17 @@
     font-variant-numeric: tabular-nums; }
   .badge { position: absolute; left: 8px; top: 8px; padding: 2px 8px; border-radius: 6px; font-size: 10px; font-weight: 800; letter-spacing: .06em; }
   .on-air { background: var(--live); color: #fff; }
+  .conv-btn { position: absolute; right: 8px; top: 8px; height: 28px; padding: 0 10px; display: inline-flex; align-items: center; gap: 5px;
+    border: 0; border-radius: 8px; background: var(--warn); color: #1a1204; font-size: 12px; font-weight: 800; }
+  .conv-btn:hover { filter: brightness(1.1); }
+  .conv { position: absolute; inset: 0; display: flex; flex-direction: column; align-items: center; justify-content: center; gap: 6px;
+    background: rgba(5, 6, 10, 0.78); color: #fff; text-align: center; }
+  .conv-ring { width: 52px; height: 52px; border-radius: 50%; display: grid; place-items: center;
+    background: radial-gradient(closest-side, #0b0d13 79%, transparent 80%), conic-gradient(var(--pr-l) var(--p), rgba(255, 255, 255, 0.16) 0); }
+  .conv-ring b { font-size: 13px; font-variant-numeric: tabular-nums; }
+  .conv-wait { opacity: 0.7; }
+  .conv-txt { font-size: 11px; font-weight: 600; padding: 0 8px; }
+  .conv-x { height: 24px; padding: 0 10px; border: 0; border-radius: 7px; background: rgba(255, 255, 255, 0.14); color: #fff; font-size: 11px; }
   .tags { position: absolute; left: 8px; bottom: 8px; display: flex; gap: 4px; }
   .tag { display: inline-flex; align-items: center; padding: 2px 7px; border-radius: 6px; background: rgba(0, 0, 0, 0.72);
     color: #fff; font-size: 10px; font-weight: 700; }

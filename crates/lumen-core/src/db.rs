@@ -84,6 +84,13 @@ fn migrate(conn: &Connection) -> Result<()> {
     if !song_cols.iter().any(|c| c == "bpm") {
         conn.execute_batch("ALTER TABLE songs ADD COLUMN bpm INTEGER NOT NULL DEFAULT 0")?;
     }
+    let media_cols: Vec<String> = conn
+        .prepare("SELECT name FROM pragma_table_info('media')")?
+        .query_map([], |r| r.get(0))?
+        .collect::<std::result::Result<_, _>>()?;
+    if !media_cols.iter().any(|c| c == "codec") {
+        conn.execute_batch("ALTER TABLE media ADD COLUMN codec TEXT NOT NULL DEFAULT ''; ALTER TABLE media ADD COLUMN original TEXT;")?;
+    }
     Ok(())
 }
 
@@ -376,6 +383,27 @@ mod tests {
 
     fn song(title: &str, artist: &str, lyrics: &str) -> Song {
         Song { title: title.into(), artist: artist.into(), lyrics: lyrics.into(), ..Default::default() }
+    }
+
+    #[test]
+    fn old_media_table_gains_the_new_columns() {
+        let dir = tempfile::tempdir().unwrap();
+        let path = dir.path().join("lumen.db");
+        let old = Connection::open(&path).unwrap();
+        old.execute_batch(
+            "CREATE TABLE media (id INTEGER PRIMARY KEY, kind TEXT NOT NULL, name TEXT NOT NULL, file TEXT NOT NULL UNIQUE,
+             thumb TEXT, width INTEGER NOT NULL DEFAULT 0, height INTEGER NOT NULL DEFAULT 0, duration_ms INTEGER NOT NULL DEFAULT 0,
+             size_bytes INTEGER NOT NULL DEFAULT 0, background INTEGER NOT NULL DEFAULT 0, looped INTEGER NOT NULL DEFAULT 0,
+             added_at INTEGER NOT NULL DEFAULT (unixepoch()));
+             INSERT INTO media(kind, name, file) VALUES ('video', 'Antigo', 'a.mp4');",
+        )
+        .unwrap();
+        drop(old);
+        for _ in 0..2 {
+            let db = Db::open(&path).unwrap();
+            let m = &db.list_media(crate::media::MediaFilter::All, "").unwrap()[0];
+            assert_eq!((m.name.as_str(), m.codec.as_str(), m.original.as_deref()), ("Antigo", "", None));
+        }
     }
 
     #[test]
