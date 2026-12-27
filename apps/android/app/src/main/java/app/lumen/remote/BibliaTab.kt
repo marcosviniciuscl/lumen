@@ -18,8 +18,8 @@ import androidx.compose.foundation.layout.height
 import androidx.compose.foundation.layout.padding
 import androidx.compose.foundation.layout.width
 import androidx.compose.foundation.lazy.LazyColumn
+import androidx.compose.foundation.lazy.LazyListState
 import androidx.compose.foundation.lazy.items
-import androidx.compose.foundation.lazy.rememberLazyListState
 import androidx.compose.foundation.rememberScrollState
 import androidx.compose.foundation.shape.RoundedCornerShape
 import androidx.compose.foundation.text.BasicTextField
@@ -36,7 +36,6 @@ import androidx.compose.runtime.LaunchedEffect
 import androidx.compose.runtime.getValue
 import androidx.compose.runtime.mutableStateOf
 import androidx.compose.runtime.remember
-import androidx.compose.runtime.saveable.rememberSaveable
 import androidx.compose.runtime.setValue
 import androidx.compose.ui.Alignment
 import androidx.compose.ui.Modifier
@@ -64,21 +63,53 @@ private object Recents {
     }
 }
 
+/**
+ * O que a aba Bíblia mostra. Fica acima da aba (em `ControlScreen`): trocar de aba e voltar
+ * continua de onde estava (busca, capítulo, versículo escolhido e rolagem).
+ */
+class BibleUi {
+    var versions by mutableStateOf<List<BibleVersion>>(emptyList())
+    var version by mutableStateOf("")
+    var ref by mutableStateOf("")
+    var result by mutableStateOf<BibleLookup?>(null)
+    var error by mutableStateOf<String?>(null)
+    /** Versículo escolhido: Projetar começa nele e o Próximo segue para os seguintes. */
+    var from by mutableStateOf<Int?>(null)
+    /** Busca ("referência|versão") que deu o `result`: voltar à aba não busca de novo. */
+    var loadedFor = ""
+    /** Último versículo no ar que a aba acompanhou ("livro|capítulo|versículo|versão"). */
+    var followed = ""
+    val list = LazyListState()
+}
+
+/** Versículo da Bíblia no ar agora: livro, capítulo, versículo e versão. */
+private data class BibleAir(val book: String, val chapter: Int, val verse: Int, val version: String) {
+    val key get() = "$book|$chapter|$verse|$version"
+}
+
+/** O item no ar é da Bíblia? `source` "João 3|ARC" (ou "João 3:16-18|ARC") e rótulo "3:16". */
+private fun bibleOnAir(s: LiveState): BibleAir? {
+    val c = s.live ?: return null
+    val it = s.item(c.item)?.takeIf { it.kind == "bible" } ?: return null
+    val (refs, ver) = it.source?.split('|')?.takeIf { p -> p.size == 2 } ?: return null
+    val (ch, v) = it.slides.getOrNull(c.slide)?.label?.split(':')?.mapNotNull { n -> n.toIntOrNull() }?.takeIf { n -> n.size == 2 } ?: return null
+    return BibleAir(refs.substringBeforeLast(' '), ch, v, ver)
+}
+
 /** Aba "Bíblia" (prancha 11d). */
 @OptIn(ExperimentalLayoutApi::class)
 @Composable
-fun BibleTab(client: LumenClient) {
+fun BibleTab(client: LumenClient, ui: BibleUi) {
     val ctx = LocalContext.current
-    var versions by remember { mutableStateOf<List<BibleVersion>>(emptyList()) }
-    var version by rememberSaveable { mutableStateOf("") }
-    var ref by rememberSaveable { mutableStateOf("") }
-    var result by remember { mutableStateOf<BibleLookup?>(null) }
-    var error by remember { mutableStateOf<String?>(null) }
-    // Versículo escolhido: Projetar começa nele e o Próximo segue para os seguintes.
-    var from by remember { mutableStateOf<Int?>(null) }
+    var versions by ui::versions
+    var version by ui::version
+    var ref by ui::ref
+    var result by ui::result
+    var error by ui::error
+    var from by ui::from
     var recents by remember { mutableStateOf(Recents.load(ctx)) }
     val live by client.state.collectAsStateWithLifecycle()
-    val listState = rememberLazyListState()
+    val listState = ui.list
 
     LaunchedEffect(Unit) {
         runCatching { client.query<List<BibleVersion>>("bible_versions") }.onSuccess { versions = it }
@@ -93,14 +124,16 @@ fun BibleTab(client: LumenClient) {
         val v = (live ?: LiveState()).bibleVersionIn(versions) ?: return@LaunchedEffect
         if (version.isBlank() || versions.any { it.abbrev.equals(chosen, ignoreCase = true) }) version = v
     }
-    // Busca enquanto digita ("jo 3 16" → João 3:16).
+    // Busca enquanto digita ("jo 3 16" → João 3:16). Voltando à aba, a busca já feita fica.
     LaunchedEffect(ref, version) {
-        if (ref.isBlank() || version.isBlank()) { result = null; error = null; return@LaunchedEffect }
+        if (ref.isBlank() || version.isBlank()) { result = null; error = null; ui.loadedFor = ""; return@LaunchedEffect }
+        val key = "$ref|$version"
+        if (ui.loadedFor == key) return@LaunchedEffect
         delay(350)
         runCatching {
             client.query<BibleLookup>("bible_lookup", buildJsonObject { put("reference", ref); put("version", version) })
         }.onSuccess {
-            result = it; error = null
+            result = it; error = null; ui.loadedFor = key
             from = it.verseStart ?: it.verses.firstOrNull()?.verse
             val i = it.verses.indexOfFirst { v -> v.verse == from }
             if (i >= 0) listState.scrollToItem(i)
@@ -113,14 +146,27 @@ fun BibleTab(client: LumenClient) {
         // O computador põe o capítulo inteiro no culto: o Próximo (ou o volume) passa os versículos.
         client.send(cmd("show_bible", "reference" to r, "version" to version, "preview" to preview))
     }
+    val air = live?.let(::bibleOnAir)
     // Versículo deste capítulo que está no ar agora.
-    val liveVerse = live?.let { s ->
-        val c = s.live ?: return@let null
-        val it = s.item(c.item)?.takeIf { it.kind == "bible" } ?: return@let null
-        val (refs, ver) = it.source?.split('|')?.takeIf { p -> p.size == 2 } ?: return@let null
+    val liveVerse = air?.let { a ->
         val r = result ?: return@let null
-        val (ch, v) = it.slides.getOrNull(c.slide)?.label?.split(':')?.mapNotNull { n -> n.toIntOrNull() }?.takeIf { n -> n.size == 2 } ?: return@let null
-        v.takeIf { refs.substringBeforeLast(' ') == r.bookName && ch == r.chapter && ver.equals(version, ignoreCase = true) }
+        a.verse.takeIf { a.book == r.bookName && a.chapter == r.chapter && a.version.equals(version, ignoreCase = true) }
+    }
+    // Acompanha o que está no ar: ao abrir a aba (se mudou desde a última vez) e a cada Próximo,
+    // também quando ele passa de capítulo. Sem Bíblia no ar, fica onde a pessoa parou.
+    LaunchedEffect(air?.key) {
+        val a = air ?: return@LaunchedEffect
+        if (a.key == ui.followed) return@LaunchedEffect
+        ui.followed = a.key
+        val r = result
+        if (r != null && r.bookName == a.book && r.chapter == a.chapter && version.equals(a.version, ignoreCase = true)) {
+            from = a.verse
+            val i = r.verses.indexOfFirst { v -> v.verse == a.verse }
+            if (i >= 0) listState.animateScrollToItem(i)
+        } else {
+            version = a.version
+            ref = "${a.book} ${a.chapter}:${a.verse}"
+        }
     }
 
     Column(Modifier.fillMaxSize()) {

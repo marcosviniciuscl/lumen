@@ -489,6 +489,13 @@ scripts/versao.sh       Muda a versão em todos os arquivos (`correcao`, `novida
   - `Model.kt`: espelho dos tipos do Rust;
   - `ControlScreen.kt`: abas;
   - `LiveTab`, `CultoTab`, `BibliaTab`, `ScenesTab` e `MoreTab`: telas;
+  - barra de baixo: Ao vivo, **Bíblia**, Cenas (só com algum telão seguindo as cenas), Mídia e
+    Mais. O Culto abre pelo Mais (pedido do usuário; as pranchas 11b a 11e mostram o Culto na
+    barra);
+  - a aba Bíblia guarda o que mostrava em `BibleUi`, que fica acima dela (`ControlScreen`):
+    trocar de aba e voltar não sai de onde estava (busca, capítulo, versículo escolhido,
+    rolagem). Ela acompanha o versículo no ar (`bibleOnAir`): ao voltar, se ele mudou, e a cada
+    Próximo, também quando passa de capítulo. Sem Bíblia no ar, fica onde a pessoa parou;
   - `CameraMode.kt`: o celular como câmera. Tela deitada e sem botão de projetar (quem filma não
     mexe no telão); no ar (`LiveState.cameraOnAir`), borda vermelha;
   - `ScenesTab.kt`: as câmeras aparecem como foto trocada a cada 5 s (`CameraThumb`), não vídeo;

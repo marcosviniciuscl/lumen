@@ -21,7 +21,7 @@ import androidx.compose.foundation.shape.CircleShape
 import androidx.compose.foundation.shape.RoundedCornerShape
 import androidx.compose.foundation.verticalScroll
 import androidx.compose.material.icons.Icons
-import androidx.compose.material.icons.automirrored.outlined.MenuBook
+import androidx.compose.material.icons.automirrored.filled.List
 import androidx.compose.material.icons.filled.LinkOff
 import androidx.compose.material.icons.outlined.Analytics
 import androidx.compose.material.icons.outlined.DesktopWindows
@@ -66,7 +66,7 @@ import kotlinx.serialization.json.put
 @Composable
 fun MoreTab(
     client: LumenClient, s: LiveState, onUseAsScreen: (String) -> Unit, onCamera: () -> Unit, onDisconnect: () -> Unit,
-    onBible: (() -> Unit)? = null,
+    onService: () -> Unit,
 ) {
     var page by rememberSaveable { mutableStateOf("") }
     val role by client.role.collectAsStateWithLifecycle()
@@ -81,14 +81,14 @@ fun MoreTab(
         ScreenTitle("Mais")
         Column(Modifier.padding(16.dp, 0.dp, 16.dp, 24.dp), verticalArrangement = Arrangement.spacedBy(12.dp)) {
             PreachTimer(client, s) { goal = true }
-            if (onBible != null) MenuRow(Icons.AutoMirrored.Outlined.MenuBook, C.warn, "Bíblia", "Buscar e projetar versículos") { onBible() }
+            MenuRow(Icons.AutoMirrored.Filled.List, C.warn, "Culto", "A ordem do culto e o que foi projetado") { onService() }
             Interactives(client, s)
             MenuRow(Icons.Outlined.DesktopWindows, C.ok, "Telas", "Usar este celular como tela") { page = "screen" }
             MenuRow(
                 Icons.Outlined.Mic, C.live, "Mensagem ao pregador",
                 s.stage.message?.let { "Na tela dele: ${it.text}" } ?: "Enviar alerta discreto",
             ) { message = true }
-            MenuRow(Icons.Outlined.Sensors, C.live, "Câmera do celular", "Transmitir para o telão e para a transmissão") { onCamera() }
+            MenuRow(Icons.Outlined.Sensors, C.live, "Câmera do celular", "Mostrar a imagem do celular no telão") { onCamera() }
             MenuRow(Icons.Filled.LinkOff, C.mu, "Trocar de computador",
                 listOfNotNull("Conectado a ${client.host.name}", roleLabel(role)?.let { "função: $it" }).joinToString(" · ")) { onDisconnect() }
             Text(

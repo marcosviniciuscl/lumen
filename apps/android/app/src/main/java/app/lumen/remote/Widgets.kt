@@ -62,7 +62,7 @@ fun NetImage(url: String?, modifier: Modifier = Modifier, scale: ContentScale = 
     img?.let { Image(it, null, modifier, contentScale = scale) } ?: Box(modifier.background(C.s3))
 }
 
-/** Miniatura do que está no telão (texto por cima da mídia, aviso, modos). */
+/** Miniatura do que está no telão (texto por cima da mídia, modos). */
 @Composable
 fun StagePreview(host: Host, s: LiveState, style: SlideStyle, modifier: Modifier = Modifier) {
     val visual = s.liveMedia?.takeIf { it.kind != "audio" }
@@ -109,17 +109,6 @@ fun StagePreview(host: Host, s: LiveState, style: SlideStyle, modifier: Modifier
                     }
                 }
             } else if (!showMedia) Label("Papel de parede")
-        }
-        s.alert?.let { a ->
-            Row(
-                Modifier.align(Alignment.BottomCenter).fillMaxWidth().background(Color.Black.copy(alpha = 0.65f)).padding(6.dp),
-                horizontalArrangement = Arrangement.spacedBy(6.dp),
-                verticalAlignment = Alignment.CenterVertically,
-            ) {
-                Text("AVISO", color = Color(0xFF1A1200), fontSize = 9.sp, fontWeight = FontWeight.ExtraBold,
-                    modifier = Modifier.clip(RoundedCornerShape(99.dp)).background(C.warn).padding(horizontal = 6.dp, vertical = 1.dp))
-                Text(a.text, color = Color.White, fontSize = 11.sp, maxLines = 1, overflow = TextOverflow.Ellipsis)
-            }
         }
     }
 }

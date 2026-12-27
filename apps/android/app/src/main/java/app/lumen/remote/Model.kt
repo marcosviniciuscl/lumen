@@ -96,9 +96,6 @@ data class Playback(
 }
 
 @Serializable
-data class Alert(val text: String)
-
-@Serializable
 data class Timer(val running: Boolean = false, val elapsedMs: Long = 0, val atMs: Long = 0, val goalMs: Long = 0) {
     fun elapsed(now: Long): Long = elapsedMs + if (running) maxOf(0, now - atMs) else 0
 }
@@ -127,7 +124,6 @@ data class LiveState(
     val cameras: List<Camera> = emptyList(),
     val liveCamera: String? = null,
     val mode: String = "normal",
-    val alert: Alert? = null,
     val stage: Stage = Stage(),
     val sceneSet: SceneSet = SceneSet(),
     val buses: List<Bus> = emptyList(),

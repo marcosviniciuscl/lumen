@@ -71,6 +71,21 @@ interativos, celular) e depois a correção do que apareceu. Feito:
     abaixo); **falta conferir no aparelho** se parou.
   - `ShowCamera` continua tirando o texto do ar (regra antiga, mantida).
 
+## App Android 0.9.5: Bíblia na barra (27/12/2026)
+
+Pedido do usuário: a Bíblia no lugar do Culto na barra do app, e voltar para ela continua de onde
+estava, mostrando o que está no telão.
+
+- Barra: Ao vivo, Bíblia, Cenas (com cenas), Mídia e Mais. O Culto foi para o Mais (as pranchas
+  11b a 11e mostram o Culto na barra).
+- A aba Bíblia guarda a busca, o capítulo, o versículo escolhido e a rolagem ao trocar de aba
+  (`BibleUi`). Com versículo no ar, abre nele e acompanha o Próximo, também passando de capítulo.
+- Saiu o "Enviar aviso rápido…" do Ao vivo e a faixa de aviso da miniatura (o aviso saiu do
+  Lumen, veja abaixo). A câmera do celular diz "Mostrar a imagem do celular no telão".
+- APK 0.9.5 gerado em `apps/desktop/src-tauri/android/`. Passaram compile, testes e lint (os 9
+  avisos antigos). **Falta o usuário conferir no celular**, em especial: trocar de aba e voltar,
+  e o Próximo pelo volume passando de capítulo com a aba aberta.
+
 ## Prévia do Próximo menor (27/12/2026)
 
 Pedido do usuário: a prévia "Próximo / prévia" do painel da direita era grande demais (70% da

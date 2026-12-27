@@ -5,7 +5,6 @@ import androidx.compose.foundation.layout.Column
 import androidx.compose.foundation.layout.fillMaxSize
 import androidx.compose.foundation.layout.padding
 import androidx.compose.material.icons.Icons
-import androidx.compose.material.icons.automirrored.filled.List
 import androidx.compose.material.icons.automirrored.outlined.MenuBook
 import androidx.compose.material.icons.outlined.Image
 import androidx.compose.material.icons.outlined.PlayArrow
@@ -35,14 +34,17 @@ import androidx.lifecycle.compose.collectAsStateWithLifecycle
 
 private enum class Tab(val label: String, val icon: ImageVector) {
     Live("Ao vivo", Icons.Outlined.PlayArrow),
-    Service("Culto", Icons.AutoMirrored.Filled.List),
     Bible("Bíblia", Icons.AutoMirrored.Outlined.MenuBook),
     Scenes("Cenas", Icons.Outlined.Videocam),
     Media("Mídia", Icons.Outlined.Image),
     More("Mais", Icons.Outlined.Settings),
 }
 
-/** Telas do app conectado (prancha 11b–11e): cada aba tem o próprio título, sem barra no topo. */
+/**
+ * Telas do app conectado (prancha 11b–11e): cada aba tem o próprio título, sem barra no topo.
+ * A Bíblia fica sempre na barra, no lugar do Culto (pedido do usuário; as pranchas mostram o
+ * Culto), que abre pelo Mais.
+ */
 @Composable
 fun ControlScreen(client: LumenClient, onDisconnect: () -> Unit, onUseAsScreen: (String) -> Unit, onCamera: () -> Unit) {
     val state by client.state.collectAsStateWithLifecycle()
@@ -51,11 +53,12 @@ fun ControlScreen(client: LumenClient, onDisconnect: () -> Unit, onUseAsScreen: 
     val needsPin by client.needsPin.collectAsStateWithLifecycle()
     var tab by rememberSaveable { mutableStateOf(Tab.Live) }
     val outputs by client.outputs.collectAsStateWithLifecycle()
-    // Com algum telão seguindo as cenas, a aba Cenas entra no lugar da Bíblia (prancha 11l);
-    // a Bíblia continua na busca do Culto e em Mais.
+    // A aba Cenas só aparece com algum telão seguindo as cenas (prancha 11l).
     val scenes = outputs.any { it.scenes }
-    val tabs = Tab.entries.filter { if (scenes) it != Tab.Bible else it != Tab.Scenes }
-    var bibleOpen by rememberSaveable { mutableStateOf(false) }
+    val tabs = Tab.entries.filter { scenes || it != Tab.Scenes }
+    var serviceOpen by rememberSaveable { mutableStateOf(false) }
+    // O que a aba Bíblia mostrava: trocar de aba e voltar não sai de onde estava.
+    val bible = remember { BibleUi() }
     val snack = remember { SnackbarHostState() }
 
     LaunchedEffect(error) {
@@ -78,7 +81,7 @@ fun ControlScreen(client: LumenClient, onDisconnect: () -> Unit, onUseAsScreen: 
                 tabs.forEach { t ->
                     NavigationBarItem(
                         selected = tab == t,
-                        onClick = { tab = t; bibleOpen = false },
+                        onClick = { tab = t; serviceOpen = false },
                         icon = { Icon(t.icon, null) },
                         label = { Text(t.label, fontSize = 12.sp, fontWeight = if (tab == t) FontWeight.Bold else FontWeight.Normal) },
                         colors = NavigationBarItemDefaults.colors(
@@ -99,18 +102,17 @@ fun ControlScreen(client: LumenClient, onDisconnect: () -> Unit, onUseAsScreen: 
                     PairScreen(client)
                 } else if (s == null) {
                     Text("Carregando…", color = C.mu, modifier = Modifier.align(Alignment.Center))
-                } else if (bibleOpen) {
-                    androidx.activity.compose.BackHandler { bibleOpen = false }
-                    BibleTab(client)
+                } else if (serviceOpen) {
+                    androidx.activity.compose.BackHandler { serviceOpen = false }
+                    ServiceTab(client, s)
                 } else when (if (tab in tabs) tab else Tab.Live) {
                     Tab.Live -> LiveTab(client, s)
-                    Tab.Service -> ServiceTab(client, s)
-                    Tab.Bible -> BibleTab(client)
+                    Tab.Bible -> BibleTab(client, bible)
                     Tab.Scenes -> ScenesTab(client, s)
                     Tab.Media -> MediaTab(client)
                     Tab.More -> MoreTab(
                         client, s, onUseAsScreen = onUseAsScreen, onCamera = onCamera, onDisconnect = onDisconnect,
-                        onBible = if (scenes) ({ bibleOpen = true }) else null,
+                        onService = { serviceOpen = true },
                     )
                 }
             }

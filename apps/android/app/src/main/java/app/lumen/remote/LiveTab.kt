@@ -19,19 +19,12 @@ import androidx.compose.foundation.verticalScroll
 import androidx.compose.material.icons.Icons
 import androidx.compose.material.icons.filled.ChevronLeft
 import androidx.compose.material.icons.filled.ChevronRight
-import androidx.compose.material.icons.outlined.Notifications
-import androidx.compose.material3.AlertDialog
 import androidx.compose.material3.Icon
-import androidx.compose.material3.OutlinedTextField
 import androidx.compose.material3.Text
-import androidx.compose.material3.TextButton
 import androidx.compose.runtime.Composable
 import androidx.compose.runtime.DisposableEffect
 import androidx.compose.runtime.getValue
-import androidx.compose.runtime.mutableStateOf
-import androidx.compose.runtime.remember
 import androidx.compose.runtime.rememberUpdatedState
-import androidx.compose.runtime.setValue
 import androidx.compose.ui.Alignment
 import androidx.compose.ui.Modifier
 import androidx.compose.ui.draw.clip
@@ -54,7 +47,6 @@ fun LiveTab(client: LumenClient, s: LiveState) {
         VolumeKeys.handler = { up -> current.send(cmd(if (up) "next" else "prev")) }
         onDispose { VolumeKeys.handler = null }
     }
-    var alertOpen by remember { mutableStateOf(false) }
 
     Column(Modifier.fillMaxSize().verticalScroll(rememberScrollState())) {
         ScreenTitle(s.service.name.ifBlank { "Culto" }) { LatencyPill(client) }
@@ -152,22 +144,6 @@ fun LiveTab(client: LumenClient, s: LiveState) {
                 }
             }
 
-            // Aviso rápido na tela.
-            Row(
-                Modifier.fillMaxWidth().clip(RoundedCornerShape(16.dp)).background(C.warn.copy(alpha = 0.13f))
-                    .clickable { if (s.alert != null) client.send(cmd("hide_alert")) else alertOpen = true }.padding(16.dp, 11.dp),
-                verticalAlignment = Alignment.CenterVertically,
-                horizontalArrangement = Arrangement.spacedBy(12.dp),
-            ) {
-                Icon(Icons.Outlined.Notifications, null, tint = C.warn)
-                Text(
-                    s.alert?.let { "Na tela: ${it.text}" } ?: "Enviar aviso rápido…",
-                    color = C.warn, fontWeight = FontWeight.SemiBold, fontSize = 15.sp, modifier = Modifier.weight(1f),
-                    maxLines = 1, overflow = TextOverflow.Ellipsis,
-                )
-                if (s.alert != null) Text("Tirar", color = C.warn, fontWeight = FontWeight.Bold)
-            }
-
             // Vídeo ou música tocando: o mesmo controle de "Tocando agora".
             if (s.liveMedia?.kind == "video" || s.liveAudio != null) {
                 Section(if (s.liveAudio != null && (s.liveMedia?.kind != "video" || s.playback.muted)) "Música" else "Vídeo no telão") {
@@ -175,27 +151,6 @@ fun LiveTab(client: LumenClient, s: LiveState) {
                 }
             }
         }
-    }
-
-    if (alertOpen) {
-        var text by remember { mutableStateOf("") }
-        AlertDialog(
-            onDismissRequest = { alertOpen = false },
-            title = { Text("Aviso rápido") },
-            text = {
-                OutlinedTextField(
-                    value = text, onValueChange = { text = it }, singleLine = true,
-                    placeholder = { Text("Ex.: Mãe do Pedro, ao berçário") },
-                )
-            },
-            confirmButton = {
-                TextButton(enabled = text.isNotBlank(), onClick = {
-                    client.send(cmd("show_alert", "text" to text.trim()))
-                    alertOpen = false
-                }) { Text("Exibir no telão") }
-            },
-            dismissButton = { TextButton(onClick = { alertOpen = false }) { Text("Cancelar") } },
-        )
     }
 }
 

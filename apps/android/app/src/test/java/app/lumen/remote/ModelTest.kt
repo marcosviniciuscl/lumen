@@ -21,7 +21,7 @@ class ModelTest {
         assertNotNull(s.live)
         assertEquals(item.id, s.live!!.item)
         assertEquals("Primeiro slide\npela rede", s.liveSlide!!.text)
-        assertEquals("Aviso", s.alert!!.text)
+        // O estado antigo ainda traz "alert" (o aviso saiu do Lumen): é ignorado.
         assertEquals("normal", s.mode)
         assertNull(s.liveMedia)
         assertEquals(40 * 60_000L, s.stage.preach.goalMs)
