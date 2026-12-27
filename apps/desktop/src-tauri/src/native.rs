@@ -43,8 +43,10 @@ pub struct Target {
 
 #[allow(clippy::large_enum_variant)] // poucas mensagens; não vale a caixa
 enum Msg {
-    Open { id: String, title: String, target: Option<Target>, settings: Settings, state: Option<LiveState>, reply: mpsc::Sender<Result<bool, String>> },
+    Open { id: String, title: String, target: Option<Target>, settings: Settings, reply: mpsc::Sender<Result<bool, String>> },
     Close(String),
+    /// Em que monitor cada telão está (`Native::places`).
+    Where(mpsc::Sender<HashMap<String, Target>>),
     State(LiveState),
     Settings(String, Settings),
 }
@@ -144,6 +146,19 @@ impl Native {
     pub fn close(&self, id: &str) {
         self.send(Msg::Close(id.to_string()));
     }
+
+    /// Em que monitor a janela de cada telão aberto está de verdade (o vigia de monitores
+    /// confere). Vazio se a linha das janelas estiver ocupada: fica para a próxima conferência.
+    pub fn places(&self) -> HashMap<String, Target> {
+        if self.ids().is_empty() {
+            return HashMap::new();
+        }
+        let (tx, rx) = mpsc::channel();
+        if !self.send(Msg::Where(tx)) {
+            return HashMap::new();
+        }
+        rx.recv_timeout(Duration::from_millis(800)).unwrap_or_default()
+    }
 }
 
 /// Esta saída usa o renderizador nativo? Todo telão de apresentação num monitor.
@@ -217,13 +232,11 @@ pub fn open(app: &AppHandle, cfg: &OutputConfig, title: &str, target: Option<Tar
     }
     ensure_thread(app);
     let (reply, rx) = mpsc::channel();
-    let state = Some(app.state::<AppState>().engine.snapshot());
     let ok = native.send(Msg::Open {
         id: cfg.id.clone(),
         title: title.to_string(),
         target,
         settings: settings_for(app, cfg),
-        state,
         reply,
     });
     if !ok {
@@ -315,7 +328,7 @@ fn ensure_thread(app: &AppHandle) {
                 }
             };
             let _ = tx.send(Some(event_loop.create_proxy()));
-            let mut handler = Handler { app: app2, open, screens: HashMap::new(), gpu: None, state: None };
+            let mut handler = Handler { app: app2, open, screens: HashMap::new(), gpu: None };
             if let Err(e) = event_loop.run_app(&mut handler) {
                 tracing::warn!("janelas nativas: {e}");
             }
@@ -329,7 +342,6 @@ struct Handler {
     open: Arc<Mutex<Vec<String>>>,
     screens: HashMap<WindowId, Screen>,
     gpu: Option<Arc<Gpu>>,
-    state: Option<LiveState>,
 }
 
 impl Handler {
@@ -361,17 +373,21 @@ impl Handler {
                 .or_else(|| list.iter().find(|m| (m.position().x, m.position().y) == t.position))
                 .cloned()
         });
-        // Já aberto: só move.
+        // Já aberto: só move (ou o traz para a frente, se já está no lugar).
         if let Some(s) = self.screens.values().find(|s| s.id == id) {
             let w = s.window.clone();
             match &monitor {
-                Some(m) => w.set_fullscreen(Some(Fullscreen::Borderless(Some(m.clone())))),
+                Some(m) => {
+                    if !crate::place::put_on(&w, m) {
+                        w.focus_window();
+                    }
+                }
                 None => {
                     w.set_fullscreen(None);
                     let _ = w.request_inner_size(winit::dpi::LogicalSize::new(960.0, 540.0));
+                    w.focus_window();
                 }
             }
-            w.focus_window();
             let _ = s.tx.send(Draw::Settings(settings));
             return Ok(monitor.is_some());
         }
@@ -412,7 +428,10 @@ impl Handler {
         let (tx, rx) = mpsc::channel();
         let cams = camera_opener(self.app.clone());
         let win = window.clone();
-        let state = self.state.clone();
+        // Sempre o que está no ar agora, nunca um estado guardado: com os telões fechados a pausa
+        // não chegava aqui, e o vídeo pausado voltava a tocar quando o projetor religava. O que
+        // mudar daqui em diante já está na fila (`pass_on`).
+        let state = self.app.state::<AppState>().engine.snapshot();
         let (mirror, frames) = mirror_encoder(&id);
         set_mirror(&self.app, &id, Some(frames));
         let thread = std::thread::Builder::new()
@@ -430,10 +449,7 @@ impl ApplicationHandler<Msg> for Handler {
 
     fn user_event(&mut self, el: &ActiveEventLoop, msg: Msg) {
         match msg {
-            Msg::Open { id, title, target, settings, state, reply } => {
-                if self.state.is_none() {
-                    self.state = state;
-                }
+            Msg::Open { id, title, target, settings, reply } => {
                 let r = self.open(el, id, title, target, settings);
                 let _ = reply.send(r);
             }
@@ -446,7 +462,13 @@ impl ApplicationHandler<Msg> for Handler {
                 for s in self.screens.values() {
                     let _ = s.tx.send(Draw::State(st.clone()));
                 }
-                self.state = Some(st);
+            }
+            Msg::Where(reply) => {
+                let at = self.screens.values().filter_map(|s| {
+                    let m = crate::place::monitor_of(&s.window)?;
+                    Some((s.id.clone(), Target { name: m.name(), position: (m.position().x, m.position().y) }))
+                });
+                let _ = reply.send(at.collect());
             }
             Msg::Settings(id, mut set) => {
                 if let Some(s) = self.screens.values().find(|s| s.id == id) {
@@ -541,7 +563,7 @@ fn draw_loop(
     gpu: Arc<Gpu>,
     settings: Settings,
     cams: lumen_render::CameraOpener,
-    state: Option<LiveState>,
+    state: LiveState,
     rx: mpsc::Receiver<Draw>,
     // Cópias prontas do telão, para comprimir.
     mirror: mpsc::Sender<Vec<u8>>,
@@ -587,9 +609,7 @@ fn draw_loop(
     let (mut frames, mut lost, mut busy, mut since) = (0u32, 0u32, Duration::ZERO, std::time::Instant::now());
     let mut out = Output::new(gpu.clone(), settings, cams);
     out.resize(config.width, config.height);
-    if let Some(st) = state {
-        out.set_state(st);
-    }
+    out.set_state(state);
     let mut wake = Wake::Now;
     let mut hint_was = false;
     // Desenhar mesmo sem novidade (o primeiro quadro, ou a janela recusou o anterior).
@@ -700,14 +720,43 @@ fn draw_loop(
 /// Repassa cada estado novo aos telões nativos.
 pub fn forward_states(app: &AppHandle) {
     let app = app.clone();
-    let mut rx = app.state::<AppState>().engine.subscribe();
-    tauri::async_runtime::spawn(async move {
-        while rx.changed().await.is_ok() {
-            let st = rx.borrow_and_update().clone();
-            let native = app.state::<Native>();
-            if !native.ids().is_empty() {
-                native.send(Msg::State(st));
-            }
-        }
-    });
+    let rx = app.state::<AppState>().engine.subscribe();
+    tauri::async_runtime::spawn(pass_on(rx, move |st| {
+        app.state::<Native>().send(Msg::State(st));
+    }));
+}
+
+/// Todo estado novo, sem olhar se há telão aberto: o que mudasse enquanto um telão abre se perderia.
+async fn pass_on(mut rx: lumen_server::watch::Receiver<LiveState>, send: impl Fn(LiveState)) {
+    while rx.changed().await.is_ok() {
+        let st = rx.borrow_and_update().clone();
+        send(st);
+    }
+}
+
+#[cfg(test)]
+mod tests {
+    use super::*;
+    use lumen_core::engine::Command;
+    use lumen_core::{Db, Engine, MediaKind};
+
+    /// Projetor desligado, a pessoa pausa o vídeo e o projetor volta: o telão começa pausado.
+    #[test]
+    fn what_changes_with_every_screen_closed_is_not_lost() {
+        let e = Engine::new(Db::open_in_memory().unwrap());
+        let id = e.db().add_media(MediaKind::Video, "Vídeo", "v.mp4", 1, false).unwrap().id;
+        let (tx, seen) = mpsc::channel();
+        let rx = e.subscribe();
+        std::thread::spawn(move || tauri::async_runtime::block_on(pass_on(rx, move |st| drop(tx.send(st)))));
+        e.apply(Command::AddMedia { media_id: id, adhoc: false }).unwrap();
+        let item = e.snapshot().service.items[0].id;
+        e.apply(Command::GoLive { item, slide: 0 }).unwrap();
+        e.apply(Command::MediaPause { audio: false }).unwrap();
+        // O telão que abre agora parte daqui (`Handler::open`)...
+        assert!(e.snapshot().live_media.is_some() && !e.snapshot().playback.playing);
+        // ...e a última mudança também foi mandada, sem nenhum telão aberto.
+        let want = e.snapshot().revision;
+        let last = std::iter::from_fn(|| seen.recv_timeout(Duration::from_secs(5)).ok()).find(|s| s.revision == want);
+        assert!(!last.expect("a pausa não foi mandada").playback.playing);
+    }
 }

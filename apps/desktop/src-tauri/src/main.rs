@@ -19,6 +19,7 @@ mod midi;
 mod monitors;
 mod native;
 mod notices;
+mod place;
 mod present;
 mod screens;
 mod screencap;

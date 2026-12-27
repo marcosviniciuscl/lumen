@@ -5,7 +5,9 @@
 //! - Projetor que volta, ou que é ligado depois de o Lumen abrir: o telão abre sozinho nele.
 //! - Projetor de outro nome (outra igreja, outro cabo): o Telão principal sem o monitor dele abre
 //!   no monitor novo, que passa a ser o dele.
-//! - Monitor que mudou de lugar, ou janela que o sistema tirou do monitor dela: o telão volta.
+//! - Monitor que mudou de lugar, ou janela que o sistema tirou do monitor dela: o telão volta. A
+//!   conferência é sempre da janela, não só da lista de monitores: o projetor que pisca (some e
+//!   volta em menos de 1 s) não muda a lista entre duas conferências.
 //! - Telão fechado à mão com o projetor ligado não reabre (só quando o projetor reconectar).
 //!
 //! Também faz a abertura ao iniciar (a primeira conferência, depois que a janela do operador
@@ -50,6 +52,8 @@ pub enum Why {
     Arrived,
     /// Já estava aberta: o monitor mudou de lugar ou a janela saiu dele.
     Moved,
+    /// A janela saiu do monitor e não obedeceu ao pedido de voltar: fecha e abre de novo.
+    Stuck,
 }
 
 /// O que o vigia sabe agora.
@@ -63,8 +67,58 @@ pub struct Seen<'a> {
     pub open: &'a HashSet<String>,
     /// Telas que o vigia fechou porque o monitor sumiu.
     pub waiting: &'a HashSet<String>,
-    /// Telas abertas cuja janela está fora do monitor delas (o sistema levou).
-    pub strayed: &'a HashSet<String>,
+    /// Telas abertas cuja janela está fora do monitor delas (o sistema levou) e como trazer de
+    /// volta: `Why::Moved` ou `Why::Stuck`.
+    pub strayed: &'a HashMap<String, Why>,
+}
+
+/// O que fazer com um telão que está (ou estava) fora do monitor dele.
+#[derive(Clone, Copy, Debug, PartialEq, Eq)]
+enum Fix {
+    /// Pede para a janela voltar.
+    Move,
+    /// Ela não obedeceu: fecha e abre de novo no monitor certo.
+    Reopen,
+    /// Nada resolveu: avisa o operador (e continua tentando, mais devagar).
+    GiveUp,
+    /// Voltou ao lugar.
+    Back,
+}
+
+/// Acompanha um telão fora do monitor dele.
+#[derive(Default)]
+struct Stray {
+    /// Conferências seguidas fora do lugar (uma só pode ser a janela ainda indo para lá).
+    away: u8,
+    /// Vezes que o Lumen já tentou trazer de volta.
+    tries: u8,
+}
+
+impl Stray {
+    fn check(&mut self, out: bool) -> Option<Fix> {
+        if !out {
+            let tried = self.tries > 0;
+            *self = Self::default();
+            return tried.then_some(Fix::Back);
+        }
+        self.away += 1;
+        if self.away < 2 {
+            return None;
+        }
+        self.away = 0;
+        self.tries += 1;
+        match self.tries {
+            1 => Some(Fix::Move),
+            2 | 3 => Some(Fix::Reopen),
+            4 => Some(Fix::GiveUp),
+            5..=18 => None,
+            // A cada 30 s, mais uma vez.
+            _ => {
+                self.tries = 4;
+                Some(Fix::Reopen)
+            }
+        }
+    }
 }
 
 /// Decide o que fazer com as telas, comparando os monitores de antes com os de agora.
@@ -95,7 +149,7 @@ pub fn plan(outputs: &[OutputConfig], s: &Seen) -> Vec<Action> {
             continue;
         }
         let why = if open {
-            ((!startup && arrived(m)) || moved(m) || s.strayed.contains(&o.id)).then_some(Why::Moved)
+            s.strayed.get(&o.id).copied().or(((!startup && arrived(m)) || moved(m)).then_some(Why::Moved))
         } else if arrived(m) && (o.auto_open || s.waiting.contains(&o.id)) {
             Some(if startup { Why::Startup } else { Why::Arrived })
         } else {
@@ -144,6 +198,14 @@ fn window_monitor(w: &tauri::WebviewWindow, now: &[Mon]) -> Option<String> {
     now.iter().find(|n| n.x == p.x && n.y == p.y && n.w == z.width && n.h == z.height).map(|n| n.name.clone())
 }
 
+/// Nome do monitor onde o telão nativo está, como em `monitors`.
+fn place_monitor(at: &crate::native::Target, now: &[Mon]) -> Option<String> {
+    now.iter()
+        .find(|n| at.name.as_ref() == Some(&n.name))
+        .or_else(|| now.iter().find(|n| (n.x, n.y) == at.position))
+        .map(|n| n.name.clone())
+}
+
 /// Liga o vigia (uma thread; confere a cada segundo).
 pub fn start(app: &AppHandle) {
     let app = app.clone();
@@ -163,9 +225,8 @@ pub fn waiting() -> Vec<String> {
 fn watch(app: AppHandle) {
     let mut last: Option<Vec<Mon>> = None;
     let mut waiting: HashSet<String> = HashSet::new();
-    // Quantas conferências seguidas a janela ficou fora do monitor dela (2 = leva de volta; uma
-    // só pode ser a janela ainda indo para o lugar).
-    let mut away: HashMap<String, u8> = HashMap::new();
+    let mut stray: HashMap<String, Stray> = HashMap::new();
+    let mut operator_was: Option<String> = None;
     let mut ready = false;
     loop {
         std::thread::sleep(Duration::from_secs(1));
@@ -181,23 +242,54 @@ fn watch(app: AppHandle) {
         let Some(operator) = app
             .get_webview_window("main")
             .and_then(|w| window_monitor(&w, &now))
+            // O sistema não soube dizer: vale o de antes, se ainda está ligado (não deixa de conferir).
+            .or_else(|| operator_was.take().filter(|o| now.iter().any(|n| &n.name == o)))
         else {
             continue;
         };
+        operator_was = Some(operator.clone());
         let open: HashSet<String> = crate::screens::open_screens(app.clone()).into_iter().collect();
         if last.as_deref() == Some(now.as_slice()) && open.is_empty() && waiting.is_empty() {
             continue;
         }
         let outputs = crate::screens::outputs(&app.state::<AppState>());
-        // Janela fora do monitor dela (só a versão web; o telão nativo se põe no lugar sozinho).
-        let mut strayed = HashSet::new();
+        // Janela fora do monitor dela: pergunta ao sistema onde cada uma está.
+        let mut strayed = HashMap::new();
+        stray.retain(|id, _| open.contains(id));
+        let places = app.state::<crate::native::Native>().places();
         for o in outputs.iter().filter(|o| open.contains(&o.id) && !o.network) {
             let Some(m) = o.monitor.as_deref().filter(|m| *m != operator && now.iter().any(|n| n.name == *m)) else { continue };
-            let Some(w) = app.get_webview_window(&crate::screens::label_for(&o.id)) else { continue };
-            let n = away.entry(o.id.clone()).or_default();
-            *n = if window_monitor(&w, &now).is_some_and(|wm| wm != m) { n.saturating_add(1) } else { 0 };
-            if *n >= 2 {
-                strayed.insert(o.id.clone());
+            let on = match places.get(&o.id) {
+                Some(at) => place_monitor(at, &now),
+                None => app.get_webview_window(&crate::screens::label_for(&o.id)).and_then(|w| window_monitor(&w, &now)),
+            };
+            // Não deu para saber: não conta nem como fora nem como de volta.
+            let Some(on) = on else { continue };
+            let Some(fix) = stray.entry(o.id.clone()).or_default().check(on != m) else { continue };
+            tracing::debug!(target: "lumen::telao", "“{}” está em {on}, o monitor dele é {m}: {fix:?}", o.name);
+            match fix {
+                Fix::Move => {
+                    strayed.insert(o.id.clone(), Why::Moved);
+                }
+                Fix::Reopen => {
+                    strayed.insert(o.id.clone(), Why::Stuck);
+                }
+                Fix::GiveUp => crate::notices::add(
+                    &app,
+                    Level::Error,
+                    "screen",
+                    "Telão no monitor errado",
+                    &format!("“{}” está em {on} e não voltou para {m}. Feche-o (Esc) e abra de novo em Telas.", o.name),
+                    true,
+                ),
+                Fix::Back => crate::notices::add(
+                    &app,
+                    Level::Ok,
+                    "screen",
+                    "Telão de volta ao projetor",
+                    &format!("O sistema tinha levado “{}” para outro monitor. O Lumen o pôs de volta em {m}.", o.name),
+                    true,
+                ),
             }
         }
         if last.as_deref() != Some(now.as_slice()) {
@@ -210,8 +302,9 @@ fn watch(app: AppHandle) {
         let seen = Seen { before: last.as_deref(), now: &now, operator: &operator, open: &open, waiting: &waiting, strayed: &strayed };
         for action in plan(&outputs, &seen) {
             run(&app, &outputs, &action, &mut waiting);
-            if let Action::Open { id, .. } | Action::Adopt { id, .. } = &action {
-                away.remove(id);
+            // Aberto agora: a contagem recomeça (a de quem está sendo trazido de volta continua).
+            if let Action::Open { id, why: Why::Startup | Why::Arrived, .. } | Action::Adopt { id, .. } = &action {
+                stray.remove(id);
             }
         }
         waiting.retain(|id| outputs.iter().any(|o| &o.id == id));
@@ -220,6 +313,20 @@ fn watch(app: AppHandle) {
         }
         last = Some(now);
     }
+}
+
+/// Abre a tela no monitor dela (aberta, só vai para lá). `Why::Stuck`: fecha antes.
+fn open_or_reopen(app: &AppHandle, id: &str, why: Why) -> Result<bool, String> {
+    if why == Why::Stuck {
+        crate::screens::close_screen(app.clone(), id.to_string())?;
+        for _ in 0..40 {
+            if !crate::screens::open_screens(app.clone()).iter().any(|o| o == id) {
+                break;
+            }
+            std::thread::sleep(Duration::from_millis(50));
+        }
+    }
+    crate::screens::open_screen(app.clone(), id.to_string())
 }
 
 fn run(app: &AppHandle, outputs: &[OutputConfig], action: &Action, waiting: &mut HashSet<String>) {
@@ -240,7 +347,7 @@ fn run(app: &AppHandle, outputs: &[OutputConfig], action: &Action, waiting: &mut
                 true,
             );
         }
-        Action::Open { id, monitor, why } => match crate::screens::open_screen(app.clone(), id.clone()) {
+        Action::Open { id, monitor, why } => match open_or_reopen(app, id, *why) {
             Ok(_) => {
                 waiting.remove(id);
                 if *why == Why::Arrived {
@@ -300,7 +407,7 @@ mod tests {
     }
 
     fn run_plan(outputs: &[OutputConfig], before: Option<&[Mon]>, now: &[Mon], open: &[&str], waiting: &[&str]) -> Vec<Action> {
-        let (open, waiting, strayed) = (set(open), set(waiting), set(&[]));
+        let (open, waiting, strayed) = (set(open), set(waiting), HashMap::new());
         plan(outputs, &Seen { before, now, operator: "eDP-1", open: &open, waiting: &waiting, strayed: &strayed })
     }
 
@@ -355,9 +462,41 @@ mod tests {
         let left = [mon("HDMI-1-0", 0), mon("eDP-1", 1920)];
         assert_eq!(run_plan(&outs, Some(&right), &left, &["main"], &[]), vec![open("main", "HDMI-1-0", Why::Moved)]);
         // Nada mudou, mas o sistema levou a janela para outro monitor.
-        let (o, w, s) = (set(&["main"]), set(&[]), set(&["main"]));
-        let seen = Seen { before: Some(&right), now: &right, operator: "eDP-1", open: &o, waiting: &w, strayed: &s };
-        assert_eq!(plan(&outs, &seen), vec![open("main", "HDMI-1-0", Why::Moved)]);
+        for why in [Why::Moved, Why::Stuck] {
+            let (o, w, s) = (set(&["main"]), set(&[]), HashMap::from([("main".to_string(), why)]));
+            let seen = Seen { before: Some(&right), now: &right, operator: "eDP-1", open: &o, waiting: &w, strayed: &s };
+            assert_eq!(plan(&outs, &seen), vec![open("main", "HDMI-1-0", why)]);
+        }
+    }
+
+    /// O divisor HDMI religado: o monitor some e volta em 0,3 s, a lista não muda, mas a janela
+    /// ficou na tela do operador.
+    #[test]
+    fn stray_screen_is_brought_back_then_reopened_then_reported() {
+        let mut s = Stray::default();
+        assert_eq!(s.check(false), None);
+        // Uma vez fora pode ser a janela ainda indo para o lugar.
+        assert_eq!(s.check(true), None);
+        assert_eq!(s.check(true), Some(Fix::Move));
+        assert_eq!(s.check(false), Some(Fix::Back), "voltou: avisa uma vez");
+        assert_eq!(s.check(false), None);
+
+        // Não obedece: reabre duas vezes, avisa uma e segue tentando de 30 em 30 s.
+        let all: Vec<Fix> = (0..128).filter_map(|_| s.check(true)).collect();
+        assert_eq!(all[..4], [Fix::Move, Fix::Reopen, Fix::Reopen, Fix::GiveUp]);
+        assert!(all[4..].iter().all(|f| *f == Fix::Reopen));
+        assert_eq!(all[4..].len(), 4);
+        assert_eq!(s.check(false), Some(Fix::Back));
+    }
+
+    #[test]
+    fn native_window_is_found_by_name_then_by_position() {
+        let two = [mon("eDP-1", 0), mon("HDMI-1-0", 1920)];
+        let at = |name: Option<&str>, x| crate::native::Target { name: name.map(Into::into), position: (x, 0) };
+        assert_eq!(place_monitor(&at(Some("HDMI-1-0"), 0), &two).as_deref(), Some("HDMI-1-0"));
+        assert_eq!(place_monitor(&at(None, 0), &two).as_deref(), Some("eDP-1"));
+        assert_eq!(place_monitor(&at(Some("outro"), 1920), &two).as_deref(), Some("HDMI-1-0"));
+        assert_eq!(place_monitor(&at(None, 500), &two), None);
     }
 
     #[test]

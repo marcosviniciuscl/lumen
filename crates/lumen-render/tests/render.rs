@@ -860,6 +860,48 @@ fn on_air_video(name: &str, source: &str, rotate: Option<&str>) -> Option<(Outpu
     Some((o, dir))
 }
 
+/// Telão que abre com o vídeo pausado (o projetor religou): mostra o quadro de onde parou e não anda.
+/// Um segundo vermelho, um verde e um azul; pausado no meio do verde.
+#[test]
+fn paused_video_opens_paused() {
+    let colors = "color=c=0xdc1e1e:size=320x180:rate=30:d=1[a];color=c=0x1edc28:size=320x180:rate=30:d=1[b];color=c=0x1e28dc:size=320x180:rate=30:d=1[c];[a][b][c]concat=n=3";
+    let Some((mut o, dir)) = on_air_video("pausado", colors, None) else { return };
+    let mut st = state();
+    st.live_slide = None;
+    st.transition = Transition::Cut;
+    st.live_media = Some(lumen_core::model::MediaRef {
+        id: 1,
+        kind: lumen_core::MediaKind::Video,
+        file: "pausado.mp4".into(),
+        thumb: None,
+        looped: false,
+        duration_ms: 3000,
+        name: "pausado".into(),
+    });
+    // Pausado há um minuto, em 1,5 s.
+    st.playback = lumen_core::model::Playback { playing: false, position_ms: 1500, at_ms: lumen_core::engine::now_ms() - 60_000, volume: 100, muted: false };
+    o = {
+        drop(o);
+        let mut o = Output::new(gpu().unwrap(), Settings { media_dir: dir, ..Settings::default() }, Box::new(|_| None));
+        o.resize(960, 540);
+        o.set_state(st);
+        o
+    };
+    let start = std::time::Instant::now();
+    let mut img = o.render_rgba();
+    while start.elapsed() < std::time::Duration::from_secs(5) && px(&img, 960, 480, 270)[..3].iter().all(|c| *c < 20) {
+        std::thread::sleep(std::time::Duration::from_millis(15));
+        img = o.render_rgba();
+    }
+    is(px(&img, 960, 480, 270), [30, 220, 40], "o quadro de onde parou");
+    let shown = std::time::Instant::now();
+    while shown.elapsed() < std::time::Duration::from_millis(1200) {
+        std::thread::sleep(std::time::Duration::from_millis(30));
+        img = o.render_rgba();
+    }
+    is(px(&img, 960, 480, 270), [30, 220, 40], "pausado não anda");
+}
+
 /// Vídeo de celular em pé (rotação marcada no arquivo): a libmpv derrubava o programa ao girar.
 /// Metade esquerda vermelha e direita azul, girado 90° no sentido horário: vermelho em cima.
 #[test]

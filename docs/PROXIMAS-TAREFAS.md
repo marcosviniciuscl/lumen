@@ -2,6 +2,24 @@
 
 Leia antes o `AGENTS.md` (regras, estrutura, comandos).
 
+## Telão no monitor errado e vídeo pausado que voltou a tocar (27/12/2026)
+
+Relato do usuário na igreja: tirou a energia do divisor HDMI e, ao religar, a projeção ficou na tela
+do notebook e o telão mostrou o papel de parede do Linux. Depois, um vídeo pausado voltou a tocar
+sozinho com o controle mostrando pausa.
+
+- **Monitor:** ele sumiu e voltou em 0,3 s. O vigia só comparava a lista de monitores, a cada 1 s, e
+  não viu; e o winit ignorava o pedido de voltar, porque achava que a janela já estava lá. Agora o
+  vigia confere onde a janela está de verdade, leva de volta em até 3 s, reabre o telão se ela não
+  obedecer e avisa no sino.
+- **Vídeo:** com o telão fechado, a pausa não chegava à thread das janelas; o telão reaberto usava o
+  estado de antes. Agora ele parte sempre do estado de agora.
+- Conferido num GNOME sem tela, com dois monitores virtuais que piscam por 0,3 s e 0,15 s: o jeito
+  antigo ficava no monitor errado, o novo voltou nas duas vezes.
+
+**Falta conferir (o usuário testa):** desligar e religar o divisor HDMI, rápido e devagar, com um
+vídeo tocando e com ele pausado.
+
 ## Vídeo sem som na mesa da igreja (27/12/2026)
 
 Relato do usuário na igreja: "Testar som" saía na mesa (P2) e o vídeo não. O Linux tinha posto o som

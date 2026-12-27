@@ -444,7 +444,11 @@ scripts/versao.sh       Muda a versão em todos os arquivos (`correcao`, `novida
     Lumen abrir: o telão abre nele ("Abrir ao iniciar" ou esperando). Telão principal sem o monitor
     dele adota um monitor novo que não é o do operador nem de outra tela (projetor de outro nome) e
     o guarda em Telas e saídas. Monitor que mudou de lugar ou janela fora do monitor dela (2
-    conferências seguidas): volta. Fechado à mão com o projetor ligado não reabre. Nunca abre em
+    conferências seguidas): volta. **A lista de monitores não basta:** o projetor que pisca (divisor
+    HDMI religado: some e volta em 0,3 s) não muda a lista entre duas conferências, mas o sistema já
+    levou a janela para o notebook e não a devolve. Por isso o vigia pergunta onde cada janela está
+    (`Native::places`; `place.rs`), a leva de volta, reabre se ela não obedecer e avisa no sino
+    (`Stray`). Fechado à mão com o projetor ligado não reabre. Nunca abre em
     cima do operador. A regra é a função pura `plan` (testes no mesmo arquivo). Também é a abertura
     ao iniciar (saiu do `Operator.svelte`);
   - `capture.rs`: webcams e placas de captura via ffmpeg, e o registro de todas as fontes deste
@@ -525,7 +529,12 @@ scripts/versao.sh       Muda a versão em todos os arquivos (`correcao`, `novida
   - `native.rs`: telões nativos. Uma thread do winit para todas as janelas (só pode haver um
     `EventLoop` por processo) e uma thread de desenho por telão, no ritmo da tela. Esc ou duplo
     clique fecham; se a placa de vídeo não abrir de jeito nenhum, `screens::show` avisa e não
-    abre nada (nunca a versão web).
+    abre nada (nunca a versão web). O telão que abre parte sempre do estado de agora
+    (`engine.snapshot()` em `Handler::open`); **não guarde o estado na thread das janelas:** com os
+    telões fechados ele ficava velho, e um vídeo pausado voltava a tocar quando o projetor religava;
+  - `place.rs`: em que monitor a janela de um telão nativo está de verdade (`monitor_of`: pela
+    posição, não pelo que o winit lembra) e como levá-la ao lugar (`put_on`: o winit ignora o pedido
+    de tela cheia no monitor em que ele acha que a janela já está, então sai da tela cheia antes).
 - `modules.svelte.ts`: módulos ligáveis na tela Plugins (desligado = some do menu).
 - Configurações:
   - `src/lib/settings.ts`: padrões (`DEFAULT_*`), `normalizeGeneral` (completa configurações antigas),
