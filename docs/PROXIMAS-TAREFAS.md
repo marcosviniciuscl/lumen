@@ -2,6 +2,21 @@
 
 Leia antes o `AGENTS.md` (regras, estrutura, comandos).
 
+## Vídeo sem som na mesa da igreja (27/12/2026)
+
+Relato do usuário na igreja: "Testar som" saía na mesa (P2) e o vídeo não. O Linux tinha posto o som
+do vídeo no mudo (veja "PipeWire põe o player no mudo" no `AGENTS.md`). A proteção que havia parou no
+commit `d6a363e` (o mudo passou a ser lido por um aviso que a libmpv não manda) e, antes disso, só
+funcionava uma vez por player. Pedido: que nunca mais aconteça, nem no vídeo nem no áudio.
+
+- O Linux não guarda nem devolve mais o volume e o mudo do Lumen (telão, música, efeitos, janela e
+  navegador embutido). Efeito colateral: volume mudado no GNOME vale só até o próximo arquivo.
+- Se ainda assim o sistema puser no mudo, o Lumen tira em menos de 1 s, sempre.
+- Teste novo com um PipeWire separado (`crates/lumen-render/tests/sound.rs`); com cada defeito
+  reposto, ele falha.
+
+**Falta conferir (o usuário testa):** tocar vídeo e música na mesa, trocando de um para o outro.
+
 ## Webcam sem o cabo e imagem como camada comum (27/12/2026)
 
 Pedidos do usuário, na igreja.

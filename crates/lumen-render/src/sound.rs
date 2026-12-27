@@ -75,18 +75,58 @@ impl Follow {
 /// - a pausa: a libmpv pausa sozinha no fim do arquivo (`keep-open`). Tocar de novo a mesma
 ///   mídia volta ao começo, mas o `seek` é assíncrono e a pausa tirada antes de ele terminar
 ///   volta na hora: ficava mudo e parado (pulando a cada 5 s) até o próximo comando;
-/// - o mudo: o sistema de som (PipeWire) lembra o mudo por tipo de som, e os vídeos mudos da
-///   tela (prévia do operador, telão web) marcam "vídeo = mudo", que ele aplica no player.
+/// - o mudo: o sistema de som pode pôr o player no mudo (o PipeWire lembra o mudo por tipo de
+///   som). `own_volume` evita isso na origem; aqui sai o que passar, quantas vezes voltar.
 pub fn heal(player: &mut Player, should_play: bool, audible: bool) {
     // A posição por último: perguntar espera a libmpv.
     if should_play && player.flag("pause") == Some(true) && player.flag("eof-reached") != Some(true) && player.position_ms().is_some() {
         tracing::debug!(target: "lumen::video", "a libmpv pausou sozinha: tocando de novo");
         player.set_paused(false);
     }
-    if audible && player.flag("ao-mute") == Some(true) {
+    if audible && player.system_mute() == Some(true) {
         tracing::debug!(target: "lumen::video", "o sistema de som pôs no mudo: tirando");
-        player.set("ao-mute", "no");
+        player.clear_system_mute();
     }
+}
+
+/// O volume e o mudo do Lumen são só os do Lumen: o sistema de som não guarda nem devolve os dele.
+///
+/// O WirePlumber lembra volume e mudo por tipo de som (`media.role`), não por programa. As prévias
+/// mudas da janela (GStreamer, pela entrada do PulseAudio) gravavam "vídeo = mudo", e o próximo
+/// vídeo do telão abria mudo; com a música era igual. `state.restore-props = false` nos sons deste
+/// programa e nos que ele abre (WebKit, Electron) tira os dois lados.
+///
+/// Chame no começo do `main`, antes de qualquer thread. Fora do Linux não muda nada.
+pub fn own_volume() {
+    #[cfg(target_os = "linux")]
+    {
+        std::env::set_var("PIPEWIRE_PROPS", pipewire_props(std::env::var("PIPEWIRE_PROPS").ok().as_deref()));
+        std::env::set_var("PULSE_PROP", pulse_prop(std::env::var("PULSE_PROP").ok().as_deref()));
+    }
+}
+
+#[cfg(any(target_os = "linux", test))]
+const RESTORE: &str = "state.restore-props";
+
+/// `PIPEWIRE_PROPS` com a nossa chave (o que a pessoa já tiver posto continua).
+#[cfg(any(target_os = "linux", test))]
+fn pipewire_props(current: Option<&str>) -> String {
+    let now = current.unwrap_or("").trim();
+    if now.contains(RESTORE) {
+        return now.to_string();
+    }
+    let rest = now.strip_prefix('{').and_then(|r| r.strip_suffix('}')).unwrap_or(now).trim();
+    if rest.is_empty() { format!("{{ {RESTORE} = false }}") } else { format!("{{ {rest} {RESTORE} = false }}") }
+}
+
+/// O mesmo para quem usa a entrada do PulseAudio.
+#[cfg(any(target_os = "linux", test))]
+fn pulse_prop(current: Option<&str>) -> String {
+    let now = current.unwrap_or("").trim();
+    if now.contains(RESTORE) {
+        return now.to_string();
+    }
+    format!("{now} {RESTORE}=false").trim_start().to_string()
 }
 
 /// Onde abrir o arquivo (`Player::load_at`): onde ele deveria estar agora; já acabou, no fim
@@ -214,8 +254,11 @@ impl Effects {
 pub fn test_tone(api: Arc<Api>, device: Option<&str>) -> Result<()> {
     let mut t = Track::new(api, device)?;
     t.player.load("av://lavfi:sine=frequency=660:duration=0.7", false)?;
-    std::thread::sleep(Duration::from_millis(1200));
-    t.player.drain_events();
+    for _ in 0..12 {
+        std::thread::sleep(Duration::from_millis(100));
+        t.player.drain_events();
+        heal(&mut t.player, false, true);
+    }
     Ok(())
 }
 
@@ -239,6 +282,17 @@ mod tests {
             fx.drain();
             std::thread::sleep(Duration::from_millis(1000));
         }
+    }
+
+    #[test]
+    fn keeps_what_was_already_in_the_sound_variables() {
+        assert_eq!(pipewire_props(None), "{ state.restore-props = false }");
+        assert_eq!(pipewire_props(Some("{ node.latency = 256/48000 }")), "{ node.latency = 256/48000 state.restore-props = false }");
+        assert_eq!(pipewire_props(Some("{ state.restore-props = true }")), "{ state.restore-props = true }");
+        assert_eq!(pulse_prop(None), "state.restore-props=false");
+        assert_eq!(pulse_prop(Some("media.role=video")), "media.role=video state.restore-props=false");
+        // Aberto de novo por ele mesmo: não repete.
+        assert_eq!(pulse_prop(Some(&pulse_prop(None))), pulse_prop(None));
     }
 
     #[test]

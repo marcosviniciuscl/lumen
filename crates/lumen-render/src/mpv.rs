@@ -20,7 +20,7 @@ use std::ffi::{c_char, c_double, c_int, c_void, CStr, CString};
 use std::path::PathBuf;
 use std::ptr;
 use std::sync::{Arc, OnceLock};
-use std::time::Duration;
+use std::time::{Duration, Instant};
 
 use anyhow::{anyhow, bail, Result};
 use libloading::Library;
@@ -57,17 +57,22 @@ struct EventProperty {
 }
 
 const EVENT_PROPERTY: c_int = 22;
+/// Resposta de `mpv_get_property_async`.
+const EVENT_GET_REPLY: c_int = 3;
 
 /// O que o desenho precisa saber a cada quadro. A libmpv avisa quando muda (`drain_events`):
 /// perguntar (`get_property`) espera a libmpv, que às vezes espera o quadro que ainda não foi
 /// desenhado, e o telão parava 0,2 s (ao repetir o vídeo, por exemplo).
-const WATCHED: [(&str, c_int); 6] = [
+///
+/// Só entra aqui o que a libmpv avisa de verdade (a lista `mp_event_property_change` do `command.c`
+/// dela). O `ao-mute` não está lá: acompanhado por aqui, o mudo do sistema nunca era visto e o vídeo
+/// ficava sem som (`system_mute`).
+const WATCHED: [(&str, c_int); 5] = [
     ("dwidth", FORMAT_INT64),
     ("dheight", FORMAT_INT64),
     ("current-tracks/video/demux-rotation", FORMAT_INT64),
     ("pause", FORMAT_FLAG),
     ("eof-reached", FORMAT_FLAG),
-    ("ao-mute", FORMAT_FLAG),
 ];
 
 const FORMAT_STRING: c_int = 1;
@@ -120,6 +125,7 @@ type FnRenderRender = unsafe extern "C" fn(*mut RenderCtx, *mut RenderParam) -> 
 type FnRenderFree = unsafe extern "C" fn(*mut RenderCtx);
 type FnRenderInfo = unsafe extern "C" fn(*mut RenderCtx, RenderParam) -> c_int;
 type FnObserve = unsafe extern "C" fn(*mut Handle, u64, *const c_char, c_int) -> c_int;
+type FnGetAsync = unsafe extern "C" fn(*mut Handle, u64, *const c_char, c_int) -> c_int;
 type FnTimeUs = unsafe extern "C" fn(*mut Handle) -> i64;
 type FnFree = unsafe extern "C" fn(*mut c_void);
 
@@ -143,6 +149,7 @@ pub struct Api {
     render_info: FnRenderInfo,
     time_us: FnTimeUs,
     observe: FnObserve,
+    get_async: FnGetAsync,
     free: FnFree,
 }
 
@@ -249,6 +256,7 @@ impl Api {
                 render_info: sym(&lib, b"mpv_render_context_get_info\0")?,
                 time_us: sym(&lib, b"mpv_get_time_us\0")?,
                 observe: sym(&lib, b"mpv_observe_property\0")?,
+                get_async: sym(&lib, b"mpv_get_property_async\0")?,
                 free: sym(&lib, b"mpv_free\0")?,
                 _lib: lib,
                 path,
@@ -287,6 +295,9 @@ pub struct Player {
     pub stride: usize,
     /// Últimos valores que a libmpv avisou (`WATCHED`, só com vídeo).
     seen: [Option<i64>; WATCHED.len()],
+    /// Última resposta sobre o mudo do sistema e a pergunta que ainda espera (`system_mute`).
+    sys_mute: Option<bool>,
+    asked: Option<Instant>,
     loaded: Option<String>,
     /// Últimos valores enviados (a thread de desenho repete a cada quadro;
     /// cada envio acorda a libmpv).
@@ -305,7 +316,7 @@ impl Player {
             if handle.is_null() {
                 bail!("mpv_create falhou (LC_NUMERIC precisa ser \"C\")");
             }
-            let mut p = Self { api, handle, render: ptr::null_mut(), buf: vec![], frame_w: 0, frame_h: 0, stride: 0, seen: [None; WATCHED.len()], loaded: None, props: Default::default() };
+            let mut p = Self { api, handle, render: ptr::null_mut(), buf: vec![], frame_w: 0, frame_h: 0, stride: 0, seen: [None; WATCHED.len()], sys_mute: None, asked: None, loaded: None, props: Default::default() };
             let hw = if opts.hwdec { "auto-copy-safe" } else { "no" };
             let device = opts.device.clone().unwrap_or_else(|| "auto".into());
             for (k, v) in [
@@ -373,6 +384,11 @@ impl Player {
             return;
         }
         self.props.insert(k.to_string(), v.to_string());
+        self.put(k, v);
+    }
+
+    /// Manda sempre, mesmo que já tenha mandado o mesmo valor (`set` pula o repetido).
+    fn put(&mut self, k: &str, v: &str) {
         let (k, v) = (CString::new(k).unwrap(), CString::new(v).unwrap());
         // SAFETY: strings C válidas durante a chamada.
         unsafe { (self.api.set_property_string)(self.handle, k.as_ptr(), v.as_ptr()) };
@@ -511,6 +527,14 @@ impl Player {
                 // Os que importam para achar problema (ids da client.h da libmpv).
                 match (*e).event_id {
                     EVENT_PROPERTY => self.watch_event(&*e),
+                    EVENT_GET_REPLY => {
+                        self.asked = None;
+                        // SAFETY: nesta resposta `data` aponta para um mpv_event_property (sim/não).
+                        self.sys_mute = match ((*e).data as *const EventProperty).as_ref() {
+                            Some(p) if (*e).error >= 0 && p.format == FORMAT_FLAG && !p.data.is_null() => Some(*(p.data as *const c_int) != 0),
+                            _ => None,
+                        };
+                    }
                     6 => tracing::debug!(target: "lumen::video", "libmpv: começou o arquivo"),
                     7 => tracing::debug!(target: "lumen::video", "libmpv: terminou o arquivo"),
                     8 => tracing::debug!(target: "lumen::video", "libmpv: arquivo carregado"),
@@ -623,6 +647,28 @@ impl Player {
                 _ => None,
             }
         };
+    }
+
+    /// O sistema de som pôs este player no mudo (não é o mudo do Lumen)? A libmpv não avisa quando
+    /// isso muda, então é preciso perguntar de tempos em tempos. Com vídeo, a pergunta não espera
+    /// (o telão pararia): a resposta vem na próxima chamada. `None`: ainda não se sabe.
+    pub fn system_mute(&mut self) -> Option<bool> {
+        if self.render.is_null() {
+            return self.get_flag("ao-mute");
+        }
+        let seen = self.sys_mute.take();
+        // No mudo: quem chamou vai tirar; perguntar antes disso traria a resposta velha.
+        if seen != Some(true) && self.asked.is_none_or(|t| t.elapsed() > Duration::from_secs(2)) {
+            self.asked = Some(Instant::now());
+            // SAFETY: nome válido durante a chamada (a libmpv o copia).
+            unsafe { (self.api.get_async)(self.handle, 0, c"ao-mute".as_ptr(), FORMAT_FLAG) };
+        }
+        seen
+    }
+
+    /// Tira o mudo que o sistema de som pôs. Vale quantas vezes ele voltar.
+    pub fn clear_system_mute(&mut self) {
+        self.put("ao-mute", "no");
     }
 
     /// Uma chave sim/não, sem esperar a libmpv quando ela já avisa (vídeo).

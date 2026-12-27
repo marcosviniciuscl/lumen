@@ -704,6 +704,8 @@ fn main() {
     // O launcher (se veio junto) abre o Lumen e reabre se ele cair.
     #[cfg(target_os = "linux")]
     launch::hand_off();
+    // O sistema de som não guarda nem devolve o mudo e o volume do Lumen (antes de abrir threads).
+    lumen_render::sound::own_volume();
     // Linux sem placa de vídeo: a WebView fica com tela branca se tentar usar
     // aceleração. Desliga antes de abrir qualquer janela.
     #[cfg(target_os = "linux")]

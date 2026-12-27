@@ -822,11 +822,18 @@ dependências, HTTP na rede local, um recurso sem uso). Não crie avisos novos.
   acabou ficava pausado e mudo (o Lumen pulava a cada 5 s e nada tocava). `sound::heal` (chamado
   pelo `Follow::apply` a cada 300 ms) tira a pausa quando o estado diz "tocando" e a mídia não
   acabou. Não volte a confiar só no `set_paused` da hora do comando.
-- **PipeWire põe o player no mudo:** o WirePlumber lembra volume e mudo por tipo de som
-  (`media.role`; todo vídeo é "Movie", em `~/.local/state/wireplumber/stream-properties`). Os
-  vídeos mudos da tela (prévia do operador, telão web) gravam "Movie = mudo" e ele aplica no
-  player da libmpv: o som do vídeo saía às vezes sim, às vezes não. `heal` tira o mudo do fluxo
-  (`ao-mute`) quando o Lumen não pediu mudo.
+- **PipeWire põe o player no mudo** (calou o vídeo numa reunião): o WirePlumber lembra volume e
+  mudo por tipo de som (`media.role`: "Movie" no vídeo, "Music" no som sem imagem; em
+  `~/.local/state/wireplumber/stream-properties`), não por programa. Os vídeos mudos da tela
+  gravavam "Movie = mudo" e ele aplicava no player da libmpv. Duas proteções, não tire nenhuma:
+  - `sound::own_volume` (primeira coisa do `main`) põe `state.restore-props=false` em
+    `PIPEWIRE_PROPS` (libmpv) e `PULSE_PROP` (WebKit, Electron): o sistema não guarda nem devolve;
+  - `heal` tira o mudo do fluxo quando o Lumen não pediu mudo. A libmpv **não avisa** quando o
+    `ao-mute` muda (não o ponha em `WATCHED`): `Player::system_mute` pergunta sem esperar, e
+    `clear_system_mute` manda sempre (o `set` pula valor repetido, e só tirava uma vez).
+  `crates/lumen-render/tests/sound.rs` confere tudo num PipeWire separado, sem tocar nada.
+- **Som no alto-falante do notebook junto com o P2:** não é do Lumen; é o "Auto-Mute Mode" da placa
+  desligado. `amixer -c PCH sset 'Auto-Mute Mode' Enabled`.
 - **Testes do renderizador:** o primeiro quadro de um fade tem opacidade 0. Use `Transition::Cut`.
 - **wgpu 31:** `get_current_texture()` devolve o enum `CurrentSurfaceTexture`; `queue.present(frame)`;
   descritores ganharam campos novos (`apply_limit_buckets`, `texture_binding_view_dimension`).
