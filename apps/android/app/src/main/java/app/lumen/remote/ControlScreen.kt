@@ -50,7 +50,7 @@ enum class Tab(val label: String, val icon: ImageVector) {
     More("Mais", Icons.Outlined.Settings),
 }
 
-/** As abas de cada função. Cenas só aparece com algum telão seguindo as cenas (prancha 11l). */
+/** As abas de cada função. Cenas só aparece com "Usar cenas" ligado e algum telão seguindo as cenas (prancha 11l). */
 fun tabsFor(access: Access, scenes: Boolean): List<Tab> = when (access) {
     Access.Musician -> listOf(Tab.Live, Tab.Songs, Tab.More)
     Access.Preacher -> listOf(Tab.Preach, Tab.Bible, Tab.More)
@@ -69,7 +69,7 @@ fun ControlScreen(client: LumenClient, access: Access, onDisconnect: () -> Unit,
     val notice by client.notices.collectAsStateWithLifecycle()
     var picked by rememberSaveable { mutableStateOf(Tab.Live) }
     val outputs by client.outputs.collectAsStateWithLifecycle()
-    val tabs = tabsFor(access, scenes = outputs.any { it.scenes })
+    val tabs = tabsFor(access, scenes = state?.sceneSet?.on != false && outputs.any { it.scenes })
     // A aba aberta sumiu (função trocada no computador): vai para a primeira.
     val tab = if (picked in tabs) picked else tabs.first()
     var serviceOpen by rememberSaveable { mutableStateOf(false) }

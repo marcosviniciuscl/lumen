@@ -170,6 +170,8 @@ fun BibleTab(client: LumenClient, ui: BibleUi, access: Access) {
 
     Column(Modifier.fillMaxSize()) {
         ScreenTitle("Bíblia")
+        // Tira o versículo do telão; o app continua no mesmo capítulo.
+        if (canProject) live?.let(::stopVerse)?.let { StopStrip(client, it, Modifier.padding(16.dp, 0.dp, 16.dp, 12.dp)) }
         // Busca com a referência entendida à direita.
         Row(
             Modifier.padding(horizontal = 16.dp).fillMaxWidth().height(50.dp).clip(RoundedCornerShape(14.dp)).background(C.s1)

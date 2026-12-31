@@ -68,6 +68,7 @@ fun LiveTab(client: LumenClient, s: LiveState, access: Access) {
                 liveLine, color = if (liveLine == "NADA NO AR") C.dim else C.live, fontWeight = FontWeight.ExtraBold, fontSize = 13.sp,
                 letterSpacing = 0.5.sp, maxLines = 1, overflow = TextOverflow.Ellipsis,
             )
+            if (full) stopTop(s)?.let { StopStrip(client, it) }
             StagePreview(client.host, s, general.text)
 
             // Músico (Configurações › Controle remoto): a cifra do que está no ar.

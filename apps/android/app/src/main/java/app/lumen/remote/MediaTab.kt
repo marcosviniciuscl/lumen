@@ -96,22 +96,8 @@ fun MediaTab(client: LumenClient) {
                 ) { Text(label, fontWeight = if (phone == v) FontWeight.Bold else FontWeight.Normal, color = if (phone == v) C.tx else C.mu) }
             }
         }
-        // Algo tocando: atalho para o controle.
-        val t = s?.let { it.liveMedia ?: it.liveAudio }
-        if (t != null) {
-            Row(
-                Modifier.padding(16.dp, 10.dp, 16.dp, 0.dp).fillMaxWidth().clip(RoundedCornerShape(12.dp)).background(C.live.copy(alpha = 0.12f))
-                    .clickable { playing = true }.padding(14.dp, 10.dp),
-                verticalAlignment = Alignment.CenterVertically,
-            ) {
-                Text("● ", color = C.live)
-                Text(
-                    "No telão: ${t.name.ifBlank { s.item(s.liveMediaItem ?: s.liveAudioItem)?.title ?: "mídia" }}",
-                    maxLines = 1, overflow = TextOverflow.Ellipsis, modifier = Modifier.weight(1f), fontSize = 14.sp,
-                )
-                Text("Controlar", color = C.prL, fontWeight = FontWeight.SemiBold, fontSize = 14.sp)
-            }
-        }
+        // Algo no ar: parar aqui mesmo; tocar na faixa abre o controle.
+        s?.let(::stopMedia)?.let { StopStrip(client, it, Modifier.padding(16.dp, 10.dp, 16.dp, 0.dp)) { playing = true } }
         if (phone) PhoneGallery(client) { playing = true } else ComputerMedia(client)
     }
 }

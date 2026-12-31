@@ -130,6 +130,8 @@ data class LiveState(
     val interactive: Interactive = Interactive(),
     /** Última versão da Bíblia escolhida, no computador ou no celular ("ARC"; vazio = a primeira). */
     val bibleVersion: String = "",
+    /** Camadas do telão de baixo para cima: a última fica por cima. */
+    val stack: List<String> = listOf("media", "text", "interactive"),
 ) {
     /** A versão da Bíblia a usar: a escolhida por último, se está instalada; senão a primeira. */
     fun bibleVersionIn(versions: List<BibleVersion>): String? =
@@ -143,7 +145,7 @@ data class LiveState(
     fun item(id: String?): ServiceItem? = service.items.firstOrNull { it.id == id }
 
     /** A câmera aparece agora: no telão (sem cenas) ou numa cena no ar de alguma saída. */
-    fun cameraOnAir(id: String): Boolean = liveCamera == id || buses.any { b ->
+    fun cameraOnAir(id: String): Boolean = liveCamera == id || sceneSet.on && buses.any { b ->
         scene(b.program)?.layers?.any { it.type == "camera" && it.visible && sceneSet.cameraOf(it) == id } == true
     }
 }
@@ -215,7 +217,13 @@ data class SceneDef(
 )
 
 @Serializable
-data class SceneSet(val scenes: List<SceneDef> = emptyList(), val slots: List<String?> = emptyList(), val speaker: String = "") {
+data class SceneSet(
+    /** "Usar cenas" (computador sem essa chave, até a 0.2.5: sempre ligado). */
+    val on: Boolean = true,
+    val scenes: List<SceneDef> = emptyList(),
+    val slots: List<String?> = emptyList(),
+    val speaker: String = "",
+) {
     /** Câmera que a camada mostra: a fonte fixa ou a da vaga. */
     fun cameraOf(l: SceneLayer): String? = l.source ?: slots.getOrNull(l.slot)
 }
