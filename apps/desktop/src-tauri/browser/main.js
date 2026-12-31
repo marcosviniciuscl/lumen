@@ -1,14 +1,15 @@
 // Navegador embutido do Lumen (fonte "Navegador" das cenas e do Ao vivo).
 //
 // Roda escondido, sem janela e sem mouse: cada página é desenhada fora da tela
-// (offscreen) e cada quadro vai em JPEG para o Lumen, que o mostra como uma
+// (offscreen) e cada quadro vai sem compressão para o Lumen, que o mostra como uma
 // câmera em todas as telas. O Lumen manda os comandos (abrir, navegar, os
 // cliques e as teclas da prévia) pela mesma conexão TCP local.
 //
 // Mensagens nos dois sentidos: 4 bytes de tamanho (big-endian, conta o tipo),
 // 1 byte de tipo e o conteúdo.
 //   tipo 1: JSON (comandos do Lumen; eventos daqui)
-//   tipo 2: quadro (1 byte com o tamanho do id, o id e o JPEG)
+//   tipo 2: quadro (1 byte com o tamanho do id, o id, largura e altura em 4
+//   bytes cada e os pixels em BGRA)
 "use strict";
 
 const { app, BrowserWindow, ipcMain, session } = require("electron");
@@ -47,13 +48,40 @@ function send(kind, payload) {
 }
 const event = (obj) => send(1, Buffer.from(JSON.stringify(obj)));
 
-function frame(id, jpg) {
-  // O Lumen não está dando conta: pula o quadro em vez de acumular.
-  if (!sock || sock.writableLength > 8_000_000) return;
+// Quadros que esperam o anterior sair: só o mais novo de cada página.
+const waiting = new Map();
+
+function frame(id, image) {
+  if (!sock || sock.destroyed) return;
+  // O Lumen ainda está recebendo: fica só o mais novo, em vez de acumular. Assim o último quadro
+  // de uma página que parou de mexer sempre chega.
+  if (sock.writableLength > 0) {
+    waiting.set(id, image);
+    return;
+  }
+  const { width, height } = image.getSize();
+  const pixels = image.toBitmap();
+  if (!width || !height || pixels.length !== width * height * 4) return;
   const idb = Buffer.from(id);
-  const head = Buffer.alloc(1);
-  head.writeUInt8(idb.length, 0);
-  send(2, Buffer.concat([head, idb, jpg]));
+  const head = Buffer.alloc(5 + 1 + idb.length + 8);
+  head.writeUInt32BE(head.length - 4 + pixels.length, 0);
+  head.writeUInt8(2, 4);
+  head.writeUInt8(idb.length, 5);
+  idb.copy(head, 6);
+  head.writeUInt32BE(width, 6 + idb.length);
+  head.writeUInt32BE(height, 10 + idb.length);
+  sock.cork();
+  sock.write(head);
+  sock.write(pixels, flush);
+  sock.uncork();
+}
+
+function flush() {
+  for (const [id, image] of waiting) {
+    if (!sock || sock.destroyed || sock.writableLength > 0) return;
+    waiting.delete(id);
+    if (views.has(id)) frame(id, image);
+  }
 }
 
 function normalize(url) {
@@ -113,7 +141,7 @@ function open(m) {
   const wc = win.webContents;
   wc.setFrameRate(m.fps);
   wc.setAudioMuted(v.muted);
-  wc.on("paint", (_e, _dirty, image) => frame(m.id, image.toJPEG(85)));
+  wc.on("paint", (_e, _dirty, image) => frame(m.id, image));
   const upd = () => state(m.id);
   for (const e of ["did-start-loading", "did-stop-loading", "did-navigate", "did-navigate-in-page", "page-title-updated", "audio-state-changed"]) {
     wc.on(e, upd);
@@ -183,6 +211,7 @@ function close(id) {
   const v = views.get(id);
   if (!v) return;
   views.delete(id);
+  waiting.delete(id);
   if (!v.win.isDestroyed()) v.win.destroy();
 }
 

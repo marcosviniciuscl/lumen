@@ -453,8 +453,8 @@ use lumen_core::scenes::{Bus, Crop, Enter, Fit, Layer as SceneLayer, LayerKind, 
 /// Uma câmera que manda sempre o mesmo JPEG: metade esquerda vermelha, direita azul.
 struct TwoColors(Vec<u8>);
 impl lumen_render::FrameSource for TwoColors {
-    fn poll(&mut self) -> Option<Vec<u8>> {
-        Some(self.0.clone())
+    fn poll(&mut self) -> Option<lumen_render::Frame> {
+        Some(lumen_render::Frame::Jpeg(self.0.clone()))
     }
 }
 
@@ -747,8 +747,8 @@ fn is(c: [u8; 4], want: [u8; 3], what: &str) {
 struct OnDemand(std::sync::Arc<std::sync::atomic::AtomicBool>);
 
 impl lumen_render::FrameSource for OnDemand {
-    fn poll(&mut self) -> Option<Vec<u8>> {
-        self.0.swap(false, std::sync::atomic::Ordering::Relaxed).then(two_colors_jpeg)
+    fn poll(&mut self) -> Option<lumen_render::Frame> {
+        self.0.swap(false, std::sync::atomic::Ordering::Relaxed).then(|| lumen_render::Frame::Jpeg(two_colors_jpeg()))
     }
 }
 
@@ -775,6 +775,40 @@ fn draws_only_when_a_camera_frame_arrives() {
     assert!(o.idle().is_some());
 }
 
+/// Tela, janela ou navegador: um quadro BGRA sem compressão (o alfa não conta).
+struct Uncompressed(bool);
+
+impl lumen_render::FrameSource for Uncompressed {
+    fn poll(&mut self) -> Option<lumen_render::Frame> {
+        std::mem::take(&mut self.0).then(|| {
+            // Linhas com sobra no fim, como as do servidor gráfico.
+            let mut data = vec![0u8; 7 + 1312 * 180];
+            for y in 0..180 {
+                for x in 0..320 {
+                    let c = if x < 160 { [30, 30, 220, 0] } else { [220, 40, 30, 0] };
+                    data[7 + y * 1312 + x * 4..][..4].copy_from_slice(&c);
+                }
+            }
+            lumen_render::Frame::Raw(std::sync::Arc::new(lumen_frames::Raw { w: 320, h: 180, stride: 1312, start: 7, data }))
+        })
+    }
+}
+
+#[test]
+fn uncompressed_frames_keep_their_colors() {
+    let Some(g) = gpu() else { return };
+    let mut o = Output::new(g, Settings::default(), Box::new(|_| Some(Box::new(Uncompressed(true)) as Box<dyn lumen_render::FrameSource>)));
+    o.resize(960, 540);
+    let mut st = state();
+    st.live_slide = None;
+    st.live_camera = Some("pc-janela".into());
+    st.transition = Transition::Cut;
+    o.set_state(st);
+    let img = o.render_rgba();
+    is(px(&img, 960, 200, 270), [220, 30, 30], "vermelho à esquerda");
+    is(px(&img, 960, 760, 270), [30, 40, 220], "azul à direita");
+}
+
 /// Câmera a 30 quadros por segundo; conta quantos ficaram para trás.
 struct Steady {
     start: std::time::Instant,
@@ -783,14 +817,14 @@ struct Steady {
 }
 
 impl lumen_render::FrameSource for Steady {
-    fn poll(&mut self) -> Option<Vec<u8>> {
+    fn poll(&mut self) -> Option<lumen_render::Frame> {
         let n = (self.start.elapsed().as_secs_f64() * 30.0) as u64 + 1;
         if n == self.sent {
             return None;
         }
         self.skipped.fetch_add(n - self.sent - 1, std::sync::atomic::Ordering::Relaxed);
         self.sent = n;
-        Some(two_colors_jpeg())
+        Some(lumen_render::Frame::Jpeg(two_colors_jpeg()))
     }
 }
 

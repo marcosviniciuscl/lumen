@@ -40,10 +40,18 @@ use crate::{H, W};
 /// não desenha).
 const LOOK: Duration = Duration::from_millis(4);
 
-/// Quadros JPEG de uma câmera.
+/// Um quadro de câmera.
+pub enum Frame {
+    /// Webcam e celular.
+    Jpeg(Vec<u8>),
+    /// Tela, janela e navegador deste computador: sem compressão.
+    Raw(Arc<lumen_frames::Raw>),
+}
+
+/// Quadros de uma câmera.
 pub trait FrameSource: Send {
     /// Quadro novo desde a última chamada.
-    fn poll(&mut self) -> Option<Vec<u8>>;
+    fn poll(&mut self) -> Option<Frame>;
 }
 
 /// Abre a câmera pelo id (celular ou deste computador).
@@ -399,7 +407,7 @@ impl Video {
 struct Cam {
     src: Box<dyn FrameSource>,
     /// Quadro que chegou e ainda não foi para a tela.
-    next: Option<Vec<u8>>,
+    next: Option<Frame>,
     yuv: Option<YuvTex>,
     tex: Option<Arc<Tex>>,
     /// Apareceu neste quadro (senão fecha no fim dele).
@@ -715,11 +723,27 @@ impl Output {
         let gpu = self.comp.gpu().clone();
         let c = self.cams_live.get_mut(id)?;
         c.used = true;
-        if let Some(jpeg) = c.src.poll().or_else(|| c.next.take()) {
+        if let Some(frame) = c.src.poll().or_else(|| c.next.take()) {
             c.next = None;
             let target = |c: &mut Cam, w: u32, h: u32| match &c.tex {
-                Some(t) if t.w == w && t.h == h => t.clone(),
+                Some(t) if t.w == w && t.h == h && !t.bgra => t.clone(),
                 _ => Arc::new(Tex::new(&gpu, w, h)),
+            };
+            let jpeg = match frame {
+                Frame::Raw(f) => {
+                    let max = gpu.device.limits().max_texture_dimension_2d;
+                    if f.w == 0 || f.h == 0 || f.w > max || f.h > max {
+                        return c.tex.clone();
+                    }
+                    let t = match &c.tex {
+                        Some(t) if t.w == f.w && t.h == f.h && t.bgra => t.clone(),
+                        _ => Arc::new(Tex::new_bgra(&gpu, f.w, f.h)),
+                    };
+                    t.upload(&gpu, f.pixels(), f.stride);
+                    c.tex = Some(t.clone());
+                    return Some(t);
+                }
+                Frame::Jpeg(j) => j,
             };
             match decode_camera(&jpeg) {
                 Some(CamFrame::Yuv { w, h, planes }) => {

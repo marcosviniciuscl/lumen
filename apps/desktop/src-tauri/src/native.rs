@@ -558,15 +558,19 @@ fn open_gpu(app: &AppHandle, window: &Arc<Window>) -> Result<(Arc<Gpu>, wgpu::Su
 fn camera_opener(app: AppHandle) -> lumen_render::CameraOpener {
     struct Feed(lumen_server::watch::Receiver<lumen_server::Bytes>);
     impl lumen_render::FrameSource for Feed {
-        fn poll(&mut self) -> Option<Vec<u8>> {
+        fn poll(&mut self) -> Option<lumen_render::Frame> {
             if self.0.has_changed().unwrap_or(false) {
                 let b = self.0.borrow_and_update().clone();
-                return (!b.is_empty()).then(|| b.to_vec());
+                return (!b.is_empty()).then(|| lumen_render::Frame::Jpeg(b.to_vec()));
             }
             None
         }
     }
     Box::new(move |id: &str| {
+        // Tela, janela e navegador: a imagem vem direto, sem JPEG.
+        if let Some(r) = crate::raw::open(id) {
+            return Some(Box::new(r) as Box<dyn lumen_render::FrameSource>);
+        }
         let st = app.state::<AppState>();
         let srv = st.server.lock().ok()?;
         let mut rx = srv.as_ref()?.camera_frames(id)?;

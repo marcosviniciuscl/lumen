@@ -2660,6 +2660,7 @@ dependencies = [
  "libc",
  "libloading 0.9.1",
  "lumen-core",
+ "lumen-frames",
  "pollster",
  "qrcode 0.15.0",
  "serde",

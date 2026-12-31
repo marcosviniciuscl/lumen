@@ -7,6 +7,7 @@ license.workspace = true
 
 [dependencies]
 lumen-core.workspace = true
+lumen-frames.workspace = true
 tracing.workspace = true
 anyhow.workspace = true
 serde.workspace = true

@@ -4,23 +4,23 @@
 //! (X11) lê a imagem direto do servidor gráfico; no Windows, pelo GDI. O cursor
 //! do mouse nunca aparece.
 //!
-//! Custo: transformar cada quadro em JPEG é a parte cara. Por isso só se
-//! codifica quando a imagem muda (uma página parada quase não gasta nada), em
-//! dois núcleos, em 1280×720 (1920×1080 só no perfil completo) e, no perfil
-//! leve, a 15 quadros por segundo.
+//! O telão recebe a imagem sem compressão, no tamanho dela, a 30 quadros por
+//! segundo (15 no perfil leve) e só quando ela muda. O JPEG é feito à parte,
+//! só para as prévias e as outras telas (`raw.rs`).
 
-use std::sync::atomic::{AtomicBool, AtomicU64, Ordering};
+use std::sync::atomic::{AtomicBool, Ordering};
 use std::sync::{mpsc, Arc, Mutex};
 use std::time::{Duration, Instant};
 
 use lumen_core::perf::{PerfSettings, Profile};
-use lumen_server::{watch, Bytes};
 use serde::Serialize;
 use tauri::{AppHandle, Manager};
 
 use crate::capture::{self, Worker};
+use crate::raw::{Feed, Preview};
 use crate::{AppState, CmdResult};
 pub use lumen_frames::Image;
+use lumen_frames::Raw;
 
 pub enum GrabError {
     /// A janela fechou: a fonte acaba.
@@ -171,20 +171,15 @@ fn start(app: &AppHandle, key: &str, device: &str, name: &str) -> Result<(), Str
     if capture::is_on(app, device) {
         return Ok(());
     }
-    let (fps, max_w, max_h) = {
+    let light = {
         let st = app.state::<AppState>();
         let perf = PerfSettings::load(&st.engine.db()).ok().flatten().unwrap_or_default();
-        // 1080p custa uns 50 ms de processador por quadro que muda; 720p, menos
-        // da metade. Só o perfil completo vai a 1080p.
-        match perf.profile {
-            Profile::Light => (15, 1280, 720),
-            Profile::Full => (30, 1920, 1080),
-            _ => (30, 1280, 720),
-        }
+        perf.profile == Profile::Light
     };
+    let fps = if light { 15 } else { 30 };
     let grabber = sys::open(key)?;
     let stop = Arc::new(AtomicBool::new(false));
-    let (tx, rx) = watch::channel(Bytes::new());
+    let (feed, rx) = Feed::new(&capture::camera_id(device), Preview::new(light));
     let (first_tx, first_rx) = mpsc::channel();
     let gone = {
         let (app, device) = (app.clone(), device.to_string());
@@ -192,7 +187,7 @@ fn start(app: &AppHandle, key: &str, device: &str, name: &str) -> Result<(), Str
         // quando o programa abrir de novo; `watch_saved`).
         move || capture::remove(&app, &device)
     };
-    run(grabber, Opts { fps, max_w, max_h }, tx, stop.clone(), first_tx, gone);
+    run(grabber, fps, feed, stop.clone(), first_tx, gone);
     match first_rx.recv_timeout(Duration::from_secs(5)) {
         Ok(Ok(())) => {}
         Ok(Err(e)) => {
@@ -317,84 +312,56 @@ pub fn watch_saved(app: &AppHandle) {
     }
 }
 
-struct Opts {
-    fps: u32,
-    max_w: u32,
-    max_h: u32,
+/// Guarda os últimos quadros e usa de novo a memória dos que ninguém mais segura.
+#[derive(Default)]
+struct Pool(Vec<Arc<Raw>>);
+
+impl Pool {
+    fn copy(&mut self, img: &Image, bytes: &[u8]) -> Arc<Raw> {
+        let mut f = match self.0.iter().position(|f| Arc::strong_count(f) == 1) {
+            Some(i) => self.0.swap_remove(i),
+            None => Arc::new(Raw { w: 0, h: 0, stride: 0, start: 0, data: vec![] }),
+        };
+        if let Some(r) = Arc::get_mut(&mut f) {
+            (r.w, r.h, r.stride) = (img.w, img.h, img.stride);
+            r.data.clear();
+            r.data.extend_from_slice(bytes);
+        }
+        if self.0.len() < 4 {
+            self.0.push(f.clone());
+        }
+        f
+    }
 }
 
-struct Job {
-    seq: u64,
-    rgb: Vec<u8>,
-    w: u32,
-    h: u32,
-}
-
-/// Captura num fio e codifica em outros dois. Para quando `stop` liga ou a
-/// janela fecha (aí chama `gone`).
+/// Captura num fio. Para quando `stop` liga ou a janela fecha (aí chama `gone`).
 fn run(
     mut grab: Box<dyn Grabber>,
-    opts: Opts,
-    tx: watch::Sender<Bytes>,
+    fps: u32,
+    feed: Feed,
     stop: Arc<AtomicBool>,
     first: mpsc::Sender<Result<(), String>>,
     gone: impl FnOnce() + Send + 'static,
 ) {
-    let tx = Arc::new(tx);
-    let last = Arc::new(AtomicU64::new(0));
-    let (jobs, rx) = mpsc::sync_channel::<Job>(0);
-    let rx = Arc::new(Mutex::new(rx));
-    for _ in 0..2 {
-        let (rx, tx, last) = (rx.clone(), tx.clone(), last.clone());
-        std::thread::spawn(move || loop {
-            let job = match rx.lock().map(|r| r.recv()) {
-                Ok(Ok(j)) => j,
-                _ => break,
-            };
-            let jpg = Bytes::from(lumen_frames::encode_jpeg(&job.rgb, job.w, job.h));
-            // Um quadro mais novo pode ter ficado pronto antes: este fica.
-            if last.fetch_max(job.seq, Ordering::Relaxed) < job.seq {
-                tx.send_replace(jpg);
-            }
-        });
-    }
     std::thread::spawn(move || {
-        let tick = Duration::from_secs_f64(1.0 / opts.fps.max(1) as f64);
+        let tick = Duration::from_secs_f64(1.0 / fps.max(1) as f64);
+        let mut next = Instant::now();
         let mut first = Some(first);
-        let mut prev: Vec<u8> = vec![];
-        let mut prev_size = (0, 0);
-        let mut sent = Instant::now() - Duration::from_secs(10);
-        let mut seq = 0u64;
+        let mut pool = Pool::default();
+        let mut prev: Option<Arc<Raw>> = None;
         let mut ended = false;
         while !stop.load(Ordering::Relaxed) {
-            let t0 = Instant::now();
             match grab.grab() {
                 Ok(img) => {
-                    let size = (img.w, img.h);
                     let bytes = &img.data[..img.stride * img.h as usize];
-                    // Imagem igual à anterior: não codifica (a cada 2 s manda
-                    // de novo, por garantia).
-                    let same = size == prev_size && prev.as_slice() == bytes;
-                    if !same || sent.elapsed() > Duration::from_secs(2) {
-                        if !same {
-                            prev.clear();
-                            prev.extend_from_slice(bytes);
-                            prev_size = size;
-                        }
-                        let (rgb, w, h) = lumen_frames::to_rgb(&img, opts.max_w, opts.max_h);
-                        seq += 1;
-                        let job = Job { seq, rgb, w, h };
-                        if first.is_some() {
-                            // O primeiro sai daqui mesmo, para avisar quem ligou.
-                            tx.send_replace(Bytes::from(lumen_frames::encode_jpeg(&job.rgb, w, h)));
-                            last.store(seq, Ordering::Relaxed);
-                            let _ = first.take().map(|f| f.send(Ok(())));
-                            sent = Instant::now();
-                        } else if jobs.try_send(job).is_ok() {
-                            sent = Instant::now();
-                        }
-                        // Os dois ocupados: este quadro é pulado.
+                    // Imagem igual à anterior: não manda de novo.
+                    let same = prev.as_ref().is_some_and(|p| (p.w, p.h) == (img.w, img.h) && p.pixels() == bytes);
+                    if !same {
+                        let f = pool.copy(&img, bytes);
+                        feed.push(f.clone());
+                        prev = Some(f);
                     }
+                    let _ = first.take().map(|f| f.send(Ok(())));
                 }
                 Err(GrabError::Gone) => {
                     let _ = first.take().map(|f| f.send(Err("A janela foi fechada.".into())));
@@ -417,11 +384,15 @@ fn run(
                     std::thread::sleep(Duration::from_millis(500));
                 }
             }
-            if let Some(rest) = tick.checked_sub(t0.elapsed()) {
-                std::thread::sleep(rest);
+            // Conta da hora marcada, não do fim do trabalho. Atrasou: recomeça daqui.
+            next += tick;
+            let now = Instant::now();
+            if next > now {
+                std::thread::sleep(next - now);
+            } else {
+                next = now;
             }
         }
-        drop(jobs);
         if ended {
             tracing::debug!(target: "lumen::camera", "a janela capturada fechou");
             gone();

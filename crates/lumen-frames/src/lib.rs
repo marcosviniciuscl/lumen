@@ -1,5 +1,5 @@
-//! Quadros das fontes do Lumen (captura de tela e de janela): BGRA → RGB
-//! reduzido → JPEG, o formato que as câmeras usam em todas as telas.
+//! Quadros das fontes do Lumen (captura de tela e de janela): BGRA, que o telão
+//! usa direto, e a cópia reduzida em JPEG para as prévias e as outras telas.
 //!
 //! Também separa os JPEGs que a webcam manda e comprime a cópia do telão.
 //!
@@ -13,6 +13,21 @@ pub struct Image<'a> {
     pub h: u32,
     pub stride: usize,
     pub data: &'a [u8],
+}
+
+/// Quadro sem compressão (BGRA ou BGRX), guardado para o telão. Os pixels começam em `start`.
+pub struct Raw {
+    pub w: u32,
+    pub h: u32,
+    pub stride: usize,
+    pub start: usize,
+    pub data: Vec<u8>,
+}
+
+impl Raw {
+    pub fn pixels(&self) -> &[u8] {
+        &self.data[self.start..]
+    }
 }
 
 /// JPEG de qualidade 80 (vazio se falhar).

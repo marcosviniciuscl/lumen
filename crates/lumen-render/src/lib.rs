@@ -11,7 +11,7 @@ pub mod sound;
 pub mod text;
 
 pub use gpu::Gpu;
-pub use output::{CameraOpener, FrameSource, Output, Settings, Wake};
+pub use output::{CameraOpener, Frame, FrameSource, Output, Settings, Wake};
 
 /// Quadro virtual do telão: tudo é medido nele e escalado para a tela.
 pub const W: u32 = 1920;

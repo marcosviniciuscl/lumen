@@ -22,6 +22,7 @@ mod native;
 mod notices;
 mod place;
 mod present;
+mod raw;
 mod screens;
 mod screencap;
 mod status;

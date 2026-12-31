@@ -2,7 +2,7 @@
 //! (`vendor/<sistema>/electron`, posto lá por `scripts/vendor-electron.sh`)
 //! roda escondido, sem janela, com `browser/main.js` (vai dentro dele, em
 //! `resources/app`). Cada página é desenhada
-//! fora da tela e os quadros JPEG chegam por uma conexão TCP local; entram
+//! fora da tela e os quadros (sem compressão) chegam por uma conexão TCP local; entram
 //! como uma câmera (`pc-web-<id>`), então aparecem nas cenas, no Ao vivo, nos
 //! telões e no celular. O mouse nunca aparece: quem mexe na página é a prévia
 //! do operador (`browser_input`).
@@ -25,12 +25,14 @@ use std::sync::{Arc, Mutex};
 use std::time::{Duration, Instant};
 
 use lumen_core::perf::{PerfSettings, Profile};
+use lumen_frames::Raw;
 use lumen_server::{watch, Bytes};
 use serde::{Deserialize, Serialize};
 use serde_json::{json, Value};
 use tauri::{AppHandle, Emitter, Manager};
 
 use crate::capture::{self, Worker};
+use crate::raw::{Feed, Preview};
 use crate::{AppState, CmdResult};
 
 const SETTING_KEY: &str = "browser_sources";
@@ -87,7 +89,9 @@ pub struct BrowserList {
 }
 
 struct Page {
-    frames: watch::Sender<Bytes>,
+    feed: Feed,
+    /// Cópias em JPEG, para as prévias.
+    copies: watch::Receiver<Bytes>,
     state: PageState,
     air: bool,
 }
@@ -168,6 +172,15 @@ fn read_msg(r: &mut impl Read) -> std::io::Result<(u8, Vec<u8>)> {
     let mut body = vec![0u8; len - 1];
     r.read_exact(&mut body)?;
     Ok((head[4], body))
+}
+
+/// Quadro que o navegador mandou: a partir de `at`, largura e altura (4 bytes cada) e os pixels
+/// em BGRA. `None` se o tamanho não bate.
+fn raw_frame(body: Vec<u8>, at: usize) -> Option<Raw> {
+    let num = |i: usize| Some(u32::from_be_bytes(body.get(i..i + 4)?.try_into().ok()?));
+    let (w, h, start) = (num(at)?, num(at + 4)?, at + 8);
+    let size = (w as usize).checked_mul(h as usize)?.checked_mul(4)?;
+    (size > 0 && body.len() - start == size).then_some(Raw { w, h, stride: w as usize * 4, start, data: body })
 }
 
 fn write_msg(w: &mut impl Write, v: &Value) -> std::io::Result<()> {
@@ -365,10 +378,10 @@ fn reader(app: AppHandle, stream: TcpStream, gen: u64) {
                     continue;
                 }
                 let id = String::from_utf8_lossy(&body[1..1 + n]).to_string();
-                let jpg = Bytes::copy_from_slice(&body[1 + n..]);
+                let Some(frame) = raw_frame(body, 1 + n) else { continue };
                 if let Ok(inner) = app.state::<Browsers>().0.lock() {
                     if let Some(p) = inner.pages.get(&id) {
-                        p.frames.send_replace(jpg);
+                        p.feed.push(Arc::new(frame));
                     }
                 }
             }
@@ -586,7 +599,7 @@ pub fn browser_save(app: AppHandle, def: BrowserDef) -> CmdResult<BrowserInfo> {
                 let _ = send(&app, json!({ "op": "nav", "id": def.id, "url": def.url }));
             }
             if b.name != def.name {
-                let frames = app.state::<Browsers>().0.lock().ok().and_then(|i| i.pages.get(&def.id).map(|p| p.frames.subscribe()));
+                let frames = app.state::<Browsers>().0.lock().ok().and_then(|i| i.pages.get(&def.id).map(|p| p.copies.clone()));
                 if let (Some(rx), Some(s)) = (frames, app.state::<AppState>().server.lock().ok().as_ref().and_then(|s| s.as_ref())) {
                     s.add_camera(&capture::camera_id(&key(&def.id)), &def.name, rx);
                 }
@@ -625,11 +638,12 @@ pub async fn browser_set_on(app: AppHandle, id: String, on: bool) -> CmdResult<(
     let air = on_air(&app, &app.state::<AppState>().engine.snapshot()).contains(&capture::camera_id(&key(&id)));
     let a = app.clone();
     tauri::async_runtime::spawn_blocking(move || ensure(&a)).await.map_err(crate::err)??;
-    let (tx, rx) = watch::channel(Bytes::new());
+    let light = frame_opts(&app).2 < 30;
+    let (feed, rx) = Feed::new(&capture::camera_id(&key(&id)), Preview::new(light));
     {
         let st = app.state::<Browsers>();
         let mut inner = st.0.lock().map_err(crate::err)?;
-        inner.pages.insert(id.clone(), Page { frames: tx, state: PageState { url: def.url.clone(), loading: true, ..Default::default() }, air });
+        inner.pages.insert(id.clone(), Page { feed, copies: rx.clone(), state: PageState { url: def.url.clone(), loading: true, ..Default::default() }, air });
         match &inner.sidecar {
             Some(sc) => sc.send(open_msg(&app, &def, air)),
             None => return Err("O navegador embutido fechou.".into()),
@@ -750,13 +764,24 @@ mod tests {
     }
 
     #[test]
+    fn reads_an_uncompressed_frame() {
+        let mut body = vec![2, b'a', b'b'];
+        body.extend([0, 0, 0, 2, 0, 0, 0, 1, 1, 2, 3, 4, 5, 6, 7, 8]);
+        let f = raw_frame(body.clone(), 3).unwrap();
+        assert_eq!((f.w, f.h, f.pixels()), (2, 1, &[1u8, 2, 3, 4, 5, 6, 7, 8][..]));
+        body.pop();
+        assert!(raw_frame(body, 3).is_none(), "quadro cortado");
+        assert!(raw_frame(vec![1], 1).is_none());
+    }
+
+    #[test]
     fn rejects_bad_length() {
         let buf = [0u8, 0, 0, 0, 1];
         assert!(read_msg(&mut buf.as_slice()).is_err());
     }
 
     /// O Electron de verdade (copiado para `target/debug/electron` pela
-    /// compilação): abre uma página e manda quadros JPEG.
+    /// compilação): abre uma página e manda os quadros.
     /// `cargo test -p lumen-desktop browser -- --ignored --nocapture`.
     #[test]
     #[ignore]
@@ -782,12 +807,10 @@ mod tests {
             eprintln!("evento: {}", String::from_utf8_lossy(&body));
         }
         sc.quit();
-        let jpg = got.expect("nenhum quadro");
-        assert_eq!(&jpg[..2], &[0xFF, 0xD8]);
-        // Fundo vermelho: o meio do quadro é vermelho.
-        let img = image::load_from_memory(&jpg).expect("JPEG").to_rgb8();
-        let p = img.get_pixel(320, 300);
-        assert!(p[0] > 150 && p[1] < 80 && p[2] < 80, "cor {p:?}");
+        let f = raw_frame(got.expect("nenhum quadro"), 0).expect("tamanho do quadro");
+        // Fundo vermelho: o meio do quadro é vermelho (BGRA).
+        let p = &f.pixels()[(f.h as usize * 4 / 5) * f.stride + f.w as usize / 2 * 4..][..4];
+        assert!(p[2] > 150 && p[1] < 80 && p[0] < 80, "cor {p:?}");
     }
 
     #[test]

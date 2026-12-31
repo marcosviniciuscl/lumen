@@ -465,17 +465,28 @@ pub struct Tex {
     bind: wgpu::BindGroup,
     pub w: u32,
     pub h: u32,
+    /// Recebe BGRA (captura de tela, navegador) em vez de RGBA.
+    pub bgra: bool,
 }
 
 impl Tex {
     pub fn new(gpu: &Gpu, w: u32, h: u32) -> Self {
+        Self::with(gpu, w, h, false)
+    }
+
+    /// Para quadros em BGRA: a placa de vídeo troca as cores ao ler.
+    pub fn new_bgra(gpu: &Gpu, w: u32, h: u32) -> Self {
+        Self::with(gpu, w, h, true)
+    }
+
+    fn with(gpu: &Gpu, w: u32, h: u32, bgra: bool) -> Self {
         let tex = gpu.device.create_texture(&wgpu::TextureDescriptor {
             label: Some("camada"),
             size: wgpu::Extent3d { width: w.max(1), height: h.max(1), depth_or_array_layers: 1 },
             mip_level_count: 1,
             sample_count: 1,
             dimension: wgpu::TextureDimension::D2,
-            format: wgpu::TextureFormat::Rgba8Unorm,
+            format: if bgra { wgpu::TextureFormat::Bgra8Unorm } else { wgpu::TextureFormat::Rgba8Unorm },
             // Também é alvo: a projeção dentro da cena e o quadro da câmera convertido.
             usage: wgpu::TextureUsages::TEXTURE_BINDING | wgpu::TextureUsages::COPY_DST | wgpu::TextureUsages::RENDER_ATTACHMENT,
             view_formats: &[],
@@ -490,10 +501,10 @@ impl Tex {
                 wgpu::BindGroupEntry { binding: 1, resource: wgpu::BindingResource::Sampler(&gpu.sampler) },
             ],
         });
-        Self { tex, view, bind, w: w.max(1), h: h.max(1) }
+        Self { tex, view, bind, w: w.max(1), h: h.max(1), bgra }
     }
 
-    /// Envia os pixels (RGBA; `stride` bytes por linha).
+    /// Envia os pixels (RGBA, ou BGRA se for `bgra`; `stride` bytes por linha).
     pub fn upload(&self, gpu: &Gpu, data: &[u8], stride: usize) {
         gpu.queue.write_texture(
             wgpu::TexelCopyTextureInfo { texture: &self.tex, mip_level: 0, origin: wgpu::Origin3d::ZERO, aspect: wgpu::TextureAspect::All },
