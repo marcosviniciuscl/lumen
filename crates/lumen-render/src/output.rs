@@ -685,7 +685,7 @@ impl Output {
         }
         (self.look_cam, self.look_video, self.look_bg) = (false, false, false);
         self.due = None;
-        let bus = self.set.cfg.scenes.then(|| scene::bus_of(&st, &self.set.cfg.id));
+        let bus = (self.set.cfg.scenes && st.scene_set.on).then(|| scene::bus_of(&st, &self.set.cfg.id));
         self.scene_mode = bus.is_some();
         // A projeção roda sempre, mesmo fora da cena no ar: o vídeo continua tocando (e o som).
         let (proj, mut wake) = self.projection(&st, now, now_ms);

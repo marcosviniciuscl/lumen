@@ -1,5 +1,6 @@
 // Cenas: tipos (iguais aos do núcleo em Rust) e a mesma lógica para o modo
 // demonstração do navegador. Ver crates/lumen-core/src/scenes.rs.
+import { layers } from "./stack";
 import type { LiveState } from "./api";
 
 export const SLOTS = 3;
@@ -95,11 +96,19 @@ export type Layer = LayerKind & {
   enter_ms: number;
   crop?: Crop;
 };
-export type Trigger = "bible" | "song" | "video" | "black";
+export type Trigger = "bible" | "song" | "video" | "image" | "presentation" | "interactive" | "black";
+/** O que acontece com a cena quando o conteúdo sai: fica, volta à de antes ou vai a uma escolhida. */
+export type Leave = { do: "stay" } | { do: "back" } | { do: "scene"; id: string };
+/** Regra da aba Automações (uma por conteúdo em cada saída). */
+export type Rule = { on: Trigger; output: string; enter: string | null; leave: Leave };
+/** Automação valendo: a cena que ela pôs e a de antes. */
+export type Held = { scene: string; base: string };
+/** Jeito antigo (até a 0.2.5): o núcleo transforma em regra. */
 export type Auto = { on: Trigger; output: string };
 export type SceneDef = { id: string; name: string; layers: Layer[]; auto: Auto[]; template: string | null };
-export type SceneSet = { scenes: SceneDef[]; slots: (string | null)[]; speaker: string };
-export type Bus = { output: string; program: string; preview: string; transition_ms: number; last_ms: number };
+/** `on`: "Usar cenas". Desligado, os telões mostram só o que é projetado. */
+export type SceneSet = { on: boolean; rules: Rule[]; scenes: SceneDef[]; slots: (string | null)[]; speaker: string };
+export type Bus = { output: string; program: string; preview: string; transition_ms: number; last_ms: number; held?: Held };
 
 export type SceneCommand =
   | { type: "scene_preview"; output: string; scene: string }
@@ -111,7 +120,9 @@ export type SceneCommand =
   | { type: "move_scene"; id: string; to: number }
   | { type: "restore_scene"; id: string }
   | { type: "set_camera_slot"; slot: number; camera: string | null }
-  | { type: "set_speaker"; name: string };
+  | { type: "set_speaker"; name: string }
+  | { type: "set_scene_rule"; rule: Rule }
+  | { type: "use_scenes"; on: boolean };
 
 export const layerLabel: Record<LayerKind["type"], string> = {
   camera: "Câmera",
@@ -134,7 +145,15 @@ export const layerTitle = (l: LayerKind, cameras: { id: string; name: string }[]
 /** A camada usa esta câmera (pela fonte fixa ou pela vaga em que ela está). */
 export const usesCamera = (set: SceneSet, id: string) => (l: Layer) =>
   l.visible && l.type === "camera" && cameraOf(set, l) === id;
-export const triggerLabel: Record<Trigger, string> = { bible: "projetar Bíblia", song: "projetar música", video: "tocar vídeo", black: "tela preta" };
+export const TRIGGERS: { id: Trigger; label: string; icon: string }[] = [
+  { id: "bible", label: "Bíblia", icon: "book" },
+  { id: "song", label: "Música", icon: "music" },
+  { id: "video", label: "Vídeo", icon: "video" },
+  { id: "image", label: "Foto", icon: "image" },
+  { id: "presentation", label: "Apresentação", icon: "file" },
+  { id: "interactive", label: "Contagem, quiz ou sorteio", icon: "clock" },
+  { id: "black", label: "Tela preta", icon: "monitor" },
+];
 
 export function layer(id: string, kind: LayerKind, x: number, y: number, w: number, h: number, extra: Partial<Layer> = {}): Layer {
   return {
@@ -171,7 +190,7 @@ export function templates(): SceneDef[] {
   ];
 }
 
-export const defaultSceneSet = (): SceneSet => ({ scenes: templates(), slots: Array(SLOTS).fill(null), speaker: "" });
+export const defaultSceneSet = (): SceneSet => ({ on: false, rules: [], scenes: templates(), slots: Array(SLOTS).fill(null), speaker: "" });
 
 /** Prévia/ar da saída (ar = primeira cena quando nunca mexeram). */
 export function busOf(s: Pick<LiveState, "buses" | "scene_set">, output: string): Bus {
@@ -200,6 +219,10 @@ function onAir(b: Bus, scene: string) {
 }
 
 const clamp = (v: number, a: number, b: number) => Math.min(b, Math.max(a, v));
+
+/** Regra que não muda nada não fica guardada. */
+const useful = (r: Rule) => !!r.enter || r.leave.do === "scene";
+export const ruleOf = (set: SceneSet, on: Trigger, output: string) => set.rules.find((r) => r.on === on && r.output === output);
 
 /** Aplica um comando de cena. `false` se não for de cena. */
 export function applySceneCommand(s: LiveState, cmd: { type: string } & Record<string, any>): boolean {
@@ -241,6 +264,11 @@ export function applySceneCommand(s: LiveState, cmd: { type: string } & Record<s
     case "delete_scene": {
       if (set.scenes.length <= 1) throw new Error("precisa ficar pelo menos uma cena");
       set.scenes = set.scenes.filter((x) => x.id !== c.id);
+      for (const r of set.rules) {
+        if (r.enter === c.id) r.enter = null;
+        if (r.leave.do === "scene" && r.leave.id === c.id) r.leave = { do: "stay" };
+      }
+      set.rules = set.rules.filter(useful);
       for (const b of s.buses) {
         if (b.program === c.id) b.program = set.scenes[0].id;
         if (b.preview === c.id) b.preview = set.scenes[0].id;
@@ -262,25 +290,55 @@ export function applySceneCommand(s: LiveState, cmd: { type: string } & Record<s
       return true;
     }
     case "set_camera_slot": set.slots[c.slot] = c.camera; return true;
+    case "set_scene_rule":
+      set.rules = set.rules.filter((r) => !(r.on === c.rule.on && r.output === c.rule.output));
+      if (useful(c.rule)) set.rules.push(structuredClone(c.rule));
+      return true;
+    case "use_scenes": set.on = c.on; return true;
     case "set_speaker": set.speaker = c.name.trim().slice(0, 60); return true;
   }
   return false;
 }
 
-/** Cenas automáticas ao projetar Bíblia/música/vídeo ou ir ao preto. */
-export function runAutos(before: LiveState, s: LiveState) {
-  let t: Trigger | null = null;
-  if (s.mode === "black" && before.mode !== "black") t = "black";
-  else {
-    const now = s.live?.item ?? s.live_media_item;
-    const was = before.live?.item ?? before.live_media_item;
-    if (now && now !== was) {
-      const k = s.service.items.find((i) => i.id === now)?.kind;
-      t = k === "bible" ? "bible" : k === "song" ? "song" : k === "video" ? "video" : null;
+/** O conteúdo no ar que decide a cena da saída (igual ao `content` do núcleo): o de cima que tem regra. */
+function content(s: LiveState, output: string): { on: Trigger; item: string | null } | null {
+  const ruled = (on: Trigger, item: string | null) => (ruleOf(s.scene_set, on, output) ? { on, item } : null);
+  const kind = (id: string) => s.service.items.find((i) => i.id === id)?.kind;
+  if (s.mode === "black" && ruled("black", null)) return ruled("black", null);
+  for (const l of [...layers(s.stack)].reverse()) {
+    let found: ReturnType<typeof ruled> = null;
+    if (l === "interactive") found = s.interactive.showing ? ruled("interactive", null) : null;
+    else {
+      const id = l === "media" ? (s.live_media ? s.live_media_item : null) : s.mode !== "clear" ? s.live?.item : null;
+      const k = id ? kind(id) : undefined;
+      const fits = l === "media" ? k === "video" || k === "image" : k === "bible" || k === "song" || k === "presentation";
+      if (id && fits) found = ruled(k as Trigger, id);
     }
+    if (found) return found;
   }
-  if (!t) return;
-  for (const sc of s.scene_set.scenes) for (const a of sc.auto) if (a.on === t) onAir(bus(s, a.output), sc.id);
+  return null;
+}
+
+/** Automações: a cena do conteúdo que entrou ou a que a regra manda quando ele sai (igual ao núcleo). */
+export function runAutos(before: LiveState, s: LiveState) {
+  if (!s.scene_set.on) return;
+  for (const out of new Set(s.scene_set.rules.map((r) => r.output))) {
+    const was = content(before, out);
+    const now = content(s, out);
+    if (JSON.stringify(was) === JSON.stringify(now)) continue;
+    const enter = now && ruleOf(s.scene_set, now.on, out)?.enter;
+    const leave = was ? ruleOf(s.scene_set, was.on, out)?.leave : undefined;
+    const b = bus(s, out);
+    const held = b.held;
+    delete b.held;
+    const byHand = !!held && held.scene !== b.program;
+    let go: string | undefined;
+    if (enter) {
+      b.held = { scene: enter, base: held && !byHand ? held.base : b.program };
+      go = enter;
+    } else if (!byHand) go = leave?.do === "back" ? held?.base : leave?.do === "scene" ? leave.id : undefined;
+    if (go && s.scene_set.scenes.some((x) => x.id === go)) onAir(b, go);
+  }
 }
 
 /** Câmera nova ocupa a primeira vaga livre. */

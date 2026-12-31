@@ -72,7 +72,8 @@ crates/lumen-server/    Servidor HTTP/WebSocket (axum), porta 7070: app Android,
   examples/demo.rs      Servidor de demonstração sem interface (para testar o Android)
 crates/lumen-render/    Renderizador nativo dos telões HDMI (prancha 12): wgpu compõe as camadas,
                         libmpv toca os vídeos (carregada em tempo de execução, sem nada na compilação)
-crates/lumen-frames/    Quadros da captura de tela: BGRA → RGB reduzido → JPEG; separa os JPEGs da webcam
+crates/lumen-frames/    Quadros da captura de tela: `Raw` (BGRA sem compressão, para o telão) e a
+                        cópia reduzida em JPEG (para as prévias); separa os JPEGs da webcam
                         (`next_jpeg`) e comprime a cópia do telão (otimizado também no
                         desenvolvimento, `[profile.dev.package.lumen-frames]`, como o lumen-render)
 apps/desktop/           Programa do computador: Tauri 2 + Svelte 5 + TypeScript (Vite)
@@ -121,7 +122,18 @@ scripts/versao.sh       Muda a versão em todos os arquivos (`correcao`, `novida
     vaga (`slot`; `SLOTS = 3`). `SceneSet::camera_of` resolve. Câmera nova entra sozinha numa vaga
     livre. `cameras_on_air` diz que fontes aparecem agora (cenas no ar + câmera no telão).
   - Cada saída tem um `Bus` com prévia, no ar e transição.
-  - Existem modelos prontos (`templates()`) e automações (Bíblia, música, vídeo, tela preta).
+  - Existem modelos prontos (`templates()`).
+  - **"Usar cenas"** (`SceneSet.on`, `Command::UseScenes`; pedido do usuário): desligado, a tela
+    Cenas some do computador e do app e todo telão mostra só o que é projetado, como no Holyrics.
+    Instalação nova vem desligada; quem já tinha cenas guardadas ou um telão com cenas continua com
+    elas. `OutputConfig.scenes` só vale com ela ligada: confira as duas. Na interface, `useScenes`
+    (`modules.svelte.ts`) também faz o telão principal seguir as cenas se nenhum seguia.
+  - **Automações** (`SceneSet.rules`, `Rule`; aba em Cenas, `SceneAutos.svelte`): por saída e por
+    conteúdo (`Trigger`), a cena ao entrar e o que fazer ao sair (`Leave`: ficar, voltar à de antes
+    ou ir a uma escolhida). `content` (`engine.rs`) acha o conteúdo que manda: o de cima da pilha
+    que tem regra. `Bus.held` guarda a cena que a automação pôs e a de antes; se o ar mostra outra,
+    alguém trocou à mão e, ao sair, fica a escolha da pessoa. `SceneDef.auto` é o jeito antigo (até
+    a 0.2.5, e o app velho): vira regra ao abrir e ao salvar. Espelho em `scenes.ts` (`runAutos`).
   - As cenas ficam salvas na chave `"scenes"` das configurações.
   - `Layer.crop` (`Crop`: `left`, `top`, `right`, `bottom` em % da fonte) é o corte da fonte, como
     no OBS. A caixa (`x`, `y`, `w`, `h`) é a parte que aparece; `sourceBox` em `scenes.ts` dá a
@@ -158,6 +170,10 @@ scripts/versao.sh       Muda a versão em todos os arquivos (`correcao`, `novida
   `ServiceItem::song` (`SongMeta.play_key`); `SetSongKey` e `RefreshSong` sempre transpõem a partir
   da música do banco (subir e descer não desalinha). O espelho em TypeScript é
   `apps/desktop/src/lib/chords.ts` (modo demonstração e prévia do editor): mudou um, mude o outro.
+- Versículo comprido em partes (`TextStyle.bible_max_lines`, 0 = desligado): `split_verse`
+  (`bible.rs`, espelho em `bible.ts`) corta em até 3, de preferência na pontuação, pela conta de
+  letras por linha de `verse_chars`. As partes têm o mesmo rótulo ("3:16"; quem procura acha a
+  primeira) e a referência mostra "(1/3)". Mudou a opção: `Command::RefreshBible`.
 - Bíblia projetada na hora (`ShowBible`): o capítulo inteiro vira o item (um versículo por slide,
   rótulo `"3:16"`, `source` `"João 3|ARC"`), reaproveitado se já está no culto. `Next`/`Prev` na
   ponta de um item da Bíblia (`bible_continue`) trocam o item pelo capítulo vizinho, passando de
@@ -479,15 +495,16 @@ scripts/versao.sh       Muda a versão em todos os arquivos (`correcao`, `novida
     série), porque o número muda ao religar. `keys` diz qual aparelho é cada chave; nunca abra pelo
     `device` direto. O motivo de cada uma estar fora sai no `note` de `waiting_sources`;
   - `screencap.rs`: tela inteira ou janela como fonte (`pc-tela-<n>`, `pc-janela-<programa>`), sem
-    programa de fora: X11 (MIT-SHM e Composite) no Linux, GDI no Windows; Wayland ainda não. Só
-    codifica quando a imagem muda, em dois fios (`lumen-frames`). O id da janela vem do programa
+    programa de fora: X11 (MIT-SHM e Composite) no Linux, GDI no Windows; Wayland ainda não. O quadro
+    vai sem compressão ao telão pelo `raw.rs` (como o do navegador embutido); o JPEG é só a cópia
+    pequena das prévias, em outro fio, e quase para quando ninguém assiste. O id da janela vem do programa
     (classe no X11, .exe no Windows), não do número do sistema, que muda: `window_device` dá o id,
     `find_window` acha a janela de novo (mesmo título; senão a do mesmo programa) e `watch_saved`
     (a cada 3 s, só com fonte esperando) religa a janela que fechou e abriu de novo;
   - `browser.rs`: navegador embutido (`pc-web-<id>`). Abre o Electron de `resource_dir/electron`
     (o `browser/` vai dentro dele, em `resources/app`; no desenvolvimento o Tauri copia os dois para
     `target/debug`) só enquanto há página ligada. Conversa por TCP local (4 bytes de tamanho, 1 de
-    tipo: 1 = JSON, 2 = quadro JPEG). Páginas (nome, endereço, volume, mudo) na configuração
+    tipo: 1 = JSON, 2 = quadro BGRA com largura e altura). Páginas (nome, endereço, volume, mudo) na configuração
     `browser_sources`; no Linux o som vai pelo `PULSE_SINK` do aparelho escolhido. Som como no OBS:
     `start` acompanha o estado e a página fora do ar fica muda. O volume entra pela
     `browser/preload.js` (em todos os quadros da página, qualquer site): multiplica o volume de cada
@@ -587,13 +604,16 @@ scripts/versao.sh       Muda a versão em todos os arquivos (`correcao`, `novida
   - **o modo escolhido fica** (pedido do usuário; `Mode`, `Saved.mode`): câmera e tela continuam ao
     fechar o app e ao apertar voltar; sai só pelo botão da própria tela. Função trocada no
     computador esquece o modo;
-  - barra de baixo: Ao vivo, **Bíblia**, Cenas (só com algum telão seguindo as cenas), Mídia e
-    Mais. O Culto abre pelo Mais (pedido do usuário; as pranchas 11b a 11e mostram o Culto na
+  - barra de baixo: Ao vivo, **Bíblia**, Cenas (só com "Usar cenas" ligado e algum telão seguindo as cenas),
+    Mídia e Mais. O Culto abre pelo Mais (pedido do usuário; as pranchas 11b a 11e mostram o Culto na
     barra);
   - a aba Bíblia guarda o que mostrava em `BibleUi`, que fica acima dela (`ControlScreen`):
     trocar de aba e voltar não sai de onde estava (busca, capítulo, versículo escolhido,
     rolagem). Ela acompanha o versículo no ar (`bibleOnAir`): ao voltar, se ele mudou, e a cada
     Próximo, também quando passa de capítulo. Sem Bíblia no ar, fica onde a pessoa parou;
+  - `Stop.kt`: a faixa "No telão: … Parar" no alto de Ao vivo (o que está por cima), Bíblia
+    (versículo) e Mídia (foto, vídeo, música), só para administrador e operador. O que estava
+    embaixo volta;
   - `CameraMode.kt`: o celular como câmera. Tela deitada e sem botão de projetar (quem filma não
     mexe no telão); no ar (`LiveState.cameraOnAir`), borda vermelha. Não tem a seta de voltar da
     prancha 11k: "Sair da câmera" (confirma) ou, na função "Só câmera", só trocar de computador;

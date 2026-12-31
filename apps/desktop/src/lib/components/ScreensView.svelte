@@ -4,6 +4,7 @@
   import { onMount } from "svelte";
   import { live } from "../live.svelte";
   import { api, type MonitorInfo, type NetworkInfo, type OutputConfig, type OutputRole } from "../api";
+  import { modules, useScenes } from "../modules.svelte";
   import { roleLabel, screens } from "../screens.svelte";
   import Icon from "./Icon.svelte";
   import { openMenu, type MenuEntry } from "../context.svelte";
@@ -217,9 +218,13 @@
         {#if cur.role === "presentation"}
           <span class="label">Cenas</span>
           <label class="sw-row">
+            <span>Usar cenas <span class="muted small">(em todos os telões; desligado, eles mostram só o que é projetado)</span></span>
+            <input type="checkbox" class="switch" checked={modules.on("scenes")} onchange={(e) => useScenes(e.currentTarget.checked)} />
+          </label>
+          {#if modules.on("scenes")}<label class="sw-row">
             <span>Segue as cenas <span class="muted small">(câmera, câmera + legenda… na tela Cenas)</span></span>
             <input type="checkbox" class="switch" checked={cur.scenes} onchange={() => update({ scenes: !cur.scenes })} />
-          </label>
+          </label>{/if}
           <span class="label">Camadas</span>
           {#each layerRows as l}
             <label class="sw-row">

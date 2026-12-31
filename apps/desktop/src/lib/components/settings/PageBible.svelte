@@ -43,6 +43,11 @@
     <Row label="Mostrar referência do versículo" hint="Ex.: SALMOS 23:1 · NVI, embaixo do texto." changed={!t.show_reference}>
       <input type="checkbox" class="switch" checked={t.show_reference} onchange={(e) => setText({ show_reference: e.currentTarget.checked })} />
     </Row>
+    <Row label="Máximo de linhas do versículo" changed={!!t.bible_max_lines}
+      hint="Para a letra ficar grande: o versículo comprido é dividido em até 3 partes, e o Próximo passa as partes. A referência mostra (1/3).">
+      <Seg value={t.bible_max_lines ?? 0} onchange={(v) => setText({ bible_max_lines: v })}
+        options={[{ value: 0, label: "Inteiro" }, { value: 2, label: "2" }, { value: 3, label: "3" }, { value: 4, label: "4" }, { value: 5, label: "5" }]} />
+    </Row>
     <Row label="Fundo dos versículos" hint="Fica atrás do texto enquanto um versículo está no ar. Só imagem: vídeo tira a atenção de quem lê."
       changed={!!t.bible_background}>
       <Seg value={choice} onchange={pick} options={[{ value: "none", label: "Sem fundo" }, { value: "image", label: "Imagem" }]} />

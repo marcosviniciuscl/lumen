@@ -2,6 +2,22 @@
 
 Leia antes o `AGENTS.md` (regras, estrutura, comandos).
 
+## Captura leve, automações, Bíblia em partes e Parar no app (31/12/2026)
+
+Pedido do usuário, no dia da virada (na reunião ele usa a 0.2.5 instalada):
+
+- **Captura de tela e navegador** vão ao telão sem JPEG. Medido em Full HD: a captura leva uns 12 ms
+  por quadro (antes, 59 ms só de JPEG); o navegador, 29,9 quadros por segundo.
+- **Automações:** aba em Cenas, com a cena ao entrar e ao sair. Vídeo por cima de versículo agora troca.
+- **"Usar cenas":** chave geral.
+- **Bíblia:** máximo de linhas do versículo (Configurações › Bíblia), em até 3 partes.
+- **App 0.9.10:** Parar em Ao vivo, Bíblia e Mídia.
+
+Sem prancha no Penpot: Automações, "Usar cenas" e a faixa Parar.
+
+Falta conferir no app: captura de janela e navegador no telão, as automações com câmera, a letra dos
+versículos divididos no projetor e o Parar no celular.
+
 ## Avisos de celular, fim do vídeo e botão direito (27/12/2026)
 
 Pedido do usuário, na igreja:

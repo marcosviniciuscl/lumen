@@ -496,9 +496,10 @@ fn scene_output(g: Arc<Gpu>, layers: Vec<SceneLayer>) -> (Output, LiveState) {
     o.resize(960, 540);
     let mut st = state();
     st.cameras = vec![lumen_core::model::Camera { id: "cel".into(), name: "Celular".into() }];
+    st.scene_set.on = true;
     st.scene_set.slots = vec![Some("cel".into()), None, None];
     st.scene_set.scenes = vec![SceneDef { id: "a".into(), name: "A".into(), layers, auto: vec![], template: None }];
-    st.buses = vec![Bus { output: "main".into(), program: "a".into(), preview: "a".into(), transition_ms: 0, last_ms: 0 }];
+    st.buses = vec![Bus { output: "main".into(), program: "a".into(), preview: "a".into(), transition_ms: 0, last_ms: 0, held: None }];
     (o, st)
 }
 

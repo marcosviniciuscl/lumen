@@ -178,6 +178,10 @@
     run(id);
   }
 
+  // Desligaram "Usar cenas" com a tela Cenas aberta.
+  $effect(() => {
+    if (view === "scenes" && live.state && !modules.on("scenes")) view = "live";
+  });
   $effect(() => dlog(`tela do operador: ${view}`));
 
   // Pedidos dos celulares esperando o operador (Controle remoto › Projetar sem aprovação).

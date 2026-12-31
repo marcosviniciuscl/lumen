@@ -65,6 +65,7 @@ export function onAir(s: LiveState, now: number, hold: boolean, cover: SceneCove
  * não aparece lá. O centro do Ao vivo mostra a cena e o painel da direita avisa (mesma regra).
  */
 export function sceneCover(s: LiveState, outputs: OutputConfig[], open: string[]): SceneCover | null {
+  if (!s.scene_set.on) return null;
   for (const o of outputs) {
     if (o.role !== "presentation" || !o.scenes || o.network || !open.includes(o.id)) continue;
     const sc = s.scene_set.scenes.find((x) => x.id === busOf(s, o.id).program);
@@ -79,6 +80,7 @@ export function sceneCover(s: LiveState, outputs: OutputConfig[], open: string[]
 
 /** A cena no ar do telão aberto que segue as cenas (o que ele mostra de verdade), se houver. */
 export function sceneOutput(s: LiveState, outputs: OutputConfig[], open: string[]): SceneCover | null {
+  if (!s.scene_set.on) return null;
   for (const o of outputs) {
     if (o.role !== "presentation" || !o.scenes || o.network || !open.includes(o.id)) continue;
     const sc = s.scene_set.scenes.find((x) => x.id === busOf(s, o.id).program);

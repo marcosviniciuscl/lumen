@@ -7,8 +7,9 @@
 //!   "câmera 2"…): trocar a câmera de uma vaga muda todas as cenas que a usam.
 //! - Cada saída tem a sua **prévia** e o seu **ar** (como numa mesa de corte):
 //!   monta na prévia e manda ao ar com corte seco ou transição.
-//! - Uma cena pode entrar sozinha numa saída quando algo é projetado
-//!   (ex.: "Pregador + versículo" no telão externo ao projetar a Bíblia).
+//! - Uma cena pode entrar sozinha numa saída quando algo é projetado e outra quando ele sai
+//!   ([`Rule`]; ex.: "Pastor + projeção" com a Bíblia no ar e "Pastor" depois).
+//! - Tudo isso só vale com "Usar cenas" ligado ([`SceneSet::on`]).
 
 use serde::{Deserialize, Serialize};
 
@@ -176,8 +177,48 @@ pub enum Trigger {
     Video,
     /// Tela preta (F4).
     Black,
+    /// Foto.
+    Image,
+    Presentation,
+    /// Contagem, quiz ou sorteio.
+    Interactive,
 }
 
+/// O que acontece com a cena quando o conteúdo sai do ar.
+#[derive(Debug, Clone, Default, PartialEq, Eq, Serialize, Deserialize)]
+#[serde(tag = "do", rename_all = "snake_case")]
+pub enum Leave {
+    /// Fica a cena que está.
+    #[default]
+    Stay,
+    /// Volta a de antes de a automação entrar.
+    Back,
+    Scene { id: String },
+}
+
+/// Regra da aba Automações: a cena de um tipo de conteúdo numa saída.
+#[derive(Debug, Clone, PartialEq, Eq, Serialize, Deserialize)]
+pub struct Rule {
+    pub on: Trigger,
+    /// Saída que muda.
+    pub output: String,
+    /// Cena que entra (`None` = não muda ao entrar).
+    #[serde(default)]
+    pub enter: Option<String>,
+    #[serde(default)]
+    pub leave: Leave,
+}
+
+/// A automação que está valendo numa saída.
+#[derive(Debug, Clone, PartialEq, Eq, Serialize, Deserialize)]
+pub struct Held {
+    /// Cena que ela pôs no ar. Se o ar mostra outra, alguém trocou à mão.
+    pub scene: String,
+    /// Cena de antes dela.
+    pub base: String,
+}
+
+/// Automação como era até a 0.2.5: guardada na cena, só para entrar. Vira [`Rule`] ao abrir.
 #[derive(Debug, Clone, PartialEq, Eq, Serialize, Deserialize)]
 pub struct Auto {
     pub on: Trigger,
@@ -201,7 +242,13 @@ pub struct SceneDef {
 #[derive(Debug, Clone, PartialEq, Serialize, Deserialize)]
 #[serde(default)]
 pub struct SceneSet {
+    /// "Usar cenas". Desligado, os telões mostram só o que é projetado. Numa instalação nova vem
+    /// desligado; quem já tinha cenas guardadas continua com elas.
+    #[serde(default = "yes")]
+    pub on: bool,
     pub scenes: Vec<SceneDef>,
+    /// Automações: no máximo uma por conteúdo em cada saída.
+    pub rules: Vec<Rule>,
     /// Câmera de cada vaga (id da câmera).
     pub slots: Vec<Option<String>>,
     /// Nome mostrado pela camada "nome do pregador".
@@ -210,7 +257,7 @@ pub struct SceneSet {
 
 impl Default for SceneSet {
     fn default() -> Self {
-        Self { scenes: templates(), slots: vec![None; SLOTS], speaker: String::new() }
+        Self { on: false, scenes: templates(), rules: vec![], slots: vec![None; SLOTS], speaker: String::new() }
     }
 }
 
@@ -225,6 +272,9 @@ pub struct Bus {
     /// Duração usada na última troca do ar (as telas animam com ela).
     #[serde(default)]
     pub last_ms: u32,
+    /// Automação valendo agora.
+    #[serde(default, skip_serializing_if = "Option::is_none")]
+    pub held: Option<Held>,
 }
 
 fn layer(id: &str, kind: LayerKind, x: f32, y: f32, w: f32, h: f32) -> Layer {
@@ -360,29 +410,67 @@ impl SceneSet {
                 *dark = (*dark).min(95);
             }
         }
-        scene.auto.dedup();
+        // Celular com o app antigo ainda manda as automações aqui.
+        let old = std::mem::take(&mut scene.auto);
+        let id = scene.id.clone();
         match self.scenes.iter().position(|s| s.id == scene.id) {
             Some(i) => self.scenes[i] = scene,
             None if self.scenes.len() >= MAX_SCENES => return Err(format!("no máximo {MAX_SCENES} cenas")),
             None => self.scenes.push(scene),
         }
+        self.adopt(&id, old);
         Ok(())
     }
 
-    /// Cena que entra sozinha numa saída quando `trigger` acontece.
-    pub fn auto_for(&self, trigger: Trigger) -> Vec<(String, String)> {
-        self.scenes
-            .iter()
-            .flat_map(|s| s.auto.iter().filter(move |a| a.on == trigger).map(move |a| (a.output.clone(), s.id.clone())))
-            .collect()
+    /// Automações do jeito antigo viram regras (as que já existem ficam).
+    fn adopt(&mut self, scene: &str, old: Vec<Auto>) {
+        for a in old {
+            if self.rule(a.on, &a.output).is_none() {
+                self.rules.push(Rule { on: a.on, output: a.output, enter: Some(scene.to_string()), leave: Leave::Stay });
+            }
+        }
+    }
+
+    pub fn rule(&self, on: Trigger, output: &str) -> Option<&Rule> {
+        self.rules.iter().find(|r| r.on == on && r.output == output)
+    }
+
+    /// Guarda a regra no lugar da que havia; sem efeito nenhum, tira.
+    pub fn set_rule(&mut self, rule: Rule) -> Result<(), String> {
+        let named = rule.enter.iter().chain(match &rule.leave {
+            Leave::Scene { id } => Some(id),
+            _ => None,
+        });
+        for id in named {
+            if self.get(id).is_none() {
+                return Err("essa cena não existe mais".into());
+            }
+        }
+        self.rules.retain(|r| !(r.on == rule.on && r.output == rule.output));
+        if rule.enter.is_some() || matches!(rule.leave, Leave::Scene { .. }) {
+            self.rules.push(rule);
+        }
+        Ok(())
+    }
+
+    /// Tira das regras as cenas que não existem mais.
+    pub fn prune_rules(&mut self) {
+        let mut rules = std::mem::take(&mut self.rules);
+        for r in &mut rules {
+            r.enter.take_if(|id| self.get(id).is_none());
+            if matches!(&r.leave, Leave::Scene { id } if self.get(id).is_none()) {
+                r.leave = Leave::Stay;
+            }
+        }
+        rules.retain(|r| r.enter.is_some() || matches!(r.leave, Leave::Scene { .. }));
+        self.rules = rules;
     }
 
     /// Volta uma cena de modelo ao original.
     pub fn restore(&mut self, id: &str) -> bool {
         let Some(cur) = self.scenes.iter_mut().find(|s| s.id == id) else { return false };
         let Some(t) = cur.template.clone().and_then(|t| templates().into_iter().find(|x| x.id == t)) else { return false };
-        let auto = std::mem::take(&mut cur.auto);
-        *cur = SceneDef { id: cur.id.clone(), auto, ..t };
+        *cur = SceneDef { id: cur.id.clone(), ..t };
         true
     }
 
@@ -406,6 +494,11 @@ impl SceneSet {
         if self.scenes.is_empty() {
             self.scenes = templates();
         }
+        for i in 0..self.scenes.len() {
+            let (id, old) = (self.scenes[i].id.clone(), std::mem::take(&mut self.scenes[i].auto));
+            self.adopt(&id, old);
+        }
+        self.prune_rules();
         self
     }
 }
@@ -476,12 +569,13 @@ mod tests {
         assert_eq!(got.name, "Pastor grande");
         assert_eq!(got.layers[0].w, 200.0);
         assert_eq!(got.layers[0].kind, LayerKind::Camera { slot: 2, source: None });
-        assert_eq!(set.auto_for(Trigger::Bible), vec![("fora".to_string(), "pastor".to_string())]);
+        let rule = Rule { on: Trigger::Bible, output: "fora".into(), enter: Some("pastor".into()), leave: Leave::Stay };
+        assert_eq!(set.rules, vec![rule], "automação do app antigo vira regra");
 
         assert!(set.restore("pastor"));
         let back = set.get("pastor").unwrap();
         assert_eq!(back.name, "Pastor");
-        assert_eq!(back.auto.len(), 1, "restaurar mantém as automações");
+        assert_eq!(set.rules.len(), 1, "restaurar mantém as automações");
 
         let bad = SceneDef { id: "x".into(), name: " ".into(), layers: vec![], auto: vec![], template: None };
         assert!(set.save(bad).is_err());
@@ -536,7 +630,7 @@ mod tests {
         let mut sc = s.scene_set.get("pastor").unwrap().clone();
         sc.layers.push(web.clone());
         s.scene_set.save(sc).unwrap();
-        s.buses.push(Bus { output: "fora".into(), program: "pastor".into(), preview: "logo".into(), transition_ms: 0, last_ms: 0 });
+        s.buses.push(Bus { output: "fora".into(), program: "pastor".into(), preview: "logo".into(), transition_ms: 0, last_ms: 0, held: None });
         let outs = vec!["fora".to_string()];
         assert_eq!(cameras_on_air(&s, &outs), vec!["cel".to_string(), "pc-web-1".to_string()]);
         assert!(cameras_on_air(&s, &[]).is_empty(), "saída que não segue as cenas não conta");

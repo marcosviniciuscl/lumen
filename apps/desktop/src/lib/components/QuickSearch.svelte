@@ -106,7 +106,7 @@
     if (it) await live.send({ type: preview ? "preview" : "go_live", item: it.id, slide: 0 });
   }
 
-  const sceneOutput = $derived(screens.list.find((o) => o.role === "presentation" && o.scenes) ?? null);
+  const sceneOutput = $derived(!live.state?.scene_set.on ? null : screens.list.find((o) => o.role === "presentation" && o.scenes) ?? null);
 
   // ----- resultados -----
 
@@ -146,7 +146,7 @@
         out.push({ group: "Configurações", icon: "settings", label: s.label, hint: pageLabel(s.page), run: () => onsettings(s.page, s.label) });
       }
     }
-    const views = VIEWS.filter((v) => empty || matches(`${v.label} ${v.words ?? ""}`, query));
+    const views = VIEWS.filter((v) => (v.view !== "scenes" || live.state?.scene_set.on) && (empty || matches(`${v.label} ${v.words ?? ""}`, query)));
     for (const v of views.slice(0, empty ? 12 : 5)) {
       out.push({ group: "Ir para", icon: v.icon, label: v.label, run: () => onview(v.view, v.tab) });
     }

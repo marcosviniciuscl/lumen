@@ -199,7 +199,10 @@ navegador, sem instalar nada:
   O corte também pode ser digitado no painel da direita.
 - **Fontes:** as câmeras ocupam vagas (Câmera 1, 2, 3); câmera nova entra na primeira vaga livre.
   Trocar a câmera da vaga muda todas as cenas que a usam.
-- **Automação:** cada cena pode entrar sozinha ao projetar Bíblia, música, vídeo ou tela preta.
+- **Usar cenas** (Configurações › Geral, ou Telas): desligado, o telão mostra só o que é projetado e a
+  tela Cenas some. Vem desligado numa instalação nova.
+- **Automações** (aba da tela Cenas): para cada conteúdo (Bíblia, música, vídeo, foto…), a cena que
+  entra e a que fica quando ele sai.
 - **Câmeras:** as dos celulares (app) e as **deste computador**: webcam ou placa de captura
   HDMI-USB, lidas pelo **ffmpeg** (`sudo apt install ffmpeg` no Linux).
 - No celular, a aba **Cenas** aparece quando alguma saída usa cenas: prévia/ar, Transição/Corte e

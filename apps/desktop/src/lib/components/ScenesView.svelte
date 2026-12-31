@@ -16,6 +16,7 @@
   import SceneRender from "./SceneRender.svelte";
   import ScreenCopy from "./ScreenCopy.svelte";
   import CameraFeed from "./CameraFeed.svelte";
+  import SceneAutos from "./SceneAutos.svelte";
   import SceneEditor from "./SceneEditor.svelte";
   import Select from "./Select.svelte";
 
@@ -42,6 +43,8 @@
   const toAir = (id: string) => out && send({ type: "scene_program", output: out.id, scene: id });
   const take = (cut: boolean) => out && send({ type: "scene_take", output: out.id, cut });
   const setMs = (ms: number) => out && send({ type: "set_scene_transition", output: out.id, ms });
+
+  let tab = $state<"scenes" | "autos">("scenes");
 
   // Barra do fade: acompanha o arrasto; vale ao soltar.
   const FADE_MAX = 2000;
@@ -195,7 +198,7 @@
   const usesProjection = (sc: SceneDef) => sc.layers.some((l) => l.visible && l.type === "projection");
 
   function onKey(e: KeyboardEvent) {
-    if (editing || e.ctrlKey || e.metaKey) return;
+    if (editing || tab !== "scenes" || e.ctrlKey || e.metaKey) return;
     const t = e.target as HTMLElement;
     if (t.closest("input, textarea, select, [contenteditable], [role=combobox]") || document.querySelector("dialog[open]")) return;
     const n = Number(e.key);
@@ -217,6 +220,10 @@
 <div class="view scroll">
   <div class="head">
     <h1>Cenas</h1>
+    <div class="seg2" role="tablist">
+      <button role="tab" aria-selected={tab === "scenes"} class={{ on: tab === "scenes" }} onclick={() => (tab = "scenes")}>Mesa</button>
+      <button role="tab" aria-selected={tab === "autos"} class={{ on: tab === "autos" }} onclick={() => (tab = "autos")}>Automações</button>
+    </div>
     <div class="tabs">
       {#each outputs as o (o.id)}
         <button class={["tab", { on: out?.id === o.id }]} onclick={() => pick(o.id)}>
@@ -224,7 +231,7 @@
         </button>
       {/each}
     </div>
-    <span class="hint">Cada telão tem sua própria cena. Monte na Prévia e mande para o Ar.</span>
+    <span class="hint">{tab === "autos" ? "Cada telão tem as suas automações." : "Cada telão tem sua própria cena. Monte na Prévia e mande para o Ar."}</span>
   </div>
 
   {#if s && out && bus}
@@ -236,6 +243,9 @@
       </div>
     {/if}
 
+    {#if tab === "autos"}
+      <SceneAutos output={out} />
+    {:else}
     <div class="bus">
       <div class="col">
         <div class="cap"><span class="lbl pv">Prévia</span> {preview?.name ?? "—"}</div>
@@ -392,6 +402,7 @@
     </div>
     <div class="row-head"><span class="label">Mixer de áudio</span></div>
     <AudioMixer onopen={(id) => (pageOpen = id)} />
+    {/if}
   {:else if s}
     <p class="muted">Nenhum telão de apresentação. Crie um em Telas e saídas.</p>
   {/if}
@@ -417,6 +428,9 @@
   .view > * { flex-shrink: 0; }
   .head { display: flex; align-items: center; gap: 22px; flex-wrap: wrap; }
   h1 { margin: 0 18px 0 0; font-size: 28px; font-weight: 800; }
+  .seg2 { display: flex; gap: 4px; padding: 4px; border-radius: 10px; background: var(--s1); }
+  .seg2 button { height: 32px; padding: 0 14px; border-radius: 7px; background: none; color: var(--mu); }
+  .seg2 button.on { background: var(--pr); color: #fff; font-weight: 700; }
   .tabs { display: flex; gap: 8px; flex-wrap: wrap; }
   .tab { height: 40px; padding: 0 16px; display: flex; align-items: center; gap: 8px; border-radius: 10px; background: var(--s1);
     border: 2px solid transparent; font-size: 13px; color: var(--mu); }

@@ -57,10 +57,15 @@
       .catch((e) => (otherError = String(e).replace(/^Error: /, "")));
   });
 
-  type Row = { n: number; text: string; slide: number };
+  type Row = { part?: string; n: number; text: string; slide: number };
   const rows = $derived.by<Row[]>(() => {
     if (viewing) return (other?.verses ?? []).map((v) => ({ n: v.verse, text: v.text, slide: -1 }));
-    return item.slides.map((sl, i) => ({ n: Number(sl.label.split(":")[1]) || i + 1, text: sl.text, slide: i }));
+    // Versículo dividido (máximo de linhas): cada parte é uma linha, "16 · 1/3".
+    return item.slides.map((sl, i) => {
+      const parts = item.slides.filter((x) => x.label === sl.label).length;
+      const part = parts > 1 ? `${i - item.slides.findIndex((x) => x.label === sl.label) + 1}/${parts}` : undefined;
+      return { n: Number(sl.label.split(":")[1]) || i + 1, part, text: sl.text, slide: i };
+    });
   });
 
   // Capítulos vizinhos, passando de livro (a lista de livros é a de bibleBooks.ts).
@@ -142,6 +147,7 @@
       <button class={["lb-v", { on: r.slide >= 0 && r.slide === liveSlide, nx: r.slide >= 0 && r.slide === nextSlide }]} onclick={(e) => click(e, r)}
         oncontextmenu={(e) => openMenu(e, options(r))}>
         <span class="lb-n">{r.n}</span>
+        {#if r.part}<span class="lb-part">{r.part}</span>{/if}
         <span class="lb-t">{r.text}</span>
         {#if r.slide >= 0 && r.slide === liveSlide}<span class="lb-tag">No ar</span>{:else if r.slide >= 0 && r.slide === nextSlide}<span class="lb-tag nx">Próximo</span>{/if}
       </button>
@@ -169,6 +175,7 @@
   .lb-n { width: 26px; flex-shrink: 0; font-size: 12px; font-weight: 700; color: var(--dim); }
   .lb-v.on .lb-n { color: var(--live); }
   .lb-v.nx .lb-n { color: var(--pr-l); }
+  .lb-part { width: 30px; flex-shrink: 0; font-size: 11px; font-weight: 600; color: var(--dim); }
   .lb-t { flex: 1; min-width: 0; font-size: 14px; line-height: 1.5; }
   .lb-tag { flex-shrink: 0; margin-left: 14px; height: 20px; padding: 0 10px; border-radius: 10px; display: inline-grid; place-items: center;
     font-size: 10px; font-weight: 700; letter-spacing: .02em; text-transform: uppercase; color: #fff; background: var(--live); }

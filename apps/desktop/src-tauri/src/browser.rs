@@ -509,7 +509,7 @@ fn audio_msg(d: &BrowserDef, air: bool) -> Value {
 
 /// Câmeras no ar agora (as das cenas no ar e a do telão).
 fn on_air(app: &AppHandle, s: &lumen_core::model::LiveState) -> Vec<String> {
-    let outs: Vec<String> = if s.buses.is_empty() {
+    let outs: Vec<String> = if s.buses.is_empty() || !s.scene_set.on {
         vec![]
     } else {
         let st = app.state::<AppState>();

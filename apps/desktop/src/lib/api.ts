@@ -95,6 +95,8 @@ export type TextStyle = {
   position: TextPosition;
   /** 0 = livre. */
   max_lines: number;
+  /** Versículo que passa disso é dividido em até 3 partes; 0 = sempre inteiro. */
+  bible_max_lines: number;
   show_reference: boolean;
   show_song_info: boolean;
   contrast: boolean;
@@ -379,6 +381,7 @@ export type Command =
   | { type: "show_bible"; reference: string; version: string; preview?: boolean }
   | { type: "add_text"; title: string; text: string }
   | { type: "refresh_song"; song_id: number }
+  | { type: "refresh_bible" }
   | { type: "set_song_key"; item: string; key: string }
   | { type: "remove_item"; item: string }
   | { type: "move_item"; item: string; to: number }

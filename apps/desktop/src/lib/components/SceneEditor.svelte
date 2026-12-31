@@ -7,8 +7,8 @@
   import { SOURCE_DETAIL, sourceKind } from "../sources";
   import { mediaUrl } from "../media";
   import {
-    NO_CROP, SLOTS, coversAll, hasCrop, isBackdrop, isBehind, layer, layerTitle, putPhoto, slotLabel, sourceBox, templates, triggerLabel, withPhotos,
-    type Crop, type Enter, type Fit, type Layer, type LayerKind, type SceneDef, type Strength, type Trigger,
+    NO_CROP, SLOTS, coversAll, hasCrop, isBackdrop, isBehind, layer, layerTitle, putPhoto, slotLabel, sourceBox, templates, withPhotos,
+    type Crop, type Enter, type Fit, type Layer, type LayerKind, type SceneDef, type Strength,
   } from "../scenes";
   import Icon from "./Icon.svelte";
   import { openMenu, type MenuEntry } from "../context.svelte";
@@ -318,18 +318,6 @@
     openMenu(e, layerOptions(l));
   }
 
-  // ---- Automação (no telão aberto) ----
-  const triggers: Trigger[] = ["bible", "song", "video", "black"];
-  const hasAuto = (t: Trigger) => !!output && draft.auto.some((a) => a.on === t && a.output === output.id);
-  function toggleAuto(t: Trigger) {
-    if (!output) return;
-    change(() => {
-      draft.auto = hasAuto(t)
-        ? draft.auto.filter((a) => !(a.on === t && a.output === output.id))
-        : [...draft.auto, { on: t, output: output.id }];
-    });
-  }
-
   // ---- Quadro: mover e redimensionar ----
   let zoom = $state<"fit" | "100">("fit");
   let canvas = $state<HTMLDivElement>();
@@ -632,16 +620,7 @@
       </label>
 
       <span class="label">Automação</span>
-      {#if output}
-        {#each triggers as t}
-          <label class="auto">
-            <span>Usar esta cena no <b>{output.name}</b> ao {triggerLabel[t]}</span>
-            <input type="checkbox" class="switch" checked={hasAuto(t)} onchange={() => toggleAuto(t)} />
-          </label>
-        {/each}
-      {:else}
-        <p class="muted small">Escolha um telão na tela Cenas.</p>
-      {/if}
+      <p class="muted small">A cena que entra sozinha com a Bíblia, o vídeo e o resto se escolhe em Cenas › Automações.</p>
     </aside>
 
     <main class="center scroll">
@@ -853,7 +832,6 @@
   .field { display: flex; flex-direction: column; gap: 6px; font-size: 13px; font-weight: 600; }
   .field :global(.ui-select), .field input { height: 38px; }
   .auto { display: flex; align-items: center; gap: 12px; justify-content: space-between; font-size: 13px; color: var(--mu); }
-  .auto b { color: var(--tx); font-weight: 600; }
   .chead { display: flex; justify-content: space-between; align-items: center; font-size: 13px; }
   .seg { display: flex; background: var(--s2); border-radius: 10px; padding: 3px; }
   .seg button { height: 30px; padding: 0 14px; background: none; font-size: 12px; color: var(--mu); }

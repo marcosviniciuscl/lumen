@@ -98,6 +98,9 @@ pub struct TextStyle {
     /// Máximo de linhas por slide nas músicas (0 = livre). Estrofes maiores
     /// são divididas ao usar a música.
     pub max_lines: u8,
+    /// Máximo de linhas dos versículos (0 = versículo sempre inteiro). O versículo que não cabe é
+    /// dividido em até 3 partes, para a letra ficar grande.
+    pub bible_max_lines: u8,
     /// Referência embaixo do versículo ("SALMOS 23:1 · NVI").
     pub show_reference: bool,
     /// Nome e autor da música no primeiro e no último slide.
@@ -135,6 +138,7 @@ impl TextStyle {
             align: TextAlign::Center,
             position: TextPosition::Middle,
             max_lines: 4,
+            bible_max_lines: 0,
             show_reference: true,
             show_song_info: false,
             contrast: false,
@@ -149,6 +153,16 @@ impl TextStyle {
             TextPreset::Broadcast => Self { size: TextSize::Small, position: TextPosition::Bottom, max_lines: 2, ..base },
             TextPreset::HighContrast => Self { size: TextSize::Large, shadow: false, contrast: true, max_lines: 2, ..base },
         }
+    }
+
+    /// Letras que cabem num pedaço de versículo no tamanho de letra escolhido (`usize::MAX` =
+    /// não divide). Estimativa pela largura do texto no telão (1600 de 1920).
+    pub fn verse_chars(&self) -> usize {
+        if self.bible_max_lines == 0 {
+            return usize::MAX;
+        }
+        let per_line = 1600.0 / (self.size.max_px() * 0.56);
+        (per_line * self.bible_max_lines as f32) as usize
     }
 
     /// Linhas por slide para dividir músicas (`usize::MAX` = livre).

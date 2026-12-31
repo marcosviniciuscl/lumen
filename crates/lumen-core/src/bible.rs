@@ -70,3 +70,53 @@ pub fn parse_json_bible(data: &str) -> crate::Result<Vec<JsonBook>> {
     }
     Ok(books)
 }
+
+/// Mais que isso, a leitura fica picada demais.
+pub const MAX_PARTS: usize = 3;
+
+/// Divide um versículo que passa de `max` letras em até [`MAX_PARTS`] partes de tamanho parecido,
+/// de preferência depois de uma pontuação. Igual ao `splitVerse` de `bible.ts`.
+pub fn split_verse(text: &str, max: usize) -> Vec<String> {
+    let chars: Vec<char> = text.trim().chars().collect();
+    let parts = chars.len().div_ceil(max.max(1)).clamp(1, MAX_PARTS);
+    let piece = chars.len() as f32 / parts as f32;
+    let mut out = Vec::new();
+    let mut from = 0;
+    for k in 1..parts {
+        let target = piece * k as f32;
+        let cost = |i: usize| {
+            let bonus = match chars[i - 1] {
+                '.' | ';' | ':' | '!' | '?' => 0.3,
+                ',' => 0.2,
+                _ => 0.0,
+            };
+            (i as f32 - target).abs() - bonus * piece
+        };
+        let cut = (from + 1..chars.len()).filter(|&i| chars[i].is_whitespace()).min_by(|&a, &b| cost(a).total_cmp(&cost(b)));
+        let Some(cut) = cut else { break };
+        out.push(chars[from..cut].iter().collect::<String>().trim().to_string());
+        from = cut + 1;
+    }
+    out.push(chars[from..].iter().collect::<String>().trim().to_string());
+    out.retain(|p| !p.is_empty());
+    if out.is_empty() { vec![String::new()] } else { out }
+}
+
+#[cfg(test)]
+mod tests {
+    use super::*;
+
+    #[test]
+    fn long_verses_split_in_up_to_three_parts() {
+        assert_eq!(split_verse("Jesus chorou.", 60), ["Jesus chorou."]);
+        assert_eq!(split_verse("Jesus chorou.", usize::MAX).len(), 1);
+        let v = "Porque Deus amou o mundo de tal maneira que deu o seu Filho unigênito, para que todo aquele que nele crê não pereça, mas tenha a vida eterna.";
+        let two = split_verse(v, 80);
+        assert_eq!(two.len(), 2);
+        assert!(two[0].ends_with("unigênito,"), "corta na pontuação: {two:?}");
+        assert_eq!(two.join(" "), v, "nada se perde");
+        let many = split_verse(v, 10);
+        assert_eq!(many.len(), MAX_PARTS, "nunca passa de três");
+        assert_eq!(many.join(" "), v);
+    }
+}

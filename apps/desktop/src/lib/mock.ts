@@ -5,6 +5,7 @@ import type { Command, Conversion, GeneralSettings, LiveState, MediaFilter, Medi
 import { DEFAULT_STACK, raiseOf, restack, visualAir } from "./stack";
 import { BUILTIN_BACKGROUNDS } from "./backgrounds";
 import { DEFAULT_GENERAL, normalizeGeneral } from "./settings";
+import { splitVerse, verseChars } from "./bible";
 import { applySceneCommand, defaultSceneSet, fillSlots, runAutos } from "./scenes";
 import { applyInteractive, emptyInteractive, quizDue } from "./interactive";
 import { timerElapsed } from "./api";
@@ -57,7 +58,7 @@ let state: LiveState = {
   // Na demonstração há um celular "conectado" (sem imagem de verdade).
   cameras: [{ id: "demo", name: "Celular (demonstração)" }],
   live_camera: null,
-  scene_set: JSON.parse(localStorage.getItem("lumen-demo-scenes") ?? "null") ?? defaultSceneSet(),
+  scene_set: { ...defaultSceneSet(), ...(JSON.parse(localStorage.getItem("lumen-demo-scenes") ?? "null") ?? {}) },
   buses: [],
   interactive: emptyInteractive(),
   mode: "normal",
@@ -270,9 +271,10 @@ function bibleItem(r: BibleRef, version: string, whole: boolean): ServiceItem | 
   const shown = whole ? refDisplay({ ...r, start: null }) : refDisplay({ ...r, start: verses[0].verse, end: verses[verses.length - 1].verse });
   return {
     id: uid(), kind: "bible", title: shown, subtitle: `${V} · ${verses.length} versículos`, source: `${shown}|${V}`,
-    slides: verses.map((v) => ({
-      label: `${r.chapter}:${v.verse}`, text: v.text, footer: `${r.name.toUpperCase()} ${r.chapter}:${v.verse} · ${V}`, footer_kind: "reference" as const,
-    })),
+    slides: verses.flatMap((v) => splitVerse(v.text, verseChars(demoGeneral().text)).map((text, i, all) => ({
+      label: `${r.chapter}:${v.verse}`, text, footer_kind: "reference" as const,
+      footer: `${r.name.toUpperCase()} ${r.chapter}:${v.verse}${all.length > 1 ? ` (${i + 1}/${all.length})` : ""} · ${V}`,
+    }))),
   };
 }
 
@@ -285,7 +287,8 @@ function bibleContinue(it: ServiceItem, forward: boolean): { item: ServiceItem; 
   const edge = forward ? it.slides[it.slides.length - 1] : it.slides[0];
   const [chapter, verse] = (edge?.label ?? "").split(":").map(Number);
   const chap = bibleItem({ ...r, chapter }, version, true);
-  const p = chap ? chap.slides.findIndex((s) => s.label === `${chapter}:${verse}`) : -1;
+  const at = chap ? chap.slides.map((s) => s.label) : [];
+  const p = forward ? at.lastIndexOf(`${chapter}:${verse}`) : at.indexOf(`${chapter}:${verse}`);
   if (chap && p >= 0 && (forward ? p + 1 < chap.slides.length : p > 0)) return { item: chap, at: forward ? p + 1 : p - 1 };
   // Capítulo vizinho (a demonstração não passa de livro).
   const book = DEMO_BOOKS.find((b) => b.n === r.book)!;
@@ -379,6 +382,7 @@ function apply(cmd: Command) {
   const raise = visualAir(state, cmd, raiseOf(cmd));
   if (applyInteractive(state.interactive, cmd)) {
     if (raise) restack(before, state, raise);
+    runAutos(before, state);
     publish();
     return;
   }
@@ -404,6 +408,17 @@ function applyOther(cmd: Command) {
     case "add_song": addOnce(songItem(cmd.song_id), !!cmd.adhoc); break;
     case "add_text": items.push({ id: uid(), kind: "text", title: cmd.title, subtitle: "", slides: toSlides(cmd.text, false) }); break;
     case "add_presentation": items.push({ id: uid(), kind: "presentation", title: cmd.title, subtitle: `${cmd.slides.length} slides`, slides: cmd.slides }); break;
+    case "refresh_bible":
+      for (const it of items.filter((i) => i.kind === "bible" && i.source)) {
+        const cut = it.source!.lastIndexOf("|");
+        const fresh = bibleItem(parseRef(it.source!.slice(0, cut)), it.source!.slice(cut + 1), false);
+        if (!fresh) continue;
+        for (const c of [state.live, state.preview]) {
+          if (c?.item === it.id) c.slide = Math.max(0, fresh.slides.findIndex((s) => s.label === it.slides[c.slide]?.label));
+        }
+        it.slides = fresh.slides;
+      }
+      break;
     case "set_bible_version": state.bible_version = cmd.version.trim().toUpperCase(); break;
     case "add_bible": {
       const r = parseRef(cmd.reference);

@@ -54,6 +54,8 @@ pub enum Command {
     },
     /// Recarrega uma música do banco (depois de editar a letra).
     RefreshSong { song_id: i64 },
+    /// Mudou o máximo de linhas dos versículos: divide de novo os que estão no culto.
+    RefreshBible,
     /// Tom de uma música neste culto: a cifra dos slides muda para ele
     /// (vazio = volta ao tom original).
     SetSongKey { item: Uuid, key: String },
@@ -110,6 +112,10 @@ pub enum Command {
     },
     /// Nome mostrado na camada "nome do pregador".
     SetSpeaker { name: String },
+    /// Regra da aba Automações (troca a do mesmo conteúdo na mesma saída).
+    SetSceneRule { rule: crate::scenes::Rule },
+    /// Liga ou desliga "Usar cenas".
+    UseScenes { on: bool },
 
     // ---- Interativos (contagem, quiz, sorteio) ----
     CountdownStart {
@@ -293,6 +299,9 @@ impl Engine {
         }
         if let Some(set) = db.setting(SCENES_KEY).ok().flatten().and_then(|j| serde_json::from_str::<crate::scenes::SceneSet>(&j).ok()) {
             state.scene_set = set.sane();
+        } else {
+            // Nunca mexeu nas cenas, mas algum telão já as segue: continuam valendo.
+            state.scene_set.on = crate::stage::load_outputs(&db).is_ok_and(|l| l.iter().any(|o| o.scenes));
         }
         state.bible_version = db.setting(BIBLE_VERSION_KEY).ok().flatten().unwrap_or_default();
         let (tx, _) = watch::channel(state);
@@ -493,6 +502,10 @@ impl Engine {
                 s.revision += 1;
             });
             return self.apply(*p.command);
+        }
+        if cmd == Command::RefreshBible {
+            self.refresh_bible();
+            return Ok(());
         }
         // Bíblia pedida sem versão (celular, versão antiga): a última escolhida, ou a primeira instalada.
         let cmd = match cmd {
@@ -801,12 +814,26 @@ impl Engine {
         }
         let version = version.to_uppercase();
         let book = r.book_name().to_uppercase();
+        let max = self.style().verse_chars();
         let slides = verses
             .iter()
-            .map(|v| Slide {
-                footer: Some(format!("{book} {}:{} · {version}", v.chapter, v.verse)),
-                footer_kind: FooterKind::Reference,
-                ..Slide::new(format!("{}:{}", v.chapter, v.verse), v.text.clone())
+            .flat_map(|v| {
+                // As partes de um versículo têm o mesmo rótulo: quem procura "3:16" acha a primeira.
+                let label = format!("{}:{}", v.chapter, v.verse);
+                let parts = crate::bible::split_verse(&v.text, max);
+                let n = parts.len();
+                parts
+                    .into_iter()
+                    .enumerate()
+                    .map(|(i, text)| {
+                        let part = if n > 1 { format!(" ({}/{n})", i + 1) } else { String::new() };
+                        Slide {
+                            footer: Some(format!("{book} {label}{part} · {version}")),
+                            footer_kind: FooterKind::Reference,
+                            ..Slide::new(label.clone(), text)
+                        }
+                    })
+                    .collect::<Vec<_>>()
             })
             .collect::<Vec<_>>();
         let shown = Reference { verse_start: Some(verses[0].verse), verse_end: Some(verses.last().unwrap().verse), ..r };
@@ -815,12 +842,41 @@ impl Engine {
             adhoc: false,
             kind: ItemKind::Bible,
             title: shown.display(),
-            subtitle: format!("{version} · {} versículos", slides.len()),
+            subtitle: format!("{version} · {} versículos", verses.len()),
             source: Some(format!("{}|{version}", shown.display())),
             slides,
             media: None,
             song: None,
         })
+    }
+
+    /// Monta de novo os versículos do culto (mudou o máximo de linhas). O que está no ar continua
+    /// no mesmo versículo.
+    fn refresh_bible(&self) {
+        let fresh: Vec<(Uuid, Vec<Slide>)> = self
+            .snapshot()
+            .service
+            .items
+            .iter()
+            .filter(|i| i.kind == ItemKind::Bible)
+            .filter_map(|i| {
+                let (refs, version) = i.source.as_deref()?.rsplit_once('|')?;
+                Some((i.id, self.bible_item(refs, version).ok()?.slides))
+            })
+            .collect();
+        self.tx.send_modify(|s| {
+            for (id, slides) in fresh {
+                let Some(it) = s.service.items.iter_mut().find(|i| i.id == id) else { continue };
+                for c in [&mut s.live, &mut s.preview].into_iter().flatten().filter(|c| c.item == id) {
+                    let label = it.slides.get(c.slide).map(|sl| sl.label.as_str());
+                    c.slide = slides.iter().position(|sl| Some(sl.label.as_str()) == label).unwrap_or(0);
+                }
+                it.slides = slides;
+            }
+            resolve_slides(s);
+            s.revision += 1;
+        });
+        self.persist_service();
     }
 
     /// Capítulo inteiro como item do culto, um versículo por slide. `None` se a versão não tem.
@@ -849,7 +905,10 @@ impl Engine {
             .ok_or_else(bad)?;
         // Mesmo capítulo.
         if let Some(chap) = self.bible_chapter(version, book, chapter)? {
-            if let Some(p) = chap.slides.iter().position(|sl| sl.label == format!("{chapter}:{verse}")) {
+            // Versículo em partes: segue depois da última ou volta antes da primeira.
+            let label = format!("{chapter}:{verse}");
+            let same = |sl: &Slide| sl.label == label;
+            if let Some(p) = if forward { chap.slides.iter().rposition(same) } else { chap.slides.iter().position(same) } {
                 if forward && p + 1 < chap.slides.len() {
                     return Ok(Some((chap, p + 1)));
                 }
@@ -1101,38 +1160,97 @@ fn bus<'a>(s: &'a mut LiveState, output: &str) -> &'a mut crate::scenes::Bus {
     }
     let first = s.scene_set.first_id();
     let second = s.scene_set.scenes.get(1).map(|x| x.id.clone()).unwrap_or_else(|| first.clone());
-    s.buses.push(crate::scenes::Bus { output: output.to_string(), program: first, preview: second, transition_ms: 500, last_ms: 0 });
+    s.buses.push(crate::scenes::Bus { output: output.to_string(), program: first, preview: second, transition_ms: 500, last_ms: 0, held: None });
     s.buses.last_mut().unwrap()
 }
 
-/// O que acabou de ir ao ar, para as cenas automáticas.
-fn trigger_of(before: &LiveState, s: &LiveState) -> Option<crate::scenes::Trigger> {
+/// O conteúdo no ar que decide a cena de `output`: o de cima que tem regra. O que não tem regra não
+/// conta: um vídeo sem regra sobre o versículo deixa a cena da Bíblia.
+fn content(s: &LiveState, output: &str) -> Option<(crate::scenes::Trigger, Option<Uuid>)> {
     use crate::scenes::Trigger;
-    if s.mode == OutputMode::Black && before.mode != OutputMode::Black {
-        return Some(Trigger::Black);
+    let ruled = |t: Trigger, id: Option<Uuid>| s.scene_set.rule(t, output).map(|_| (t, id));
+    let kind = |id: Uuid| s.service.items.iter().find(|i| i.id == id).map(|i| i.kind);
+    if s.mode == OutputMode::Black {
+        if let Some(c) = ruled(Trigger::Black, None) {
+            return Some(c);
+        }
     }
-    let now = s.live.as_ref().map(|c| c.item).or(s.live_media_item);
-    let was = before.live.as_ref().map(|c| c.item).or(before.live_media_item);
-    if now.is_none() || now == was {
-        return None;
+    s.layers().iter().rev().find_map(|l| {
+        let (t, id) = match l {
+            Layer::Interactive => (Trigger::Interactive, s.interactive.showing.map(|_| None::<Uuid>)?),
+            Layer::Media => {
+                let id = s.live_media_item.filter(|_| s.live_media.is_some())?;
+                let t = match kind(id)? {
+                    ItemKind::Video => Trigger::Video,
+                    ItemKind::Image => Trigger::Image,
+                    _ => return None,
+                };
+                (t, Some(id))
+            }
+            Layer::Text => {
+                // "Limpar" esconde o texto: é como se tivesse saído.
+                let id = s.live.filter(|_| s.mode != OutputMode::Clear)?.item;
+                let t = match kind(id)? {
+                    ItemKind::Bible => Trigger::Bible,
+                    ItemKind::Song => Trigger::Song,
+                    ItemKind::Presentation => Trigger::Presentation,
+                    _ => return None,
+                };
+                (t, Some(id))
+            }
+        };
+        ruled(t, id)
+    })
+}
+
+/// Automações: a cena do conteúdo que entrou no ar ou, quando ele sai, a que a regra manda.
+/// Trocou de cena à mão enquanto o conteúdo estava no ar? Ao sair, vale a escolha da pessoa.
+fn run_autos(before: &LiveState, s: &mut LiveState) {
+    use crate::scenes::{Held, Leave};
+    // Mexer nas regras ou nas cenas não troca nada na hora.
+    if !s.scene_set.on || s.scene_set != before.scene_set {
+        return;
     }
-    match s.service.items.iter().find(|i| Some(i.id) == now)?.kind {
-        ItemKind::Bible => Some(Trigger::Bible),
-        ItemKind::Song => Some(Trigger::Song),
-        ItemKind::Video => Some(Trigger::Video),
-        _ => None,
+    let mut outputs: Vec<String> = s.scene_set.rules.iter().map(|r| r.output.clone()).collect();
+    outputs.sort();
+    outputs.dedup();
+    for out in outputs {
+        let (was, now) = (content(before, &out), content(s, &out));
+        if was == now {
+            continue;
+        }
+        let rule = |c: Option<(crate::scenes::Trigger, Option<Uuid>)>| c.and_then(|(t, _)| s.scene_set.rule(t, &out).cloned());
+        let (old, new) = (rule(was), rule(now));
+        let b = bus(s, &out);
+        let held = b.held.take();
+        let by_hand = held.as_ref().is_some_and(|h| h.scene != b.program);
+        let go = if let Some(enter) = new.and_then(|r| r.enter) {
+            let base = match held {
+                Some(h) if !by_hand => h.base,
+                _ => b.program.clone(),
+            };
+            b.held = Some(Held { scene: enter.clone(), base });
+            Some(enter)
+        } else if by_hand {
+            None
+        } else {
+            match old.map(|r| r.leave) {
+                Some(Leave::Back) => held.map(|h| h.base),
+                Some(Leave::Scene { id }) => Some(id),
+                Some(Leave::Stay) | None => None,
+            }
+        };
+        if let Some(id) = go.filter(|id| s.scene_set.get(id).is_some()) {
+            to_air(bus(s, &out), id);
+        }
     }
 }
 
-/// Cenas automáticas: ao projetar Bíblia/música/vídeo ou ir para o preto.
-fn run_autos(before: &LiveState, s: &mut LiveState) {
-    let Some(t) = trigger_of(before, s) else { return };
-    for (output, scene) in s.scene_set.auto_for(t) {
-        let b = bus(s, &output);
-        if b.program != scene {
-            b.preview = std::mem::replace(&mut b.program, scene);
-            b.last_ms = b.transition_ms;
-        }
+/// Põe a cena no ar; a que estava vai para a prévia.
+fn to_air(b: &mut crate::scenes::Bus, scene: String) {
+    if b.program != scene {
+        b.preview = std::mem::replace(&mut b.program, scene);
+        b.last_ms = b.transition_ms;
     }
 }
 
@@ -1223,6 +1341,7 @@ fn apply_to_state(s: &mut LiveState, cmd: Command, new_item: Option<ServiceItem>
         Command::SetBibleVersion { version } => {
             s.bible_version = version.trim().to_uppercase();
         }
+        Command::RefreshBible => {}
         Command::RefreshSong { song_id } => {
             let fresh = new_item.expect("item montado antes");
             let src = song_id.to_string();
@@ -1334,11 +1453,7 @@ fn apply_to_state(s: &mut LiveState, cmd: Command, new_item: Option<ServiceItem>
         }
         Command::SceneProgram { output, scene } => {
             check_scene(s, &scene)?;
-            let b = bus(s, &output);
-            if b.program != scene {
-                b.preview = std::mem::replace(&mut b.program, scene);
-                b.last_ms = b.transition_ms;
-            }
+            to_air(bus(s, &output), scene);
         }
         Command::SceneTake { output, cut } => {
             let b = bus(s, &output);
@@ -1352,6 +1467,7 @@ fn apply_to_state(s: &mut LiveState, cmd: Command, new_item: Option<ServiceItem>
                 return Err(Error::Invalid("precisa ficar pelo menos uma cena".into()));
             }
             s.scene_set.scenes.retain(|x| x.id != id);
+            s.scene_set.prune_rules();
             let first = s.scene_set.first_id();
             for b in &mut s.buses {
                 for slot in [&mut b.program, &mut b.preview] {
@@ -1379,6 +1495,8 @@ fn apply_to_state(s: &mut LiveState, cmd: Command, new_item: Option<ServiceItem>
             }
             slots[slot] = camera;
         }
+        Command::SetSceneRule { rule } => s.scene_set.set_rule(rule).map_err(Error::Invalid)?,
+        Command::UseScenes { on } => s.scene_set.on = on,
         Command::SetSpeaker { name } => s.scene_set.speaker = name.trim().chars().take(60).collect(),
         Command::CountdownStart { .. }
         | Command::CountdownAdd { .. }
@@ -1697,6 +1815,42 @@ mod tests {
         let verses: Vec<_> = v(1, 1, 3).chain(v(1, 2, 2)).chain(v(2, 1, 2)).collect();
         db.import_verses("TST", "Teste", "", false, &verses).unwrap();
         Engine::new(db)
+    }
+
+    #[test]
+    fn long_verses_go_in_parts_when_there_is_a_line_limit() {
+        let mut db = Db::open_in_memory().unwrap();
+        let long = "palavra comprida ".repeat(12);
+        db.import_verses("TST", "Teste", "", false, &[(1, 1, 1, "curto".into()), (1, 1, 2, long), (1, 1, 3, "fim".into())]).unwrap();
+        let e = Engine::new(db);
+        let foot = |e: &Engine| e.snapshot().live_slide.and_then(|s| s.footer).unwrap_or_default();
+        let limit = |e: &Engine, n: u8| {
+            let mut g = crate::GeneralSettings::load(&e.db()).unwrap();
+            g.text.bible_max_lines = n;
+            g.save(&e.db()).unwrap();
+            e.apply(Command::RefreshBible).unwrap();
+        };
+        e.apply(Command::ShowBible { reference: "gn 1 2".into(), version: "tst".into(), preview: false }).unwrap();
+        assert_eq!(e.snapshot().service.items[0].slides.len(), 3, "sem limite, inteiro");
+        limit(&e, 3);
+        let s = e.snapshot();
+        assert_eq!((s.service.items[0].slides.len(), foot(&e).as_str()), (5, "GÊNESIS 1:2 (1/3) · TST"));
+        assert!(s.service.items[0].subtitle.contains("3 versículos"));
+        // Próximo passa as partes e segue para o versículo seguinte; Anterior volta pela última.
+        for want in ["(2/3)", "(3/3)", "1:3 ·"] {
+            e.apply(Command::Next).unwrap();
+            assert!(foot(&e).contains(want), "{} {want}", foot(&e));
+        }
+        e.apply(Command::Prev).unwrap();
+        assert!(foot(&e).contains("(3/3)"));
+        // Só o versículo dividido, no culto: na ponta, continua no vizinho certo.
+        e.apply(Command::AddBible { reference: "gn 1 2".into(), version: "tst".into() }).unwrap();
+        let planned = e.snapshot().service.items[1].id;
+        e.apply(Command::GoLive { item: planned, slide: 2 }).unwrap();
+        e.apply(Command::Next).unwrap();
+        assert!(foot(&e).contains("1:3"));
+        limit(&e, 0);
+        assert!(foot(&e).contains("1:3"), "continua no mesmo versículo");
     }
 
     #[test]
@@ -2357,6 +2511,58 @@ mod tests {
     }
 
     #[test]
+    fn scene_rules_enter_leave_and_respect_the_person() {
+        use crate::scenes::{Leave, Rule, Trigger};
+        let (e, song) = engine_with_song();
+        let vid = e.db().add_media(MediaKind::Video, "Avisos", "v.mp4", 1, false).unwrap().id;
+        e.apply(Command::AddMedia { media_id: vid, adhoc: false }).unwrap();
+        let video = e.snapshot().service.items.iter().find(|i| i.kind == ItemKind::Video).unwrap().id;
+        let air = || e.snapshot().buses.iter().find(|b| b.output == "main").unwrap().program.clone();
+        let rule = |on, enter: Option<&str>, leave| {
+            let rule = Rule { on, output: "main".into(), enter: enter.map(Into::into), leave };
+            e.apply(Command::SetSceneRule { rule }).unwrap();
+        };
+        e.apply(Command::UseScenes { on: true }).unwrap();
+        rule(Trigger::Song, Some("pastor-projecao"), Leave::Back);
+        rule(Trigger::Video, Some("projecao"), Leave::Scene { id: "pastor".into() });
+        e.apply(Command::SceneProgram { output: "main".into(), scene: "logo".into() }).unwrap();
+
+        // Entra a do conteúdo; ao sair, volta a de antes.
+        e.apply(Command::GoLive { item: song, slide: 0 }).unwrap();
+        assert_eq!(air(), "pastor-projecao");
+        e.apply(Command::ClearText).unwrap();
+        assert_eq!(air(), "logo");
+
+        // Vídeo por cima da letra: vale a do vídeo; ao parar, volta a da letra, que ainda está no ar.
+        e.apply(Command::GoLive { item: song, slide: 0 }).unwrap();
+        e.apply(Command::GoLive { item: video, slide: 0 }).unwrap();
+        assert_eq!(air(), "projecao");
+        e.apply(Command::ClearMedia).unwrap();
+        let back = if e.snapshot().live.is_some() { "pastor-projecao" } else { "pastor" };
+        assert_eq!(air(), back);
+        e.apply(Command::ClearText).unwrap();
+
+        // Sozinho, o vídeo leva à cena escolhida.
+        e.apply(Command::GoLive { item: video, slide: 0 }).unwrap();
+        e.apply(Command::ClearMedia).unwrap();
+        assert_eq!(air(), "pastor");
+
+        // Trocou à mão com o conteúdo no ar: ao sair, fica a escolha da pessoa.
+        e.apply(Command::GoLive { item: song, slide: 0 }).unwrap();
+        e.apply(Command::SceneProgram { output: "main".into(), scene: "louvor".into() }).unwrap();
+        e.apply(Command::ClearText).unwrap();
+        assert_eq!(air(), "louvor");
+
+        // Cena apagada sai das regras; com "Usar cenas" desligado nada troca.
+        e.apply(Command::DeleteScene { id: "pastor".into() }).unwrap();
+        assert_eq!(e.snapshot().scene_set.rule(Trigger::Video, "main").unwrap().leave, Leave::Stay);
+        e.apply(Command::UseScenes { on: false }).unwrap();
+        e.apply(Command::GoLive { item: song, slide: 0 }).unwrap();
+        assert_eq!(air(), "louvor");
+        assert!(e.apply(Command::SetSceneRule { rule: Rule { on: Trigger::Song, output: "main".into(), enter: Some("x".into()), leave: Leave::Stay } }).is_err());
+    }
+
+    #[test]
     fn scenes_preview_take_and_autos() {
         use crate::scenes::{Auto, Trigger};
         let (e, song) = engine_with_song();
@@ -2375,7 +2581,9 @@ mod tests {
         assert_eq!(e.snapshot().buses[0].last_ms, 0, "corte seco");
         assert!(e.apply(Command::ScenePreview { output: "fora".into(), scene: "nao-existe".into() }).is_err());
 
-        // Automação: projetar a Bíblia põe "Pastor + projeção" no telão de fora.
+        // Automação do jeito antigo (app desatualizado): vira regra.
+        assert!(!e.snapshot().scene_set.on, "instalação nova: sem cenas");
+        e.apply(Command::UseScenes { on: true }).unwrap();
         let mut sc = e.snapshot().scene_set.get("pastor-projecao").unwrap().clone();
         sc.auto.push(Auto { on: Trigger::Song, output: "fora".into() });
         e.apply(Command::SaveScene { scene: sc }).unwrap();

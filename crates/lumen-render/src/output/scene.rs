@@ -17,7 +17,7 @@ use std::sync::Arc;
 use std::time::Instant;
 
 use lumen_core::model::{Camera, LiveState, OutputMode};
-use lumen_core::scenes::{photo_rect, Bus, Enter, Fit, Layer as SceneLayer, LayerKind, Strength};
+use lumen_core::scenes::{photo_rect, Bus, Enter, Fit, Layer as SceneLayer, LayerKind, Leave, Strength};
 
 use super::{sooner, Output, Wake};
 use crate::gpu::{fit, Clip, Compositor, Draw, Fill, Tex};
@@ -112,7 +112,7 @@ pub(super) fn bus_of(st: &LiveState, output: &str) -> Bus {
     st.buses.iter().find(|b| b.output == output).cloned().unwrap_or_else(|| {
         let first = st.scene_set.scenes.first().map(|s| s.id.clone()).unwrap_or_default();
         let preview = st.scene_set.scenes.get(1).map(|s| s.id.clone()).unwrap_or_else(|| first.clone());
-        Bus { output: output.to_string(), program: first, preview, transition_ms: 500, last_ms: 0 }
+        Bus { output: output.to_string(), program: first, preview, transition_ms: 500, last_ms: 0, held: None }
     })
 }
 
@@ -244,7 +244,9 @@ impl Output {
         let id = self.set.cfg.id.clone();
         let bus = bus_of(st, &id);
         let max = super::phys_cover(self.phys());
-        let soon = |s: &lumen_core::scenes::SceneDef| s.id == bus.program || s.id == bus.preview || s.auto.iter().any(|a| a.output == id);
+        let soon = |s: &lumen_core::scenes::SceneDef| s.id == bus.program || s.id == bus.preview || st.scene_set.rules.iter().any(|r| {
+                r.output == id && (r.enter.as_ref() == Some(&s.id) || matches!(&r.leave, Leave::Scene { id } if *id == s.id))
+            });
         for l in st.scene_set.scenes.iter().filter(|s| soon(s)).flat_map(|s| &s.layers) {
             if let LayerKind::Photo { file, turn, .. } = &l.kind {
                 let path = self.set.media_dir.join(file);

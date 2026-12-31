@@ -77,6 +77,10 @@
             const ids = new Set((live.state?.service.items ?? []).filter((i) => i.kind === "song" && i.source).map((i) => Number(i.source)));
             for (const id of ids) await live.send({ type: "refresh_song", song_id: id });
           }
+          // Versículos do culto divididos de novo (as partes dependem também do tamanho da letra).
+          if (before?.text?.bible_max_lines !== next.text.bible_max_lines || (next.text.bible_max_lines && before?.text?.size !== next.text.size)) {
+            await live.send({ type: "refresh_bible" });
+          }
         }
       } catch (e) {
         live.showError(String(e));

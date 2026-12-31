@@ -1,4 +1,5 @@
 <script lang="ts">
+  import { modules, useScenes } from "../../modules.svelte";
   // Geral: nome da igreja e deste computador, o que acontece ao abrir.
   import { onMount } from "svelte";
   import { api, inTauri, onAutostart } from "../../api";
@@ -134,6 +135,10 @@
     <Row label="Mostrar a ordem do culto" changed={g.show_service !== DEFAULT_GENERAL.show_service}
       hint="Coluna com a lista do culto montada antes. Desligada, você projeta direto das músicas, da Bíblia e da mídia.">
       <input type="checkbox" class="switch" bind:checked={g.show_service} />
+    </Row>
+    <Row label="Usar cenas" changed={modules.on("scenes")}
+      hint="Monta o telão com câmera, projeção e nome, e mostra a tela Cenas aqui e no celular. Desligado, o telão mostra só o que você projeta.">
+      <input type="checkbox" class="switch" checked={modules.on("scenes")} onchange={(e) => useScenes(e.currentTarget.checked)} />
     </Row>
     <Row label="Barra de status" changed={g.status_bar !== DEFAULT_GENERAL.status_bar}
       hint="Faixa embaixo da janela: telões, som, celulares, processador, bateria e hora.">
