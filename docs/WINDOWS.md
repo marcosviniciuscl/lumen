@@ -33,8 +33,8 @@ funciona no Linux? Anote aqui no mesmo commit.**
 - **Atualização:** baixa o `.exe` (WinHTTP; assinatura pela `ed25519-compact`). Um programa aberto
   não pode ser trocado: uma cópia do launcher, fora da pasta (`update::from_outside`), guarda a
   versão de agora em `Lumen.anterior`, roda o instalador e volta atrás se a nova não abrir.
-- **Página que cai** (`webview_guard.rs`): o WebView2 avisa e ela abre de novo. O pedido de MIDI dos
-  atalhos é aceito ali mesmo (senão o Edge pergunta, em inglês, a cada abertura).
+- **Página que cai** (`webview_guard.rs`): o WebView2 avisa e ela abre de novo.
+- **MIDI** (`midi.rs`): pela `winmm`. Não use o Web MIDI: o Edge pergunta, em inglês, a cada abertura.
 - **ffmpeg e poppler** vão no instalador (`scripts/vendor-ffmpeg.sh`).
 
 ## Falta conferir num computador com Windows

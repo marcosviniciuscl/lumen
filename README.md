@@ -272,7 +272,7 @@ barra laranja marca o que está diferente do padrão e cada cartão tem **Restau
   avisar quem enviou, aprovar no computador antes de ir ao telão, por quantos dias guardar); PIN.
 - **Atalhos e MIDI:** troque a tecla de cada ação; controles MIDI (pedaleira, teclado musical, mesa)
   com **Aprender**. No Linux o Lumen lê o MIDI direto de `/dev/snd`, sem instalar nada; no Windows,
-  pelo Web MIDI do WebView.
+  pelo MIDI do próprio sistema.
 - **Backup e sincronização:** cópia agora ou automática (uma por dia), com a mídia se quiser. Numa
   pasta do Google Drive, OneDrive ou Dropbox, a cópia vai para a nuvem. **Restaurar** troca o banco e
   reinicia o Lumen (o banco de antes fica guardado como `lumen.db.antes`).

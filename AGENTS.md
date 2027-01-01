@@ -615,8 +615,8 @@ scripts/versao.sh       Muda a versão em todos os arquivos (`correcao`, `novida
   - `config.rs`: log (`lumen.log`, nível em Desempenho e rede; `RUST_LOG` manda mais), pastas,
     placas de rede, função dos aparelhos, backup e restauração (troca o banco ao abrir de novo),
     limpeza da mídia vinda do celular e cópia automática diária;
-  - `midi.rs`: MIDI no Linux lendo `/dev/snd/midiC*D*` direto (sem libasound); no Windows o front usa
-    o Web MIDI;
+  - `midi.rs`: MIDI no Linux lendo `/dev/snd/midiC*D*` direto (sem libasound); no Windows,
+    pela `winmm` (o Web MIDI pediria licença a cada abertura);
   - `native.rs`: telões nativos. Uma thread do winit para todas as janelas (só pode haver um
     `EventLoop` por processo) e uma thread de desenho por telão, no ritmo da tela. Esc ou duplo
     clique fecham; se a placa de vídeo não abrir de jeito nenhum, `screens::show` avisa e não

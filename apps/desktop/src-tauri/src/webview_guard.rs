@@ -121,25 +121,12 @@ pub fn attach(webview: &Webview) {
     }
 }
 
-/// Windows (WebView2): a página que cai abre de novo, e o MIDI dos atalhos entra sem perguntar (a
-/// pergunta do Edge aparecia em inglês a cada abertura; as páginas daqui são só as do Lumen).
+/// Windows (WebView2): a página que cai abre de novo.
 #[cfg(windows)]
 unsafe fn edge(core: &webview2_com::Microsoft::Web::WebView2::Win32::ICoreWebView2, app: AppHandle, label: String) -> Result<(), String> {
     use webview2_com::Microsoft::Web::WebView2::Win32::*;
-    use webview2_com::{PermissionRequestedEventHandler, ProcessFailedEventHandler};
+    use webview2_com::ProcessFailedEventHandler;
     let mut token = 0;
-    let midi = PermissionRequestedEventHandler::create(Box::new(|_, args| {
-        let Some(args) = args else { return Ok(()) };
-        let mut kind = COREWEBVIEW2_PERMISSION_KIND::default();
-        unsafe {
-            args.PermissionKind(&mut kind)?;
-            if kind == COREWEBVIEW2_PERMISSION_KIND_MIDI_SYSTEM_EXCLUSIVE_MESSAGES {
-                args.SetState(COREWEBVIEW2_PERMISSION_STATE_ALLOW)?;
-            }
-        }
-        Ok(())
-    }));
-    unsafe { core.add_PermissionRequested(&midi, &mut token) }.map_err(|e| e.to_string())?;
     let failed = ProcessFailedEventHandler::create(Box::new(move |view, args| {
         let (Some(view), Some(args)) = (view, args) else { return Ok(()) };
         let mut kind = COREWEBVIEW2_PROCESS_FAILED_KIND::default();

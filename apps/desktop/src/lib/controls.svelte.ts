@@ -137,8 +137,8 @@ class Midi {
   async start() {
     if (this.started) return;
     this.started = true;
-    if (inTauri && navigator.userAgent.includes("Linux")) {
-      // Linux: o próprio programa lê os aparelhos (a WebView não tem Web MIDI).
+    if (inTauri && !navigator.userAgent.includes("Mac")) {
+      // O próprio programa lê os aparelhos: no Linux a WebView não tem Web MIDI, e no Windows pede licença.
       this.available = true;
       await onMidi((m) => this.receive(m.device, m.message));
       const refresh = () => api.midiDevices().then((l) => (this.devices = l.map((d) => d.name))).catch(() => {});
