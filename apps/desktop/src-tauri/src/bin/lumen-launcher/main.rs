@@ -74,6 +74,12 @@ fn main() {
     let Ok(me) = std::env::current_exe() else { return };
     let app = me.with_file_name(if cfg!(windows) { "lumen-desktop.exe" } else { "lumen-desktop" });
     let args: Vec<OsString> = std::env::args_os().skip(1).collect();
+    #[cfg(windows)]
+    if let [flag, dir] = args.as_slice() {
+        if flag == update::OUTSIDE {
+            return update::from_outside(Path::new(dir));
+        }
+    }
     let installer = Installer::from_env();
     installer.heal();
     // Outro launcher aberto (Lumen aberto duas vezes): só ele mexe no programa.
@@ -89,8 +95,8 @@ fn main() {
         }
         // A pessoa aceitou a atualização e ela já baixou: entra agora.
         if installer.is_installed_copy() && installer.load_prefs().staged.is_some() {
-            match update::apply_staged(&installer) {
-                Ok(p) => return update::finish(&installer, guard, &p),
+            match update::enter(&installer, &mut guard) {
+                Ok(()) => return,
                 Err(e) => eprintln!("launcher: a atualização não entrou ({e})"),
             }
         }
@@ -156,8 +162,8 @@ fn main() {
             }
         }
     } else if apply {
-        match update::apply_staged(inst) {
-            Ok(p) => update::finish(inst, guard, &p),
+        match update::enter(inst, &mut guard) {
+            Ok(()) => {}
             Err(e) => {
                 inst.note(InboxItem::new(Level::Error, "update", "A atualização não entrou", &e, true));
                 drop(guard);
@@ -391,7 +397,18 @@ fn exit_reason(st: &ExitStatus) -> String {
 
 #[cfg(not(unix))]
 fn exit_reason(st: &ExitStatus) -> String {
-    format!("fechou com erro (código {:#x})", st.code().unwrap_or(-1) as u32)
+    let code = st.code().unwrap_or(-1) as u32;
+    let what = match code {
+        101 => return "o programa travou com um erro interno (código 101)".into(),
+        0xc000_0005 => "falha de memória",
+        0xc000_001d => "instrução inválida",
+        0xc000_00fd => "acabou a memória de trabalho",
+        0xc000_0409 => "o programa abortou",
+        0xc000_0135 | 0xc000_0139 => "faltou um arquivo do programa",
+        0xc000_0017 => "faltou memória",
+        _ => "fechou com erro",
+    };
+    format!("{what} (código {code:#x})")
 }
 
 /// As últimas `n` linhas de um arquivo de texto.
@@ -422,7 +439,15 @@ fn ask_retry(text: &str) -> bool {
     answer == gtk::ResponseType::Accept
 }
 
-#[cfg(not(target_os = "linux"))]
+#[cfg(windows)]
+fn ask_retry(text: &str) -> bool {
+    use windows::core::{w, HSTRING};
+    use windows::Win32::UI::WindowsAndMessaging::{MessageBoxW, IDYES, MB_ICONWARNING, MB_SETFOREGROUND, MB_YESNO};
+    // SAFETY: caixa de mensagem comum, com textos que vivem até ela fechar.
+    unsafe { MessageBoxW(None, &HSTRING::from(text), w!("Lumen"), MB_YESNO | MB_ICONWARNING | MB_SETFOREGROUND) == IDYES }
+}
+
+#[cfg(not(any(target_os = "linux", windows)))]
 fn ask_retry(_text: &str) -> bool {
     false
 }

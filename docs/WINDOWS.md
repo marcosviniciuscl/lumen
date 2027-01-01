@@ -1,40 +1,54 @@
-# O que falta no Windows
+# O Lumen no Windows
 
-Tudo o que ficou de fora do Windows, para fazer de uma vez mais tarde (pedido do usuário em
-01/01/2027). **Fez algo que só funciona no Linux? Anote aqui no mesmo commit.** Nada do Lumen foi
-testado num Windows de verdade até agora: o pacote `.exe` só é gerado no GitHub (`release.yml`).
+O que era só do Linux foi levado para o Windows em 01/01/2027 (pedido do usuário). **Fez algo que só
+funciona no Linux? Anote aqui no mesmo commit.**
 
-## Falta fazer
+## Como conferir
 
-**Som**
-- Som do computador inteiro: um canal por programa (`render/computer.rs` usa o PipeWire). Caminho
-  provável: captura por processo do WASAPI (`ActivateAudioInterfaceAsync` com
-  `AUDIOCLIENT_PROCESS_LOOPBACK_PARAMS`, Windows 10 2004 ou mais novo). Falta decidir como calar o
-  programa na saída original.
-- Som do navegador embutido na saída escolhida, em várias saídas e no medidor (`render/route.rs`;
-  hoje sai no aparelho padrão do Windows).
-- Saber qual é a saída padrão (`preview::default_sink`). Sem isso, o Lumen não percebe quando a
-  saída do técnico é a mesma da igreja em "Padrão do sistema", e o Visualizar pode sair nela.
+- **Daqui (Linux), em segundos:** compila o código do Windows sem gerar o programa. Precisa do
+  `mingw-w64` e do alvo `x86_64-pc-windows-gnu` do Rust. O `TAURI_CONFIG` dispensa os arquivos de
+  `vendor/windows`.
 
-**Telão**
-- Barrar o mouse na borda do telão (`mouse.rs`; lá seria o `ClipCursor`). Hoje só esconde.
+  ```bash
+  TAURI_CONFIG='{"bundle":{"resources":null}}' ~/.cargo/bin/cargo clippy --offline --workspace --all-targets --target x86_64-pc-windows-gnu
+  ```
+- **Num Windows de verdade (GitHub):** Actions › Pacotes › Run workflow › `windows`. Roda os testes
+  do código, monta o `.exe`, instala, derruba o Lumen e vê se ele volta
+  (`scripts/testar-windows.ps1`). O `.exe` e as provas (fotos da tela e registro) ficam 3 dias.
+- Projetor, mesa de som, webcam e celular só dá para testar num computador.
 
-**Instalação**
-- Launcher: reabrir depois de uma queda com o que estava no telão, avisar e reparar. Ele vai no
-  instalador, mas o Lumen ainda não passa a vez para ele.
-- Atualização pelo próprio programa (`lumen-launcher/update.rs`, só Linux).
-- O `cloudflared.exe` continua aberto se o Lumen cair (no Linux morre junto); falta um Job Object.
-  Conferir o mesmo com o ffmpeg e o Electron.
+## Como cada coisa funciona lá
 
-## Feito, mas nunca testado lá
+- **Som dos outros programas** (`render/wasapi.rs`): o Windows não deixa capturar um programa mudo.
+  Por isso o programa é mandado para uma das saídas marcadas (a preferência de aparelho por
+  programa, a mesma das Configurações do Windows, por uma interface não documentada:
+  `AudioPolicyConfig`), com o volume na sessão dele, e as outras saídas recebem uma cópia (captura
+  por processo, Windows 10 2004 ou mais novo). O que ele tinha antes fica em
+  `som-dos-programas.json` e volta ao desligar, ao fechar ou ao abrir de novo depois de uma queda.
+- **Navegador embutido:** o mesmo caminho, só para os processos do Electron.
+- **Mouse** (`mouse.rs`): `ClipCursor`, refeito a cada 30 ms (o Windows o solta ao trocar de janela).
+- **Fechar junto** (`job.rs`): um Job Object; ffmpeg, Electron e cloudflared acabam com o Lumen.
+- **Launcher:** o instalado passa a vez ao `lumen-launcher.exe`, como no Linux. Instalar e remover é
+  do instalador. `windows/instalador.nsh` fecha o launcher antes, senão ele reabriria o Lumen no meio.
+- **Atualização:** baixa o `.exe` (WinHTTP; assinatura pela `ed25519-compact`). Um programa aberto
+  não pode ser trocado: uma cópia do launcher, fora da pasta (`update::from_outside`), guarda a
+  versão de agora em `Lumen.anterior`, roda o instalador e volta atrás se a nova não abrir.
+- **ffmpeg e poppler** vão no instalador (`scripts/vendor-ffmpeg.sh`).
 
-- Telão nativo, vídeo e troca de monitor (sumir e voltar, divisor HDMI).
-- Webcam pelo ffmpeg (DirectShow) e a vigia que a religa; a busca abre o ffmpeg a cada 5 s.
-- Captura de tela e de janela (GDI) e o navegador embutido.
-- Tela de Som: nomes dos aparelhos (WASAPI), teste, várias saídas e medidores.
-- Música, sons do quiz e a `libmpv` dentro do instalador.
-- Converter vídeo (NVENC e processador) e o link público do quiz.
-- Não apagar a tela nem dormir, bateria, abrir ao ligar, bandeja, MIDI (pela interface) e relatório
-  de erro.
-- Janela sem a moldura do sistema, posição e tamanho guardados, ícone e o instalador `.exe`.
-- App Android achando o computador: o firewall do Windows pergunta na primeira vez.
+## Falta conferir num computador com Windows
+
+- Som: cada canal nas saídas marcadas, volume, medidores, o som dos outros programas e do navegador,
+  e ele voltar ao normal ao fechar o Lumen. Visualizar só no técnico.
+- Telão no projetor, vídeo, o mouse barrado e o projetor que some e volta.
+- Webcam (DirectShow) e a vigia que a religa; a câmera do celular em H.264.
+- Captura de tela e de janela (GDI), o navegador, converter vídeo e o link público do quiz.
+- Não apagar a tela nem dormir, bateria, abrir ao ligar, bandeja, MIDI e relatório de erro.
+- App Android e iPhone achando o computador: o firewall pergunta na primeira vez.
+- A atualização de verdade, de uma versão publicada para a seguinte.
+
+## Limites
+
+- O instalador não é assinado: o Windows mostra "O Windows protegeu o computador" (Mais informações
+  › Executar assim mesmo). Um certificado é pago.
+- PowerPoint precisa do LibreOffice instalado, como no Linux.
+- Com o som do computador passando pelo Lumen, a cópia para a segunda saída atrasa um pouco.

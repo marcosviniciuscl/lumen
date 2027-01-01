@@ -24,8 +24,14 @@ use lumen_core::model::{FooterKind, Layer, LiveState, MediaRef, OutputMode, Play
 use lumen_core::settings::GeneralSettings;
 use lumen_core::MediaKind;
 use lumen_render::mpv::Api;
-use lumen_render::computer::{ComputerSound, Program};
-use lumen_render::route::{BrowserRoute, Leg};
+use lumen_render::computer::Program;
+#[cfg(not(windows))]
+use lumen_render::computer::{supported, ComputerSound};
+#[cfg(not(windows))]
+use lumen_render::route::BrowserRoute;
+use lumen_render::route::Leg;
+#[cfg(windows)]
+use lumen_render::wasapi::{supported, BrowserRoute, ComputerSound};
 use lumen_render::sound::{meter, test_tone, AudioDevice, Effects, Lead, Track, SCREEN};
 use serde::Serialize;
 use tauri::{AppHandle, Manager};
@@ -106,7 +112,7 @@ fn church_now(chosen: Option<&str>, outputs: &[String], real: Option<String>) ->
         // Direto no ALSA, não passa pelo PipeWire: nada a trocar.
         Some(d) => !wired(d) || outputs.iter().any(|o| o == sink(d)),
     };
-    if fits { chosen.map(str::to_string) } else { real.map(|r| format!("pipewire/{r}")) }
+    if fits { chosen.map(str::to_string) } else { real.map(|r| format!("{WIRE}/{r}")) }
 }
 
 /// Os programas do computador, para a tela de Som.
@@ -117,8 +123,9 @@ pub fn settings_changed(app: &AppHandle, g: &GeneralSettings) {
     app.state::<Sound>().send(Msg::General(Box::new(g.clone())));
 }
 
-/// Abre a saída própria do navegador. `false`: sem PipeWire, ele toca direto na da igreja.
-#[cfg(target_os = "linux")]
+/// Abre a saída própria do navegador (no Windows, passa a levar o som dele às saídas marcadas).
+/// `false`: sem PipeWire, ele toca direto na da igreja.
+#[cfg(any(target_os = "linux", windows))]
 pub fn browser_sink(app: &AppHandle) -> bool {
     let (tx, rx) = mpsc::channel();
     app.state::<Sound>().send(Msg::Browser(tx)) && rx.recv_timeout(Duration::from_secs(4)).unwrap_or(false)
@@ -250,9 +257,15 @@ impl Plan {
     }
 }
 
-/// O PipeWire só leva a aparelhos dele (e aos do PulseAudio, que são os mesmos).
+/// O sistema de som por onde o Lumen leva o navegador e os programas, no nome dos aparelhos.
+const WIRE: &str = if cfg!(windows) { "wasapi" } else { "pipewire" };
+
+/// O PipeWire só leva a aparelhos dele (e aos do PulseAudio, que são os mesmos). No Windows, o WASAPI.
 fn wired(d: &str) -> bool {
-    d.starts_with("pipewire/") || d.starts_with("pulse/")
+    match d.split_once('/') {
+        Some((by, _)) => by == WIRE || (by == "pulse" && !cfg!(windows)),
+        None => false,
+    }
 }
 
 /// Alguma saída além da da igreja está em uso? Só aí é preciso vigiar os aparelhos.
@@ -319,7 +332,14 @@ fn run(app: AppHandle, api: Arc<Api>, mut g: GeneralSettings, rx: Receiver<Msg>)
     let mut saved = g.clone();
     let mut pc: Option<ComputerSound> = None;
     let mut pc_tried: Option<Instant> = None;
+    // Uma queda com a chave ligada deixou programas em outra saída: devolve conforme eles abrem.
+    #[cfg(windows)]
+    let mut mending = Some(Instant::now() - LOOK);
     loop {
+        #[cfg(windows)]
+        if !saved.sound.computer && mending.is_some_and(|t| t.elapsed() >= LOOK) {
+            mending = lumen_render::wasapi::mend().then(Instant::now);
+        }
         if pc.as_mut().is_some_and(|p| !p.alive()) || (pc.is_some() && !saved.sound.computer) {
             // Desligou a chave, ou o sistema de som reiniciou.
             pc = None;
@@ -332,7 +352,7 @@ fn run(app: AppHandle, api: Arc<Api>, mut g: GeneralSettings, rx: Receiver<Msg>)
             pc = ComputerSound::open();
             fresh = pc.is_some();
             if !fresh {
-                tracing::warn!("som do computador: não deu para abrir (falta o PipeWire?)");
+                tracing::warn!("som do computador: não deu para abrir (no Linux, falta o PipeWire?)");
             }
         }
         let now_on = pc.as_ref().and_then(|p| church_now(saved.audio_device.as_deref(), &p.outputs(), p.real_default()));
@@ -360,7 +380,7 @@ fn run(app: AppHandle, api: Arc<Api>, mut g: GeneralSettings, rx: Receiver<Msg>)
                 p.take();
                 tracing::debug!(target: "lumen::som", "som do computador: passando pelo Lumen");
             }
-            let found: Vec<String> = p.outputs().iter().flat_map(|o| [format!("pipewire/{o}"), format!("pulse/{o}")]).collect();
+            let found: Vec<String> = p.outputs().iter().flat_map(|o| [format!("{WIRE}/{o}"), format!("pulse/{o}")]).collect();
             p.apply(|name| program_legs(&g, name, &found));
             p.listen();
         }
@@ -592,7 +612,7 @@ pub fn sound_test(app: AppHandle, out: Option<String>) -> Result<(), String> {
 
 #[derive(Serialize)]
 pub struct ComputerInfo {
-    /// Dá para passar o som do computador por aqui? (Linux com PipeWire)
+    /// Dá para passar o som do computador por aqui? (Linux com PipeWire, ou Windows)
     supported: bool,
     on: bool,
     programs: Vec<Program>,
@@ -602,7 +622,7 @@ pub struct ComputerInfo {
 #[tauri::command(async)]
 pub fn sound_programs(app: AppHandle) -> ComputerInfo {
     static TOOLS: std::sync::OnceLock<bool> = std::sync::OnceLock::new();
-    let tools = *TOOLS.get_or_init(lumen_render::computer::supported);
+    let tools = *TOOLS.get_or_init(supported);
     let (on, programs) = PROGRAMS.lock().map(|p| p.clone()).unwrap_or_default();
     ComputerInfo { supported: tools && app.state::<Sound>().available.load(Ordering::Relaxed), on, programs }
 }

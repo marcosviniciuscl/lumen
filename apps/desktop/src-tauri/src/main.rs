@@ -12,6 +12,8 @@ mod capture;
 mod config;
 mod convert;
 mod hardware;
+#[cfg(windows)]
+mod job;
 mod launch;
 mod launcher_link;
 mod main_window;
@@ -566,6 +568,9 @@ pub(crate) fn quit(app: &AppHandle) {
     capture::stop_all(app);
     browser::stop_all(app);
     tunnel::stop(app);
+    // Os outros programas voltam para a saída e o volume que tinham.
+    #[cfg(windows)]
+    lumen_render::wasapi::stop();
     app.exit(0);
 }
 
@@ -739,8 +744,10 @@ fn gst_env(
 
 fn main() {
     // O launcher (se veio junto) abre o Lumen e reabre se ele cair.
-    #[cfg(target_os = "linux")]
+    #[cfg(any(target_os = "linux", windows))]
     launch::hand_off();
+    #[cfg(windows)]
+    let together = job::close_together();
     // O sistema de som não guarda nem devolve o mudo e o volume do Lumen (antes de abrir threads).
     lumen_render::sound::own_volume();
     // Linux sem placa de vídeo: a WebView fica com tela branca se tentar usar
@@ -756,6 +763,10 @@ fn main() {
     gst_appimage_paths();
 
     config::init_logging();
+    #[cfg(windows)]
+    if let Err(e) = together {
+        tracing::warn!("os programas que o Lumen abre podem ficar abertos se ele cair: {e}");
+    }
 
     tauri::Builder::default()
         // Só um Lumen aberto por vez: abrir de novo só traz a janela para frente.
@@ -766,6 +777,8 @@ fn main() {
             config::open_log_file(app.handle());
             std::fs::create_dir_all(&dir)?;
             config::apply_pending_restore(&dir);
+            #[cfg(windows)]
+            lumen_render::wasapi::set_memory(dir.join("som-dos-programas.json"));
             app.manage(notices::Notices::default());
             notices::init(app.handle(), &dir);
             app.manage(webview_guard::Guard::default());

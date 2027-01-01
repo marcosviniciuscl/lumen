@@ -15,7 +15,7 @@ export type SoundSettings = {
   browser_muted: boolean;
   preview_volume: number;
   preview_muted: boolean;
-  /** O som do computador inteiro passa pelo Lumen (Linux). */
+  /** O som do computador inteiro passa pelo Lumen (Linux e Windows). */
   computer: boolean;
   /** Programas já ajustados; um novo começa só no técnico. */
   programs: ProgramSound[];

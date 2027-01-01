@@ -95,11 +95,10 @@ impl Inner {
 pub fn attach(webview: &Webview) {
     let label = webview.label().to_string();
     let Some(guard) = webview.app_handle().try_state::<Guard>() else { return };
-    if !guard.lock().attached.insert(label.clone()) {
-        return;
-    }
+    #[cfg_attr(not(target_os = "linux"), allow(unused_variables))]
+    let fresh = guard.lock().attached.insert(label.clone());
     #[cfg(target_os = "linux")]
-    {
+    if fresh {
         let app = webview.app_handle().clone();
         let _ = webview.with_webview(move |wv| {
             use webkit2gtk::{WebProcessTerminationReason, WebViewExt};

@@ -2,9 +2,10 @@
 //! pdftoppm e pdftotext (PDF) e soffice (PowerPoint, do LibreOffice).
 //!
 //! O pacote leva os que dá para levar (AppImage: em `usr/bin`, ao lado do
-//! executável; Windows: ao lado do .exe), e a cópia de dentro vale mais que a
+//! executável; Windows: ao lado do .exe, ou na pasta `poppler`), e a cópia de dentro vale mais que a
 //! do sistema: o Lumen não depende do que está instalado no computador. O
-//! LibreOffice é grande demais para ir junto: esse vem do sistema. A variável
+//! LibreOffice é grande demais para ir junto: esse vem do sistema (no Windows ele não entra no
+//! `PATH`: procura na pasta onde se instala). A variável
 //! `LUMEN_<NOME>` (ex.: `LUMEN_FFMPEG`) troca o programa.
 
 use std::ffi::OsString;
@@ -23,7 +24,21 @@ pub fn program(name: &str) -> OsString {
 
 fn find(name: &str, dir: Option<&Path>) -> OsString {
     let file = if cfg!(windows) { format!("{name}.exe") } else { name.to_string() };
-    dir.map(|d| d.join(&file)).filter(|p| p.is_file()).map(PathBuf::into_os_string).unwrap_or_else(|| file.into())
+    let mut places: Vec<PathBuf> = dir.map(|d| vec![d.join(&file), d.join("poppler").join(&file)]).unwrap_or_default();
+    if cfg!(windows) && name == "soffice" {
+        let roots = ["ProgramFiles", "ProgramFiles(x86)"].into_iter().filter_map(std::env::var_os);
+        places.extend(roots.map(|r| Path::new(&r).join("LibreOffice").join("program").join(&file)));
+    }
+    places.into_iter().find(|p| p.is_file()).map(PathBuf::into_os_string).unwrap_or_else(|| file.into())
+}
+
+/// `Command` sem a janela preta do console, que no Windows piscaria na frente de tudo.
+pub fn command(name: &str) -> std::process::Command {
+    #[allow(unused_mut)]
+    let mut c = std::process::Command::new(program(name));
+    #[cfg(windows)]
+    std::os::windows::process::CommandExt::creation_flags(&mut c, 0x0800_0000);
+    c
 }
 
 #[cfg(test)]

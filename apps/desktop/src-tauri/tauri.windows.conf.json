@@ -7,7 +7,16 @@
       "vendor/windows/electron": "electron",
       "vendor/windows/cloudflared.exe": "cloudflared.exe",
       "vendor/windows/LICENSE-cloudflared.txt": "LICENSE-cloudflared.txt",
+      "vendor/windows/ffmpeg.exe": "ffmpeg.exe",
+      "vendor/windows/LICENSE-ffmpeg.txt": "LICENSE-ffmpeg.txt",
+      "vendor/windows/poppler": "poppler",
       "browser": "electron/resources/app"
+    },
+    "windows": {
+      "nsis": {
+        "languages": ["PortugueseBR"],
+        "installerHooks": "windows/instalador.nsh"
+      }
     }
   }
 }

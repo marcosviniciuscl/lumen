@@ -225,6 +225,8 @@
               <button class="ghost" disabled={removing} onclick={() => (confirmRemove = false)}>Cancelar</button>
               <button class="gdanger" disabled={removing} onclick={uninstall}>{removing ? "Removendo…" : "Remover"}</button>
             </div>
+          {:else if navigator.userAgent.includes("Windows")}
+            <span class="muted small">Para remover: Configurações do Windows › Aplicativos.</span>
           {:else}
             <button onclick={() => (confirmRemove = true)}>Remover do computador</button>
           {/if}

@@ -5,20 +5,27 @@
 # Com uma tag v* anotada (ex.: v0.6.0, igual à versão do tauri.conf.json, do
 # Cargo.toml e do package.json; a mensagem da tag é o "o que mudou"):
 #   1. cria a versão em Releases como rascunho (só quem cuida do repositório vê);
-#   2. Linux e Windows compilam e mandam os pacotes direto para ela, com o
-#      lumen-atualizacao.json assinado que o Lumen instalado procura para se
-#      atualizar (segredo LUMEN_UPDATE_KEY: scripts/chave-atualizacao.sh);
-#   3. com os dois prontos, a versão é publicada. Se um falhar, nada aparece.
+#   2. Linux e Windows compilam e mandam os pacotes direto para ela;
+#   3. com os dois prontos, entra o lumen-atualizacao.json assinado, que o Lumen
+#      instalado procura para se atualizar (segredo LUMEN_UPDATE_KEY:
+#      scripts/chave-atualizacao.sh), e a versão é publicada. Se um falhar, nada aparece.
 # Os pacotes não passam pelos artefatos do Actions: Releases não cobra espaço.
 #
 # À mão (Actions › Pacotes, sem tag) só compila, para testar: os pacotes ficam
-# 3 dias nos artefatos da execução.
+# 3 dias nos artefatos da execução. No Windows também roda os testes do código e
+# instala o Lumen de verdade (scripts/testar-windows.ps1).
 name: Pacotes
 
 on:
   push:
     tags: ["v*"]
   workflow_dispatch:
+    inputs:
+      sistema:
+        description: Qual pacote montar
+        type: choice
+        options: [windows, linux, os dois]
+        default: windows
 
 jobs:
   draft:
@@ -56,7 +63,7 @@ jobs:
   linux:
     needs: draft
     # Também à mão, quando o rascunho fica de fora.
-    if: ${{ !failure() && !cancelled() }}
+    if: ${{ !failure() && !cancelled() && inputs.sistema != 'windows' }}
     # O mais antigo com suporte: o AppImage roda nos sistemas iguais ou mais novos.
     runs-on: ubuntu-22.04
     permissions:
@@ -101,28 +108,13 @@ jobs:
       - name: Arrumar e comprimir o AppImage
         run: scripts/finalizar-appimage.sh target/release/bundle/appimage/*.AppImage
 
-      - name: Atualização automática (JSON assinado)
-        if: startsWith(github.ref, 'refs/tags/v')
-        env:
-          LUMEN_UPDATE_KEY: ${{ secrets.LUMEN_UPDATE_KEY }}
-        run: |
-          if [ -z "$LUMEN_UPDATE_KEY" ]; then
-            echo "::warning::Sem o segredo LUMEN_UPDATE_KEY: esta versão sai sem atualização automática."
-            exit 0
-          fi
-          git fetch --force origin "refs/tags/$GITHUB_REF_NAME:refs/tags/$GITHUB_REF_NAME"
-          NOTES=$(git tag -l --format='%(contents)' "$GITHUB_REF_NAME")
-          scripts/assinar-atualizacao.sh "${GITHUB_REF_NAME#v}" target/release/bundle/appimage/*.AppImage \
-            target/release/bundle/appimage "$NOTES"
-
       - name: Mandar para a versão
         if: startsWith(github.ref, 'refs/tags/v')
         env:
           GH_TOKEN: ${{ github.token }}
         run: |
           gh release upload "$GITHUB_REF_NAME" --repo "$GITHUB_REPOSITORY" --clobber \
-            target/release/bundle/appimage/*.AppImage \
-            $(ls target/release/bundle/appimage/lumen-atualizacao.json* 2> /dev/null)
+            target/release/bundle/appimage/*.AppImage
 
       - name: Guardar para testar (3 dias)
         if: ${{ !startsWith(github.ref, 'refs/tags/v') }}
@@ -133,9 +125,38 @@ jobs:
           path: |
             target/release/bundle/appimage/*.AppImage
 
+  # Os testes do código num Windows de verdade (só à mão).
+  windows-testes:
+    if: ${{ github.event_name == 'workflow_dispatch' && inputs.sistema != 'linux' }}
+    runs-on: windows-latest
+    steps:
+      - uses: actions/checkout@v4
+
+      - uses: dtolnay/rust-toolchain@stable
+
+      - uses: Swatinem/rust-cache@v2
+
+      - name: libmpv, ffmpeg e poppler
+        shell: bash
+        run: |
+          scripts/vendor-libmpv.sh windows
+          scripts/vendor-ffmpeg.sh windows
+
+      - name: Testar
+        shell: bash
+        env:
+          # Sem o Electron e o cloudflared, que os testes não usam.
+          TAURI_CONFIG: '{"bundle":{"resources":null}}'
+        run: |
+          V="$PWD/apps/desktop/src-tauri/vendor/windows"
+          export PATH="$V:$V/poppler:$PATH"
+          export LUMEN_LIBMPV="$(cygpath -w "$V/libmpv-2.dll")"
+          mkdir -p apps/desktop/dist
+          cargo test --workspace --no-fail-fast -- --skip camera_shows_every_frame
+
   windows:
     needs: draft
-    if: ${{ !failure() && !cancelled() }}
+    if: ${{ !failure() && !cancelled() && inputs.sistema != 'linux' }}
     runs-on: windows-latest
     permissions:
       contents: write
@@ -164,6 +185,10 @@ jobs:
         shell: bash
         run: scripts/vendor-cloudflared.sh windows
 
+      - name: ffmpeg e poppler para dentro do instalador
+        shell: bash
+        run: scripts/vendor-ffmpeg.sh windows
+
       - name: Compilar
         working-directory: apps/desktop
         run: |
@@ -188,6 +213,21 @@ jobs:
           path: |
             target/release/bundle/nsis/*.exe
 
+      - name: Instalar e testar
+        if: ${{ !startsWith(github.ref, 'refs/tags/v') }}
+        shell: pwsh
+        timeout-minutes: 10
+        run: scripts/testar-windows.ps1 (Get-Item target/release/bundle/nsis/*.exe).FullName "$PWD/provas"
+
+      - name: Guardar as provas do teste (3 dias)
+        if: ${{ always() && !startsWith(github.ref, 'refs/tags/v') }}
+        uses: actions/upload-artifact@v4
+        with:
+          name: provas-windows
+          retention-days: 3
+          if-no-files-found: ignore
+          path: provas
+
   # Linux e Windows prontos: a versão aparece (o "latest" é onde o Lumen procura).
   publish:
     if: startsWith(github.ref, 'refs/tags/v')
@@ -196,6 +236,26 @@ jobs:
     permissions:
       contents: write
     steps:
+      - uses: actions/checkout@v4
+
+      - name: Atualização automática (JSON assinado)
+        env:
+          GH_TOKEN: ${{ github.token }}
+          LUMEN_UPDATE_KEY: ${{ secrets.LUMEN_UPDATE_KEY }}
+        run: |
+          if [ -z "$LUMEN_UPDATE_KEY" ]; then
+            echo "::warning::Sem o segredo LUMEN_UPDATE_KEY: esta versão sai sem atualização automática."
+            exit 0
+          fi
+          git fetch --force origin "refs/tags/$GITHUB_REF_NAME:refs/tags/$GITHUB_REF_NAME"
+          NOTES=$(git tag -l --format='%(contents)' "$GITHUB_REF_NAME")
+          VERSION="${GITHUB_REF_NAME#v}"
+          # Só os desta versão: um rascunho refeito pode ter sobras.
+          gh release download "$GITHUB_REF_NAME" --repo "$GITHUB_REPOSITORY" --dir pacotes \
+            --pattern "Lumen_${VERSION}_*.AppImage" --pattern "Lumen_${VERSION}_*.exe"
+          scripts/assinar-atualizacao.sh "$VERSION" assinado "$NOTES" pacotes/*.AppImage pacotes/*.exe
+          gh release upload "$GITHUB_REF_NAME" --repo "$GITHUB_REPOSITORY" --clobber assinado/lumen-atualizacao.json*
+
       - name: Publicar a versão
         env:
           GH_TOKEN: ${{ github.token }}

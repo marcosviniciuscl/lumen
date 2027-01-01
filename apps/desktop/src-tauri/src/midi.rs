@@ -27,6 +27,7 @@ pub fn start(app: &AppHandle) {
 }
 
 /// Decodifica bytes MIDI crus. Guarda o "running status" entre chamadas.
+#[cfg_attr(not(target_os = "linux"), allow(dead_code))]
 #[derive(Default)]
 pub struct Parser {
     status: u8,
@@ -35,6 +36,7 @@ pub struct Parser {
     cc: std::collections::HashMap<(u8, u8), u8>,
 }
 
+#[cfg_attr(not(target_os = "linux"), allow(dead_code))]
 impl Parser {
     pub fn feed(&mut self, bytes: &[u8]) -> Vec<String> {
         let mut out = vec![];

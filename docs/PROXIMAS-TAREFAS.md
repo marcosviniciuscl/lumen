@@ -1,6 +1,6 @@
 # Próximas tarefas
 
-O que falta no Windows está em [WINDOWS.md](WINDOWS.md), para fazer tudo de uma vez.
+O Windows tem a sua lista do que falta conferir: [WINDOWS.md](WINDOWS.md).
 
 Leia antes o `AGENTS.md` (regras, estrutura, comandos).
 
@@ -77,7 +77,7 @@ vídeo de celular em HEVC, o som numa segunda placa, o começo suave na mesa e o
 **Próximas etapas (mostrar o roteiro antes de programar):**
 
 2. **Tela de Som:** feita (acima).
-3. **Som do computador inteiro:** feito (acima). Windows depois.
+3. **Som do computador inteiro:** feito (acima).
 4. **Celulares:** projetar sem copiar o arquivo (feito) e controle web para iPhone (feito). DLNA e Chromecast
    ficaram de fora (pedido do usuário).
 
@@ -142,7 +142,7 @@ servidor X11 separado, com movimentos simulados (`mouse.rs` explica a fresta do 
 fechada).
 
 **Falta conferir (o usuário testa):** empurrar o mouse para o projetor com o telão aberto e depois de
-fechá-lo. No Windows só esconde (a barreira de lá, `ClipCursor`, ficou para depois).
+fechá-lo. No Windows, a barreira é o `ClipCursor`.
 
 ## Telão no monitor errado e vídeo pausado que voltou a tocar (27/12/2026)
 

@@ -82,7 +82,7 @@ export type GeneralSettings = {
   quiz_volume: number;
   /** Barra de status embaixo da janela do operador. */
   status_bar: boolean;
-  /** Com o telão aberto no projetor, o mouse não passa para lá (Linux). */
+  /** Com o telão aberto no projetor, o mouse não passa para lá (Linux com X11 e Windows). */
   keep_mouse_out: boolean;
 };
 

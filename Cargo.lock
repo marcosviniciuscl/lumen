@@ -1182,6 +1182,12 @@ source = "registry+https://github.com/rust-lang/crates.io-index"
 checksum = "d0881ea181b1df73ff77ffaaf9c7544ecc11e82fba9b5f27b262a3c73a332555"
 
 [[package]]
+name = "ed25519-compact"
+version = "2.8.0"
+source = "registry+https://github.com/rust-lang/crates.io-index"
+checksum = "635a2c55660028df17abb43c09bcf7b7e04cad40f7cd4c6faf2f5edc8b0b7843"
+
+[[package]]
 name = "embed-resource"
 version = "3.0.12"
 source = "registry+https://github.com/rust-lang/crates.io-index"
@@ -2614,6 +2620,7 @@ version = "0.3.0"
 dependencies = [
  "chrono",
  "dbus",
+ "ed25519-compact",
  "gtk",
  "image",
  "libc",
@@ -2624,6 +2631,7 @@ dependencies = [
  "qrcode 0.14.1",
  "serde",
  "serde_json",
+ "sha2",
  "soup3",
  "sysinfo",
  "tauri",
@@ -2668,6 +2676,8 @@ dependencies = [
  "tiny-skia 0.12.0",
  "tracing",
  "wgpu",
+ "windows 0.61.3",
+ "windows-core 0.61.2",
  "zune-core",
  "zune-jpeg",
 ]

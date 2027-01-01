@@ -57,6 +57,14 @@ windows = { version = "0.61", features = [
   # Não deixar a tela apagar nem o computador dormir (awake.rs).
   "Win32_System_Power",
   "Win32_UI_WindowsAndMessaging",
+  # Tudo o que o Lumen abriu fecha junto com ele (job.rs).
+  "Win32_Security",
+  "Win32_System_JobObjects",
+  # HTTPS da atualização automática (launcher).
+  "Win32_Networking_WinHttp",
 ] }
+# Assinatura e soma da atualização automática (no Linux, a nettle e a GLib do AppImage).
+ed25519-compact = { version = "2", default-features = false, features = ["std"] }
+sha2 = "0.11"
 
 [dev-dependencies]

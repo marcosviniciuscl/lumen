@@ -56,7 +56,13 @@ fn ear(tech: Option<&str>, church: Option<&str>, default: Option<&str>, found: &
     }
 }
 
-/// Nome da saída padrão do sistema (só no Linux com PipeWire).
+/// Nome da saída padrão do sistema (no Linux, com PipeWire).
+#[cfg(windows)]
+pub(crate) fn default_sink() -> Option<String> {
+    lumen_render::wasapi::default_device()
+}
+
+#[cfg(not(windows))]
 pub(crate) fn default_sink() -> Option<String> {
     if !cfg!(target_os = "linux") {
         return None;
@@ -65,6 +71,7 @@ pub(crate) fn default_sink() -> Option<String> {
     sink_name(&String::from_utf8_lossy(&out.stdout))
 }
 
+#[cfg(any(not(windows), test))]
 fn sink_name(inspect: &str) -> Option<String> {
     let line = inspect.lines().find(|l| l.contains("node.name ="))?;
     Some(line.split('"').nth(1)?.to_string())

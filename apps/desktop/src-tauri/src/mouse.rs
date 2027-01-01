@@ -3,7 +3,9 @@
 //!
 //! No Linux com X11 são barreiras do próprio servidor gráfico (XFixes) nos quatro lados do monitor:
 //! ninguém entra, e quem já estava lá sai. Elas somem sozinhas se o Lumen fechar ou cair. No Windows
-//! e no Wayland não há barreira: o telão em tela cheia só esconde o cursor (`native.rs`).
+//! o cursor fica preso ao maior espaço em volta da tela do operador que não toca no telão
+//! (`ClipCursor`); o sistema desfaz isso a cada troca de janela, então uma linha repete o pedido. No
+//! Wayland não há barreira: o telão em tela cheia só esconde o cursor (`native.rs`).
 
 use std::sync::Mutex;
 
@@ -36,6 +38,32 @@ fn walls(((x, y), (w, h)): Area) -> [([i32; 4], Pass); 4] {
 #[cfg_attr(not(target_os = "linux"), allow(dead_code))]
 fn nearest(((ax, ay), (w, h)): Area, (x, y): (i32, i32)) -> (i32, i32) {
     (x.clamp(ax, ax + w.max(1) as i32 - 1), y.clamp(ay, ay + h.max(1) as i32 - 1))
+}
+
+/// Lados de um espaço na área de trabalho (esquerda, topo, direita, pé).
+type Sides = (i32, i32, i32, i32);
+
+/// O maior espaço de `desk` em volta da tela do operador que não toca nos cercados. `None`: um deles
+/// está em cima dela (tela espelhada), e aí não dá para prender o mouse.
+#[cfg_attr(not(windows), allow(dead_code))]
+fn room(around: &[Area], ((hx, hy), (hw, hh)): Area, desk: Sides) -> Option<Sides> {
+    let (hr, hb) = (hx + hw as i32, hy + hh as i32);
+    let (mut l, mut t, mut r, mut b) = desk;
+    for ((x, y), (w, h)) in around {
+        let (fr, fb) = (x + *w as i32, y + *h as i32);
+        if *x >= hr {
+            r = r.min(*x);
+        } else if fr <= hx {
+            l = l.max(fr);
+        } else if *y >= hb {
+            b = b.min(*y);
+        } else if fb <= hy {
+            t = t.max(fb);
+        } else {
+            return None;
+        }
+    }
+    Some((l, t, r, b))
 }
 
 /// Os monitores cercados agora e a tela do operador, para onde o mouse volta.
@@ -79,6 +107,8 @@ pub fn fence(mut around: Vec<Area>, home: Area) {
         }
     }
     st.fence = new;
+    #[cfg(windows)]
+    win::hold();
 }
 
 /// O mouse apareceu num telão: se ali é cercado, volta para a borda da tela do operador. Acontece
@@ -92,6 +122,62 @@ pub fn send_back() {
                 tracing::debug!(target: "lumen::telao", "devolver o mouse: {e}");
             }
         }
+    }
+}
+
+#[cfg(windows)]
+mod win {
+    use std::sync::Once;
+    use std::time::Duration;
+
+    use windows::Win32::Foundation::RECT;
+    use windows::Win32::UI::WindowsAndMessaging::{
+        ClipCursor, GetClipCursor, GetSystemMetrics, SM_CXVIRTUALSCREEN, SM_CYVIRTUALSCREEN, SM_XVIRTUALSCREEN, SM_YVIRTUALSCREEN,
+    };
+
+    use super::{room, STATE};
+
+    /// Liga a linha que mantém o mouse preso (uma só, até o Lumen fechar).
+    pub fn hold() {
+        static START: Once = Once::new();
+        START.call_once(|| {
+            let _ = std::thread::Builder::new().name("mouse".into()).spawn(|| {
+                let mut held = false;
+                loop {
+                    let want = STATE.lock().ok().and_then(|s| {
+                        let f = &s.as_ref()?.fence;
+                        (!f.around.is_empty()).then(|| room(&f.around, f.home, desk())).flatten()
+                    });
+                    match want {
+                        Some((left, top, right, bottom)) => {
+                            let (r, mut now) = (RECT { left, top, right, bottom }, RECT::default());
+                            // SAFETY: as duas só leem e escrevem um RECT nosso.
+                            unsafe {
+                                if GetClipCursor(&mut now).is_err() || now != r {
+                                    let _ = ClipCursor(Some(&r));
+                                }
+                            }
+                            held = true;
+                        }
+                        None if held => {
+                            // SAFETY: sem RECT, solta o mouse.
+                            let _ = unsafe { ClipCursor(None) };
+                            held = false;
+                        }
+                        None => {}
+                    }
+                    std::thread::sleep(Duration::from_millis(if held { 30 } else { 250 }));
+                }
+            });
+        });
+    }
+
+    /// A área de trabalho inteira, com todos os monitores.
+    fn desk() -> super::Sides {
+        // SAFETY: só lê medidas do sistema.
+        let m = |i| unsafe { GetSystemMetrics(i) };
+        let (x, y) = (m(SM_XVIRTUALSCREEN), m(SM_YVIRTUALSCREEN));
+        (x, y, x + m(SM_CXVIRTUALSCREEN), y + m(SM_CYVIRTUALSCREEN))
     }
 }
 
@@ -154,6 +240,16 @@ mod tests {
         assert_eq!(all[1], ([3200, 0, 3200, 719], Pass::Right));
         assert_eq!(all[2], ([1920, 0, 3199, 0], Pass::Up));
         assert_eq!(all[3], ([1920, 720, 3199, 720], Pass::Down));
+    }
+
+    #[test]
+    fn on_windows_the_mouse_keeps_every_other_screen() {
+        let home = ((0, 0), (1920, 1080));
+        // Projetor à direita; um terceiro monitor à esquerda continua livre.
+        assert_eq!(room(&[((1920, 0), (1280, 720))], home, (-1000, 0, 3200, 1080)), Some((-1000, 0, 1920, 1080)));
+        assert_eq!(room(&[((-1280, 0), (1280, 720))], home, (-1280, 0, 1920, 1080)), Some((0, 0, 1920, 1080)));
+        assert_eq!(room(&[((0, -720), (1280, 720)), ((200, 1080), (800, 600))], home, (0, -720, 1920, 1680)), Some((0, 0, 1920, 1080)));
+        assert_eq!(room(&[((0, 0), (1920, 1080))], home, (0, 0, 1920, 1080)), None, "tela espelhada");
     }
 
     #[test]

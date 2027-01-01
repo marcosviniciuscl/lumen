@@ -14,6 +14,10 @@
 //! Instalação antiga (o AppImage inteiro em `Lumen.AppImage`): vale como
 //! instalada e vira pasta na próxima troca.
 //!
+//! **No Windows** quem instala é o instalador (.exe, NSIS): a pasta do programa é
+//! a deste launcher, com o `uninstall.exe` ao lado, e a versão de antes fica em
+//! `<pasta>.anterior`. Atalhos e remoção são dele.
+//!
 //! Também guarda as escolhas (`launcher.json` na pasta de dados) e abre o
 //! próximo programa limpo do ambiente deste AppImage.
 
@@ -31,6 +35,8 @@ use crate::launch::{self, newer, InboxItem, Install, InstallState, Level};
 pub const ICON: &[u8] = include_bytes!("../../../icons/icon.png");
 /// Quantas cópias do banco (antes de cada atualização) ficam guardadas.
 const KEEP_BACKUPS: usize = 3;
+/// O que abre o programa, dentro da pasta dele. No Windows é o próprio launcher.
+pub const APP: &str = if cfg!(windows) { "lumen-launcher.exe" } else { "AppRun" };
 pub const NO_HOME: &str = "Não achei a pasta pessoal.";
 
 /// O que o launcher guarda (`launcher.json`).
@@ -141,12 +147,27 @@ impl Installer {
 
     /// A pasta do programa instalado (o AppImage extraído).
     pub fn program_dir(&self) -> Option<PathBuf> {
+        if cfg!(windows) {
+            return self.exe.as_ref()?.parent().map(Path::to_path_buf);
+        }
         self.home.as_ref().map(|h| h.join("programa"))
     }
 
     /// A versão de antes da última troca (para voltar se a nova não abrir).
     pub fn previous_dir(&self) -> Option<PathBuf> {
-        self.home.as_ref().map(|h| h.join("programa.anterior"))
+        self.beside("anterior")
+    }
+
+    /// Uma pasta ao lado da do programa: `programa.<o quê>`.
+    pub fn beside(&self, what: &str) -> Option<PathBuf> {
+        let dir = self.program_dir()?;
+        let name = dir.file_name()?.to_string_lossy().into_owned();
+        Some(dir.with_file_name(format!("{name}.{what}")))
+    }
+
+    /// Onde a atualização do Windows é baixada, com a cópia do launcher que a aplica.
+    pub fn updates_dir() -> Option<PathBuf> {
+        Some(launch::log_dir()?.parent()?.join("atualizacao"))
     }
 
     /// Instalação antiga: o AppImage inteiro.
@@ -160,7 +181,7 @@ impl Installer {
 
     /// O que abrir para rodar o programa instalado.
     pub fn program(&self) -> Option<PathBuf> {
-        let app = self.program_dir()?.join("AppRun");
+        let app = self.program_dir()?.join(APP);
         match self.legacy() {
             Some(old) if !app.exists() && old.is_file() => Some(old),
             _ => Some(app),
@@ -173,6 +194,9 @@ impl Installer {
 
     /// Onde a versão nova é baixada (o AppImage)…
     pub fn staged_file(&self, version: &str) -> Option<PathBuf> {
+        if cfg!(windows) {
+            return Self::updates_dir().map(|d| d.join(format!("Lumen-{}-setup.exe", safe(version))));
+        }
         self.home.as_ref().map(|h| h.join(format!("Lumen-{}.AppImage", safe(version))))
     }
 
@@ -193,6 +217,9 @@ impl Installer {
 
     /// Rodando o programa instalado (não um arquivo solto).
     pub fn is_installed_copy(&self) -> bool {
+        if cfg!(windows) {
+            return self.program_dir().is_some_and(|d| d.join("uninstall.exe").is_file());
+        }
         let inside = match (&self.exe, self.program_dir()) {
             (Some(exe), Some(dir)) => match (exe.canonicalize(), dir.canonicalize()) {
                 (Ok(exe), Ok(dir)) => exe.starts_with(dir),
@@ -333,6 +360,7 @@ impl Installer {
     /// Põe `fresh` (uma versão extraída) no lugar do programa instalado. O de
     /// agora vira `programa.anterior/` (a instalação antiga, um AppImage
     /// inteiro, é extraída para lá). Se algo falhar, o de agora fica.
+    #[cfg(not(windows))]
     pub fn swap_in(&self, fresh: &Path) -> Result<(), String> {
         let (dir, prev) = (self.program_dir().ok_or(NO_HOME)?, self.previous_dir().ok_or(NO_HOME)?);
         let had = dir.join("AppRun").is_file();
@@ -360,6 +388,26 @@ impl Installer {
         Ok(())
     }
 
+    /// Instala a versão nova (`fresh`, o instalador) na pasta do programa. A de
+    /// agora vira `<pasta>.anterior`; se algo falhar, ela volta. Só funciona de
+    /// fora da pasta, com o Lumen fechado (`update::from_outside`).
+    #[cfg(windows)]
+    pub fn swap_in(&self, fresh: &Path) -> Result<(), String> {
+        self.swap_with(|dir| run_setup(fresh, dir))
+    }
+
+    #[cfg(windows)]
+    pub fn swap_with(&self, setup: impl FnOnce(&Path) -> Result<(), String>) -> Result<(), String> {
+        let (dir, prev) = (self.program_dir().ok_or(NO_HOME)?, self.previous_dir().ok_or(NO_HOME)?);
+        remove_tree(&prev).and_then(|()| move_dir(&dir, &prev)).map_err(|e| format!("Não consegui guardar a versão de antes: {e}"))?;
+        let done = setup(&dir).and_then(|()| if dir.join(APP).is_file() { Ok(()) } else { Err("O instalador terminou sem pôr o programa no lugar.".into()) });
+        if done.is_err() {
+            let _ = remove_tree(&dir);
+            move_dir(&prev, &dir).map_err(|e| format!("A versão nova não entrou e a de antes ficou em {}: {e}", prev.display()))?;
+        }
+        done
+    }
+
     fn write_shortcut(&self, program: &Path) -> Result<(), String> {
         let (Some(icon), Some(entry)) = (self.icon(), self.entry()) else { return Err(NO_HOME.into()) };
         fs::create_dir_all(icon.parent().unwrap_or(Path::new("."))).map_err(|e| e.to_string())?;
@@ -378,11 +426,13 @@ impl Installer {
         if !self.is_installed_copy() {
             return;
         }
-        let (Some(program), Some(icon), Some(entry)) = (self.program(), self.icon(), self.entry()) else { return };
-        let want = desktop_entry(&program, &icon);
-        let stale = !icon.is_file() || (ours(&entry) && fs::read_to_string(&entry).ok().as_deref() != Some(want.as_str())) || !entry.exists();
-        if stale {
-            let _ = self.write_shortcut(&program);
+        if !cfg!(windows) {
+            let (Some(program), Some(icon), Some(entry)) = (self.program(), self.icon(), self.entry()) else { return };
+            let want = desktop_entry(&program, &icon);
+            let stale = !icon.is_file() || (ours(&entry) && fs::read_to_string(&entry).ok().as_deref() != Some(want.as_str())) || !entry.exists();
+            if stale {
+                let _ = self.write_shortcut(&program);
+            }
         }
         if self.load_prefs().installed_version.as_deref() != Some(self.version.as_str()) {
             let v = self.version.clone();
@@ -403,6 +453,9 @@ impl Installer {
     /// Tira o programa (e as versões guardadas), o atalho e o ícone. Os dados
     /// (músicas, cultos) ficam.
     pub fn uninstall(&self) -> Result<Install, String> {
+        if cfg!(windows) {
+            return Err("No Windows, remova o Lumen em Configurações › Aplicativos.".into());
+        }
         if let Some(entry) = self.entry().filter(|e| ours(e)) {
             fs::remove_file(&entry).map_err(|e| format!("Não consegui tirar o atalho: {e}"))?;
         }
@@ -533,6 +586,34 @@ pub fn remove_tree(p: &Path) -> std::io::Result<()> {
         Err(e) if e.kind() == std::io::ErrorKind::NotFound => Ok(()),
         r => r,
     }
+}
+
+/// Muda uma pasta de nome. No Windows isso falha enquanto alguém ainda segura um
+/// arquivo dela (o Lumen acabou de fechar, o antivírus está lendo): insiste.
+pub fn move_dir(from: &Path, to: &Path) -> std::io::Result<()> {
+    let mut tries = if cfg!(windows) { 100 } else { 0 };
+    loop {
+        match fs::rename(from, to) {
+            Err(_) if tries > 0 && from.exists() => {
+                tries -= 1;
+                std::thread::sleep(std::time::Duration::from_millis(200));
+            }
+            r => return r,
+        }
+    }
+}
+
+/// Roda o instalador: só a barra de progresso, sem perguntas (`/P`), sem refazer
+/// os atalhos (`/UPDATE`), na mesma pasta (`/D=`, que o NSIS quer no fim e sem aspas).
+#[cfg(windows)]
+fn run_setup(setup: &Path, dir: &Path) -> Result<(), String> {
+    use std::os::windows::process::CommandExt;
+    let st = Command::new(setup)
+        .args(["/P", "/UPDATE"])
+        .raw_arg(format!("/D={}", dir.display()))
+        .status()
+        .map_err(|e| format!("O instalador não abriu: {e}"))?;
+    if st.success() { Ok(()) } else { Err(format!("O instalador parou ({st}).")) }
 }
 
 /// Atalho criado pelo launcher (ele pode trocar ou apagar).
@@ -685,7 +766,12 @@ pub fn take_lock(data: &Path) -> Option<fs::File> {
 #[cfg(not(target_os = "linux"))]
 pub fn take_lock(data: &Path) -> Option<fs::File> {
     fs::create_dir_all(data).ok()?;
-    fs::OpenOptions::new().create(true).truncate(false).write(true).open(data.join("launcher.lock")).ok()
+    let mut o = fs::OpenOptions::new();
+    o.create(true).truncate(false).write(true);
+    // Sem dividir com ninguém: o segundo que tentar abrir não consegue.
+    #[cfg(windows)]
+    std::os::windows::fs::OpenOptionsExt::share_mode(&mut o, 0);
+    o.open(data.join("launcher.lock")).ok()
 }
 
 #[cfg(test)]
@@ -709,6 +795,7 @@ pub mod tests {
         path.to_path_buf()
     }
 
+    #[cfg(unix)]
     /// Um "AppImage" de mentira: com `--appimage-extract`, cria
     /// `squashfs-root/AppRun` e anota `tag` em `squashfs-root/versao`.
     pub fn appimage(path: &Path, tag: &str) -> PathBuf {
@@ -721,6 +808,7 @@ pub mod tests {
         path.to_path_buf()
     }
 
+    #[cfg(unix)]
     pub fn tag(dir: &Path) -> String {
         fs::read_to_string(dir.join("versao")).unwrap_or_default().trim().to_string()
     }

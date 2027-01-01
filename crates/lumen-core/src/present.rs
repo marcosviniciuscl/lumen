@@ -85,7 +85,7 @@ fn to_pdf(src: &Path, tmp: &Path) -> Result<(PathBuf, bool)> {
         "pdf" => Ok((src.to_path_buf(), false)),
         "pptx" | "ppt" | "odp" | "key" | "pps" | "ppsx" => {
             run(
-                Command::new(crate::tools::program("soffice"))
+                crate::tools::command("soffice")
                     .args(["--headless", "--norestore", "--convert-to", "pdf", "--outdir"])
                     .arg(tmp)
                     .arg(src)
@@ -106,7 +106,7 @@ fn to_pdf(src: &Path, tmp: &Path) -> Result<(PathBuf, bool)> {
 
 /// Texto de cada página (separadas por quebra de página).
 fn page_texts(pdf: &Path) -> Result<Vec<String>> {
-    let out = Command::new(crate::tools::program("pdftotext")).args(["-enc", "UTF-8"]).arg(pdf).arg("-").output().map_err(|e| {
+    let out = crate::tools::command("pdftotext").args(["-enc", "UTF-8"]).arg(pdf).arg("-").output().map_err(|e| {
         if e.kind() == std::io::ErrorKind::NotFound {
             Error::Invalid("pdftotext (poppler-utils) não está instalado neste computador".into())
         } else {
@@ -177,7 +177,7 @@ pub fn convert(src: &Path, name: &str, media_dir: &Path, text: bool) -> Result<C
         let out = media_dir.join(&folder);
         std::fs::create_dir_all(&out)?;
         let made = run(
-            Command::new(crate::tools::program("pdftoppm")).args(["-png", "-scale-to-x", "1920", "-scale-to-y", "-1"]).arg(&pdf).arg(out.join("s")),
+            crate::tools::command("pdftoppm").args(["-png", "-scale-to-x", "1920", "-scale-to-y", "-1"]).arg(&pdf).arg(out.join("s")),
             "pdftoppm (poppler-utils)",
         );
         let mut files: Vec<String> = std::fs::read_dir(&out)?

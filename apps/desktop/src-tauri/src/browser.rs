@@ -240,6 +240,9 @@ fn sound_env(app: &AppHandle, cmd: &mut Command) {
 fn spawn(app: &AppHandle) -> Result<(Sidecar, TcpStream), String> {
     let exe = electron(app)?;
     let data = app.path().app_data_dir().map_err(crate::err)?.join("navegador");
+    // No Windows quem leva o som às saídas é a linha do som, quando ele aparece.
+    #[cfg(windows)]
+    crate::sound::browser_sink(app);
     spawn_at(&exe, &data, |_cmd| {
         #[cfg(target_os = "linux")]
         sound_env(app, _cmd);

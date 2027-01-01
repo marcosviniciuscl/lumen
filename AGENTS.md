@@ -62,8 +62,9 @@ https://github.com/marcosviniciuscl/lumen
   imagens (alto-falante, HDMI do telão, placa da mesa de som).
 - O usuário roda o programa no Linux (Debian) em casa e também em outro PC; o celular é Android.
 
-- **Windows fica para depois, tudo de uma vez** (pedido do usuário): o que só funcionar no Linux
-  entra em [`docs/WINDOWS.md`](docs/WINDOWS.md) no mesmo commit.
+- **Windows:** tudo o que existe no Linux vale lá também. Como cada parte funciona, como conferir e o
+  que falta testar estão em [`docs/WINDOWS.md`](docs/WINDOWS.md); o que só funcionar no Linux entra
+  lá no mesmo commit.
 
 ## Estrutura
 
@@ -89,6 +90,8 @@ scripts/android-app.sh  Compila o APK e o copia para apps/desktop/src-tauri/andr
 scripts/vendor-libmpv.sh  Põe a libmpv em apps/desktop/src-tauri/vendor/ (vai dentro dos pacotes)
 scripts/vendor-electron.sh  Põe o Electron (navegador embutido) em src-tauri/vendor/<sistema>/electron/
 scripts/vendor-cloudflared.sh  Põe o cloudflared (link público do quiz) em src-tauri/vendor/<sistema>/
+scripts/vendor-ffmpeg.sh  Põe o ffmpeg e o poppler em src-tauri/vendor/windows/ (no Linux vêm do sistema)
+scripts/testar-windows.ps1  Instala o .exe num Windows e confere abrir, cair, voltar e fechar junto
 scripts/fundos-biblia.py  Desenha os fundos prontos da Bíblia (src-tauri/fundos/ e src/lib/assets/fundos/)
 scripts/sons-quiz.py    Gera os sons do quiz, arte própria (src/lib/assets/sons/*.wav)
 scripts/chave-atualizacao.sh  Cria a chave das atualizações automáticas (uma vez só)
@@ -427,7 +430,8 @@ scripts/versao.sh       Muda a versão em todos os arquivos (`correcao`, `novida
     produção, o `lumen-desktop` passa a vez ao launcher logo no começo do `main`
     (`launch::hand_off`, um `exec`); o launcher abre o Lumen com `LUMEN_LAUNCHER=endereço senha` e
     conversa por TCP local, uma linha JSON por mensagem (`ToLauncher`/`FromLauncher`; mudou o
-    protocolo, mude os dois lados). O launcher fica pequeno de propósito e só usa o `launch.rs`.
+    protocolo, mude os dois lados). No Windows é igual, mas quem instala e remove é o instalador e a
+    atualização é aplicada por uma cópia do launcher fora da pasta (`update::from_outside`). O launcher fica pequeno de propósito e só usa o `launch.rs`.
     - **Vigia:** o Lumen avisa quando a tela abriu (`Ready`, de `main_window::reveal`), dá sinal de
       vida a cada 5 s com os telões abertos (`Alive`, só se a linha principal responder) e avisa
       quando o operador manda sair (`Bye`). Queda (código de erro, sinal do sistema, 60 s sem sinal
@@ -453,7 +457,7 @@ scripts/versao.sh       Muda a versão em todos os arquivos (`correcao`, `novida
       atualização em andamento. Instalação antiga (`Lumen.AppImage` inteiro, até a 0.2.0) vale como
       instalada e vira pasta na próxima troca (`swap_in`). Remover: Configurações › Geral. Só um
       launcher por vez mexe no programa (`launcher.lock`, `install::take_lock`).
-    - **Atualização automática** (só o instalado, no Linux): procura um minuto depois de abrir e a
+    - **Atualização automática** (só o instalado): procura um minuto depois de abrir e a
       cada 6 h (desligável em Configurações › Geral), ou no botão. Baixa o
       `lumen-atualizacao.json` da última versão em Releases (`update::MANIFEST_URL`) e a assinatura
       `.sig`, conferida com a chave pública `src-tauri/chave-atualizacao.pub` (Ed25519; vazia = não
@@ -571,6 +575,9 @@ scripts/versao.sh       Muda a versão em todos os arquivos (`correcao`, `novida
     "som" (`sound::browser_sink`), porque os processos morrem junto com a thread que os criou. Sem
     as ferramentas do PipeWire, ou com a saída da igreja direto no ALSA, volta ao jeito antigo
     (`PULSE_SINK` do aparelho da igreja);
+  - **som no Windows** (`lumen_render::wasapi`): o do navegador e o do computador inteiro, com as
+    mesmas regras, por outro caminho (`docs/WINDOWS.md`);
+  - `job.rs` (Windows): o que o Lumen abriu fecha junto com ele;
   - **som do computador inteiro** (`lumen_render::computer`, Linux; `general.sound.computer`,
     desligado por padrão): a saída muda `lumen_computador` vira a padrão do sistema, e cada programa é
     capturado direto do fluxo dele por um `pw-loopback` por saída. A ponte nasce na saída muda, recebe
@@ -621,7 +628,7 @@ scripts/versao.sh       Muda a versão em todos os arquivos (`correcao`, `novida
     o monitor com barreiras do X11 (XFixes), que somem sozinhas se o Lumen cair. O X11 deixa passar
     alguns movimentos rápidos na diagonal perto do topo e do pé da tela: o telão que recebe o mouse o
     devolve (`send_back`). Em tela cheia o telão nunca mostra o cursor nem a dica "Fechar telão" (só
-    numa janela comum). Windows e Wayland: só esconde. Retornos (versão web) não são cercados;
+    numa janela comum). No Windows, `ClipCursor`. Wayland: só esconde. Retornos (versão web) não são cercados;
   - `phone_cam.rs`: **câmera do celular em H.264** (pedido do usuário: em JPEG travava, no Iriun não). Um
     ffmpeg por câmera entrega a imagem sem compressão ao `raw.rs`. Para não atrasar: marca de fim de
     quadro (`NEXT_FRAME`), sem threads por quadro e, se a fila encher, pula até um quadro inteiro. O
@@ -836,10 +843,11 @@ LibreOffice (importar PowerPoint) fica de fora: é grande demais. Precisa do `pa
 testar neste computador:** ele exige a glibc desta máquina (Debian 13) e não abre em sistemas mais
 antigos. O que vai para outras máquinas é o do lançamento, feito no GitHub (Ubuntu 22.04).
 
-No Windows, `scripts/vendor-libmpv.sh windows`, `scripts/vendor-electron.sh windows` e
-`scripts/vendor-cloudflared.sh windows` (Git Bash, com 7-Zip) e `npx tauri build`. O
+No Windows, `scripts/vendor-libmpv.sh windows`, `scripts/vendor-electron.sh windows`,
+`scripts/vendor-cloudflared.sh windows` e `scripts/vendor-ffmpeg.sh windows` (Git Bash, com 7-Zip) e `npx tauri build`. O
 workflow `Pacotes` faz tudo isso no GitHub ao publicar uma tag `v*`. **Testes são compilados aqui;
-o GitHub só roda para lançar uma versão** (pedido do usuário).
+o GitHub só roda para lançar uma versão** (pedido do usuário), ou para testar no Windows, quando ele
+autorizar (à mão, sem tag).
 
 **Antes de entregar:** `cargo test --workspace` e `npx svelte-check` sem erros nem avisos. Se mexeu
 no Android, rode também compile, test e lint. O lint tem 9 avisos antigos aceitos (versões de
@@ -847,8 +855,8 @@ dependências, HTTP na rede local, um recurso sem uso). Não crie avisos novos.
 
 ## Dependências externas (em tempo de execução)
 
-- **ffmpeg:** câmeras do computador. Vai dentro do AppImage (`tools.rs`). Pode ser trocado pela variável `LUMEN_FFMPEG`.
-- **poppler-utils** (`pdftoppm`, `pdftotext`): apresentações em PDF. Vai dentro do AppImage.
+- **ffmpeg:** câmeras do computador. Vai dentro dos pacotes (`tools.rs`). Pode ser trocado pela variável `LUMEN_FFMPEG`.
+- **poppler-utils** (`pdftoppm`, `pdftotext`): apresentações em PDF. Vai dentro dos pacotes.
 - **LibreOffice** (`libreoffice-impress`): só para importar PowerPoint (.pptx, .ppt, .odp), no
   computador e o enviado pelo celular. Não vai junto (grande demais): sem ele, só essa importação
   avisa que falta; PDF funciona.
@@ -1041,8 +1049,7 @@ Abra o PNG correspondente antes de mexer numa tela.
 - Renderizador nativo para retorno do pregador e retorno técnico (usam a versão web).
 - NDI e Chromecast.
 - Chroma key e desfoque de fundo nas cenas; medidores de áudio das fontes.
-- Captura de tela no Wayland (aparece um aviso); som do navegador embutido no aparelho escolhido
-  no Windows (sai no padrão do sistema); bloqueio de anúncios no navegador; medidor de nível no
+- Captura de tela no Wayland (aparece um aviso); bloqueio de anúncios no navegador; medidor de nível no
   mixer (só a luz de "tocando som").
 - Extras do Interativos (fundo da contagem, sorteio "presentes no culto") e do
   Importar (notas do orador, vídeo embutido).

@@ -11,6 +11,9 @@ pub mod computer;
 pub mod route;
 pub mod sound;
 pub mod text;
+/// O som dos programas no Windows (fora dele, só os testes das contas).
+#[cfg(any(windows, test))]
+pub mod wasapi;
 
 pub use gpu::Gpu;
 pub use output::{CameraOpener, Frame, FrameSource, Output, Settings, Wake};

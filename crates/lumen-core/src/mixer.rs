@@ -73,7 +73,7 @@ pub struct SoundSettings {
     pub browser_muted: bool,
     pub preview_volume: u8,
     pub preview_muted: bool,
-    /// O som do computador inteiro passa pelo Lumen (só no Linux).
+    /// O som do computador inteiro passa pelo Lumen (Linux com PipeWire e Windows).
     pub computer: bool,
     /// Os programas já ajustados. Um novo começa só no técnico (`program`).
     pub programs: Vec<ProgramSound>,

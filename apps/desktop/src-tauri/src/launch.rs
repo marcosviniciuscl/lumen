@@ -241,9 +241,9 @@ pub fn take_inbox(data: &Path) -> Vec<InboxItem> {
 }
 
 /// O Lumen passa a vez ao launcher, se ele estiver junto do programa: o
-/// launcher abre o Lumen de novo e fica de olho. Só no Linux por enquanto (no
-/// Windows falta testar) e, no desenvolvimento, só com `LUMEN_LAUNCHER_DEV=1`.
-#[cfg(target_os = "linux")]
+/// launcher abre o Lumen de novo e fica de olho. No desenvolvimento, só com
+/// `LUMEN_LAUNCHER_DEV=1`.
+#[cfg(any(target_os = "linux", windows))]
 pub fn hand_off() {
     if std::env::var_os(ENV).is_some() || std::env::var_os(ENV_SKIP).is_some() {
         return;
@@ -252,13 +252,21 @@ pub fn hand_off() {
         return;
     }
     let Ok(me) = std::env::current_exe() else { return };
-    let launcher = me.with_file_name("lumen-launcher");
+    let launcher = me.with_file_name(if cfg!(windows) { "lumen-launcher.exe" } else { "lumen-launcher" });
     if !launcher.is_file() {
         return;
     }
-    use std::os::unix::process::CommandExt;
+    let mut cmd = std::process::Command::new(&launcher);
+    cmd.args(std::env::args_os().skip(1));
     // `exec` só volta se falhar: aí o Lumen segue sozinho.
-    let err = std::process::Command::new(&launcher).args(std::env::args_os().skip(1)).exec();
+    #[cfg(unix)]
+    let err = std::os::unix::process::CommandExt::exec(&mut cmd);
+    // O Windows não tem `exec`: abre o launcher e sai.
+    #[cfg(windows)]
+    let err = match cmd.spawn() {
+        Ok(_) => std::process::exit(0),
+        Err(e) => e,
+    };
     eprintln!("o launcher não abriu ({err}); o Lumen segue sem ele");
 }
 
