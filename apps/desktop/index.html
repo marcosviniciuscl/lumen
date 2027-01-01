@@ -2,7 +2,14 @@
 <html lang="pt-BR">
   <head>
     <meta charset="UTF-8" />
-    <meta name="viewport" content="width=device-width, initial-scale=1.0" />
+    <meta name="viewport" content="width=device-width, initial-scale=1.0, viewport-fit=cover" />
+    <!-- Controle pelo celular (/controle) salvo na tela de início do iPhone: abre sem o Safari em volta. -->
+    <meta name="apple-mobile-web-app-capable" content="yes" />
+    <meta name="mobile-web-app-capable" content="yes" />
+    <meta name="apple-mobile-web-app-status-bar-style" content="black-translucent" />
+    <meta name="apple-mobile-web-app-title" content="Lumen" />
+    <meta name="theme-color" content="#0b0d12" />
+    <link rel="apple-touch-icon" href="/apple-touch-icon.png" />
     <title>Lumen</title>
     <link rel="icon" type="image/svg+xml" href="/logo.svg" />
     <script>
@@ -11,7 +18,7 @@
       try {
         var t = localStorage.getItem("lumen-theme") || "dark";
         if (t === "system") t = matchMedia("(prefers-color-scheme: light)").matches ? "light" : "dark";
-        if (!location.hash.startsWith("#/output")) document.documentElement.dataset.theme = t;
+        if (!location.hash.startsWith("#/output") && location.pathname !== "/controle") document.documentElement.dataset.theme = t;
       } catch (e) {}
     </script>
   </head>

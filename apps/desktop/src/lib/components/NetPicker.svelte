@@ -49,6 +49,7 @@
         {/if}
       {/each}
     </div>
+    <a href="/controle">Controlar o Lumen por este celular</a>
     <small>Dica: no Lumen, em <b>Telas › TV / Navegador</b>, cada tela tem um endereço direto e um QR code.</small>
   </div>
 </main>
@@ -65,5 +66,6 @@
     border-radius: 14px; border: 2px solid #252a36; background: #161a23; color: #fff; font: inherit; font-size: 20px; cursor: pointer; }
   button:hover, button:focus { border-color: #7c5cff; outline: none; background: #1d1a33; }
   button span { color: #9aa0b2; font-size: 15px; }
+  a { color: #a08bff; font-size: 17px; font-weight: 600; padding: 10px; }
   small { color: #6f7587; font-size: 13px; margin-top: 10px; }
 </style>

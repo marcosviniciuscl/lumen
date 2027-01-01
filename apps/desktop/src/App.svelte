@@ -8,15 +8,18 @@
   import Output from "./lib/components/Output.svelte";
   import Identify from "./lib/components/Identify.svelte";
   import NetPicker from "./lib/components/NetPicker.svelte";
+  import Remote from "./lib/components/remote/Remote.svelte";
+  import { isRemotePage } from "./lib/net";
   import { api, inNet, inTauri } from "./lib/api";
   import { installDebug, setDebug } from "./lib/debug";
   import { initRecovery } from "./lib/recovery.svelte";
 
   // A mesma aplicação web serve a janela do operador e as de saída:
   // #/output (telão principal), #/output/<id> (outras telas), #/identify/<n>.
+  // O caminho /controle é o controle pelo navegador do celular (iPhone).
   const hash = location.hash;
   // Tela pela rede sem escolher qual: página de escolha.
-  const picker = inNet && !hash.startsWith("#/output");
+  const picker = inNet && !isRemotePage && !hash.startsWith("#/output");
   const isOutput = hash.startsWith("#/output") || picker;
   const outputId = hash.match(/^#\/output\/([^/?]+)/)?.[1] ?? "main";
   const identify = hash.match(/^#\/identify\/(\d+)(?:\?name=(.*))?/);
@@ -28,7 +31,7 @@
 
   // Tema do operador (o telão fica sempre como no projetor).
   $effect(() => {
-    if (!isOutput && live.general) applyTheme(live.general.theme);
+    if (!isOutput && !isRemotePage && live.general) applyTheme(live.general.theme);
   });
 
   // Erros da tela vão para o lumen.log; o modo de depuração anota também as ações.
@@ -49,6 +52,8 @@
 
 {#if identify}
   <Identify n={identify[1]} name={decodeURIComponent(identify[2] ?? "")} />
+{:else if isRemotePage}
+  <Remote />
 {:else if picker}
   <NetPicker />
 {:else if isOutput}

@@ -14,6 +14,7 @@
     scene,
     cfg = null,
     motion = false,
+    cameras = motion,
     audible = false,
     animate = false,
     sample = null,
@@ -22,6 +23,8 @@
     scene: SceneDef | null;
     cfg?: OutputConfig | null;
     motion?: boolean;
+    /** Câmeras ao vivo (o controle pelo navegador mostra as câmeras, mas não toca os vídeos). */
+    cameras?: boolean;
     audible?: boolean;
     /** Anima a entrada das camadas (no telão, ao trocar de cena). */
     animate?: boolean;
@@ -125,7 +128,7 @@
             {:else if l.type === "camera"}
               {#if camId(l)}
                 <div class={["cam", { mirror: l.mirror, fit: l.fit === "fit" }]}>
-                  <CameraFeed id={camId(l)!} live={motion} cover={l.fit !== "fit"} />
+                  <CameraFeed id={camId(l)!} live={cameras} cover={l.fit !== "fit"} />
                 </div>
               {:else}
                 <div class="nocam"><Icon name="camera" size={64} /><span>{layerTitle(l, s.cameras)}</span><small>{l.source ? "desligada" : "sem câmera"}</small></div>

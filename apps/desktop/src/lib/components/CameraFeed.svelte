@@ -3,6 +3,7 @@
   // WebSocket, sempre o mais novo (quem está lento pula quadros).
   import { cameraSocketUrl, inNet } from "../api";
   import { watchJpegs } from "../jpegs";
+  import { isRemotePage } from "../net";
   import { live as app } from "../live.svelte";
   import Icon from "./Icon.svelte";
 
@@ -19,7 +20,8 @@
 
   // Na janela do operador são só prévias: menos quadros (Desempenho › Prévia do telão e das
   // câmeras). Telões, telas pela rede e a página em que se clica (`full`) recebem todos.
-  const fps = $derived(full || inNet || location.hash.startsWith("#/output") ? null : app.perf.camera_preview_fps);
+  // No controle pelo navegador, poucos: é só para conferir.
+  const fps = $derived(isRemotePage ? 5 : full || inNet || location.hash.startsWith("#/output") ? null : app.perf.camera_preview_fps);
   const on = $derived(live && fps !== 0);
 
   $effect(() => {

@@ -13,6 +13,9 @@ import { classifyGpu, recommend, type PerfSettings } from "./perf";
 import { guessKey, keyRoot, semitones, songSlides, transposeRows, usesFlats } from "./chords";
 import { DEMO_BIBLE_VERSION, DEMO_CHAPTERS } from "./demoBible";
 
+/** QR de enfeite da demonstração. */
+const DEMO_QR = '<svg xmlns="http://www.w3.org/2000/svg" viewBox="0 0 10 10"><rect width="10" height="10" fill="#fff"/><path d="M1 1h3v3H1zM6 1h3v3H6zM1 6h3v3H1zM6 6h1v1H6zM8 8h1v1H8z"/></svg>';
+
 const songs: Song[] = [
   {
     id: 1, title: "Música de exemplo", artist: "Lumen", key: "", ccli: "", bpm: 0,
@@ -840,7 +843,7 @@ export const mock = {
       case "android_app":
         // Demonstração: um QR de enfeite.
         return { version_name: "0.2.0", version_code: 1, size: 19_600_000, url: "http://192.168.0.10:7070/app",
-          qr: '<svg xmlns="http://www.w3.org/2000/svg" viewBox="0 0 10 10"><rect width="10" height="10" fill="#fff"/><path d="M1 1h3v3H1zM6 1h3v3H6zM1 6h3v3H1zM6 6h1v1H6zM8 8h1v1H8z"/></svg>' };
+          qr: DEMO_QR };
       case "network_info": {
         // Demonstração: mostra como fica, sem servidor de verdade.
         const base = "http://192.168.0.10:7070";
@@ -871,7 +874,7 @@ export const mock = {
           base_url: null,
         };
       }
-      case "server_info": return { port: null, ip: null };
+      case "server_info": return { port: null, ip: null, remote: "http://192.168.0.10:7070/controle", remote_qr: DEMO_QR };
       case "get_general": {
         const saved = localStorage.getItem(GENERAL_KEY);
         return saved ? { ...defaultGeneral, ...JSON.parse(saved) } : { ...defaultGeneral };

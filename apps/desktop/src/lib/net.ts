@@ -2,7 +2,7 @@
 // computador, servida pelo próprio Lumen (porta 7070). Fala com o computador
 // do operador por WebSocket: recebe o estado ao vivo e as configurações e
 // acerta o relógio para os vídeos ficarem sincronizados.
-import type { GeneralSettings, LiveState, OutputConfig } from "./api";
+import type { GeneralSettings, LiveState, OutputConfig, Role } from "./api";
 import type { PerfSettings } from "./perf";
 import { setClockOffset } from "./clock";
 
@@ -11,7 +11,21 @@ type Msg =
   | { type: "state"; state: LiveState }
   | { type: "settings"; perf: PerfSettings | null; general: GeneralSettings; outputs: OutputConfig[] }
   | { type: "pong"; t: number; now_ms: number }
+  | { type: "auth"; required: boolean; paired: boolean; role?: Role }
+  | { type: "paired"; token: string }
+  | { type: "pair_failed"; message: string }
+  | { type: "notice"; text: string }
+  | { type: "reply"; id: number; result?: unknown; error?: string }
   | { type: "error"; message: string };
+
+/** O controle pelo navegador (iPhone): http://<computador>:7070/controle. */
+export const isRemotePage = typeof location !== "undefined" && location.pathname === "/controle";
+
+/** O que este aparelho pode (o computador confere de novo a cada comando). */
+export type Auth = { allowed: boolean; role: Role };
+const TOKEN = "lumen-token";
+/** Consultas que o servidor responde a aparelhos autorizados. */
+const QUERIES = ["list_media", "bible_versions", "bible_lookup"];
 
 /** Tela pedida no endereço (#/output/<id>); sem ela, a página de escolha. */
 export const netScreenId: string | null =
@@ -26,6 +40,11 @@ class Net {
   outputs: OutputConfig[] = [];
   name = "";
   online = false;
+  auth: Auth | null = null;
+  private seen = 0;
+  private asked = 0;
+  private waiting = new Map<number, { ok: (v: unknown) => void; fail: (e: Error) => void }>();
+  private pairing: { ok: () => void; fail: (e: Error) => void } | null = null;
   private ws: WebSocket | null = null;
   private started = false;
   private retry = 500;
@@ -40,6 +59,8 @@ class Net {
     outputs: new Set<Cb<OutputConfig[]>>(),
     status: new Set<Cb<boolean>>(),
     error: new Set<Cb<string>>(),
+    notice: new Set<Cb<string>>(),
+    auth: new Set<Cb<Auth>>(),
   };
 
   constructor() {
@@ -54,7 +75,8 @@ class Net {
 
   private connect() {
     const proto = location.protocol === "https:" ? "wss" : "ws";
-    const q = netScreenId ? `?screen=${encodeURIComponent(netScreenId)}` : "";
+    const token = isRemotePage ? this.token : "";
+    const q = netScreenId ? `?screen=${encodeURIComponent(netScreenId)}` : token ? `?token=${encodeURIComponent(token)}` : "";
     const ws = new WebSocket(`${proto}://${location.host}/ws${q}`);
     this.ws = ws;
     ws.onopen = () => {
@@ -72,14 +94,60 @@ class Net {
         }
       }, 300);
     };
-    ws.onmessage = (e) => this.onMessage(JSON.parse(e.data) as Msg);
+    ws.onmessage = (e) => {
+      this.seen = Date.now();
+      this.onMessage(JSON.parse(e.data) as Msg);
+    };
     ws.onclose = () => {
+      if (this.ws !== ws) return;
+      const lost = new Error("Sem conexão com o Lumen");
+      this.waiting.forEach((w) => w.fail(lost));
+      this.waiting.clear();
+      this.pairing?.fail(lost);
+      this.pairing = null;
       clearInterval(this.pingTimer);
       this.setOnline(false);
       // Wi-Fi caiu ou o Lumen fechou: continua tentando, cada vez mais devagar.
       setTimeout(() => this.connect(), this.retry);
       this.retry = Math.min(this.retry * 2, 5000);
     };
+  }
+
+  /** Autorização deste aparelho, dada pelo computador. */
+  get token() {
+    return localStorage.getItem(TOKEN) ?? "";
+  }
+
+  /** A página voltou à tela: o iPhone derruba a conexão calado quando ela fica escondida. */
+  wake() {
+    const ws = this.ws;
+    if (!ws || ws.readyState === WebSocket.CONNECTING) return;
+    const asked = Date.now();
+    this.ping();
+    setTimeout(() => {
+      if (this.ws !== ws || this.seen >= asked || ws.readyState === WebSocket.CLOSED) return;
+      ws.onclose?.(new CloseEvent("close"));
+      this.ws = null;
+      ws.close();
+    }, 1500);
+  }
+
+  /** Autoriza este aparelho com o código que aparece no computador. */
+  pair(pin: string, name: string): Promise<void> {
+    return new Promise((ok, fail) => {
+      if (this.ws?.readyState !== WebSocket.OPEN) return fail(new Error("Sem conexão com o Lumen"));
+      this.pairing = { ok, fail };
+      this.ws.send(JSON.stringify({ type: "pair", pin, name }));
+    });
+  }
+
+  private query(method: string, params: unknown): Promise<unknown> {
+    return new Promise((ok, fail) => {
+      if (this.ws?.readyState !== WebSocket.OPEN) return fail(new Error("Sem conexão com o Lumen"));
+      const id = ++this.asked;
+      this.waiting.set(id, { ok, fail });
+      this.ws.send(JSON.stringify({ type: "request", id, method, params }));
+    });
   }
 
   private ping() {
@@ -112,6 +180,29 @@ class Net {
         setClockOffset(best.offset);
         break;
       }
+      case "auth":
+        this.auth = { allowed: m.paired || !m.required, role: m.role ?? "operator" };
+        this.l.auth.forEach((cb) => cb(this.auth!));
+        break;
+      case "paired":
+        localStorage.setItem(TOKEN, m.token);
+        this.pairing?.ok();
+        this.pairing = null;
+        break;
+      case "pair_failed":
+        this.pairing?.fail(new Error(m.message));
+        this.pairing = null;
+        break;
+      case "reply": {
+        const w = this.waiting.get(m.id);
+        this.waiting.delete(m.id);
+        if (m.error) w?.fail(new Error(m.error));
+        else w?.ok(m.result);
+        break;
+      }
+      case "notice":
+        this.l.notice.forEach((cb) => cb(m.text));
+        break;
       case "error":
         this.l.error.forEach((cb) => cb(m.message));
         break;
@@ -154,6 +245,7 @@ class Net {
       case "close_screen":
         return;
       default:
+        if (isRemotePage && QUERIES.includes(cmd)) return this.query(cmd, args ?? {});
         throw new Error("Indisponível numa tela pela rede");
     }
   }

@@ -1,7 +1,7 @@
 <script lang="ts">
   // Controle remoto (prancha 13c): o que os celulares e tablets podem fazer.
   import { onMount } from "svelte";
-  import { api, type AndroidApp, type Pairing, type PairedDevice, type Role } from "../../api";
+  import { api, type AndroidApp, type Pairing, type PairedDevice, type Role, type ServerInfo } from "../../api";
   import { live } from "../../live.svelte";
   import { DEFAULT_REMOTE, ROLES } from "../../settings";
   import Icon from "../Icon.svelte";
@@ -16,7 +16,7 @@
 
   let pairing = $state<Pairing | null>(null);
   let app = $state<AndroidApp | null>(null);
-  let info = $state<{ port: number | null; ip: string | null }>({ port: null, ip: null });
+  let info = $state<ServerInfo>({ port: null, ip: null, remote: null, remote_qr: null });
   const load = () => api.getPairing().then((p) => (pairing = p)).catch(() => {});
   onMount(() => {
     load();
@@ -111,9 +111,13 @@
             <li>Ligue o celular no <b>mesmo Wi-Fi</b> deste computador.</li>
             <li>Abra o app Lumen: <b>{g.computer_name || "este computador"}</b> aparece na lista.</li>
             <li>Digite o PIN. {#if info.ip}Se não aparecer, use o endereço <code>{info.ip}:{info.port ?? g.network.port}</code>.{/if}</li>
+            {#if info.remote}<li><b>iPhone:</b> aponte a câmera para o QR “iPhone” e digite o PIN.</li>{/if}
           </ol>
           {#if app?.qr && app.url}
-            <div class="qr" title="Instalar o app Android">{@html app.qr}<small>Instalar o app</small></div>
+            <div class="qr" title="Instalar o app Android">{@html app.qr}<small>Android: instalar</small></div>
+          {/if}
+          {#if info.remote_qr}
+            <div class="qr" title={info.remote}>{@html info.remote_qr}<small>iPhone: abrir</small></div>
           {/if}
         </div>
       </Card>
@@ -166,7 +170,7 @@
   .can { display: grid; grid-template-columns: 126px 1fr; gap: 14px 0; margin: 0; font-size: 13px; }
   .can dt { font-weight: 700; }
   .can dd { margin: 0; color: var(--mu); }
-  .connect { display: flex; gap: 20px; align-items: center; padding-top: 6px; }
+  .connect { display: flex; flex-wrap: wrap; gap: 20px; align-items: center; padding-top: 6px; }
   .pin-box { display: flex; flex-direction: column; align-items: center; gap: 4px; padding: 12px 18px; border-radius: 12px; background: var(--bg); }
   .pin { font-size: 36px; font-weight: 800; letter-spacing: 0.16em; color: var(--pr-l); font-variant-numeric: tabular-nums; }
   .pin.off { opacity: .35; text-decoration: line-through; }
@@ -174,6 +178,7 @@
   ol { flex: 1; margin: 0; padding-left: 18px; font-size: 13px; line-height: 1.7; color: var(--mu); }
   ol b { color: var(--tx); }
   code { background: var(--s3); color: var(--tx); padding: 1px 6px; border-radius: 5px; }
+  .connect ol { flex: 1 1 260px; }
   .qr { width: 104px; flex: none; display: flex; flex-direction: column; align-items: center; gap: 4px; }
   .qr :global(svg) { width: 104px; height: 104px; background: #fff; border-radius: 8px; padding: 4px; box-sizing: border-box; }
   .qr small { font-size: 11px; color: var(--mu); }

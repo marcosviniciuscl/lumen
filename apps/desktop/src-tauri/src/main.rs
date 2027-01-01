@@ -215,12 +215,18 @@ struct ServerInfo {
     /// Endereço deste computador na rede local, para digitar no celular se a
     /// descoberta automática não funcionar.
     ip: Option<String>,
+    /// Controle pelo navegador (iPhone) e o QR dele.
+    remote: Option<String>,
+    remote_qr: Option<String>,
 }
 
 #[tauri::command]
 fn server_info(st: State<AppState>) -> ServerInfo {
     let port = st.server.lock().ok().and_then(|s| s.as_ref().filter(|h| !h.addr.ip().is_loopback()).map(|h| h.addr.port()));
-    ServerInfo { port, ip: local_ip() }
+    let ip = local_ip();
+    let remote = port.zip(ip.as_deref()).map(|(p, ip)| format!("http://{ip}:{p}/controle"));
+    let remote_qr = remote.as_deref().and_then(screens::qr_svg);
+    ServerInfo { port, ip, remote, remote_qr }
 }
 
 /// IP da placa de rede usada para sair da rede local. Nenhum pacote é enviado:

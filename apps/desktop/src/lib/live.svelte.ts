@@ -64,7 +64,7 @@ class Live {
     try {
       await api.setGeneral(g);
     } catch (e) {
-      this.showError(String(e));
+      this.showError(e instanceof Error ? e.message : String(e));
     }
   }
 
@@ -73,7 +73,7 @@ class Live {
     try {
       await api.apply(cmd);
     } catch (e) {
-      this.showError(String(e));
+      this.showError(e instanceof Error ? e.message : String(e));
     }
   }
 

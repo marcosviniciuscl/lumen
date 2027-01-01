@@ -16,7 +16,8 @@ use std::{path::PathBuf, sync::Arc};
 #[tokio::main]
 async fn main() -> anyhow::Result<()> {
     let port = std::env::args().nth(1).and_then(|p| p.parse().ok()).unwrap_or(7071);
-    let db = Db::open_in_memory()?;
+    let mut db = Db::open_in_memory()?;
+    lumen_core::builtin::install_missing(&mut db)?;
     let id = db.save_song(&Song {
         title: "Teste".into(),
         lyrics: "Primeiro slide\npela rede\n\nSegundo slide\n\nTerceiro slide".into(),
@@ -25,7 +26,7 @@ async fn main() -> anyhow::Result<()> {
     stage::save_outputs(
         &db,
         &[
-            OutputConfig::default(),
+            OutputConfig { scenes: true, ..Default::default() },
             OutputConfig { id: "obs".into(), name: "Transmissão".into(), network: true, scenes: true, ..Default::default() },
         ],
     )?;
@@ -49,17 +50,19 @@ async fn main() -> anyhow::Result<()> {
             Some("html") => "text/html; charset=utf-8",
             Some("js") => "text/javascript",
             Some("css") => "text/css",
+            Some("svg") => "image/svg+xml",
+            Some("png") => "image/png",
             _ => "application/octet-stream",
         };
         Some(Asset { bytes, mime: mime.into() })
     });
-    let token = {
+    let (token, pin) = {
         let db = engine.db();
         let mut p = Pairing::load(&db)?;
         let pin = p.pin.clone();
         let t = p.pair(&pin, "Demo", 0).expect("pin");
         p.save(&db)?;
-        t
+        (t, pin)
     };
     let media = std::env::temp_dir().join("lumen-demo-media");
     std::fs::create_dir_all(&media)?;
@@ -74,6 +77,7 @@ async fn main() -> anyhow::Result<()> {
     let server = lumen_server::start(engine.clone(), cfg).await?;
     println!("http://{}", server.addr);
     println!("token: {token}");
+    println!("controle pelo navegador: http://{}/controle (código {pin})", server.addr);
     println!("mídia: {}", media.display());
 
     let mut line = String::new();
@@ -92,6 +96,18 @@ async fn main() -> anyhow::Result<()> {
             if let Err(e) = engine.apply(c) {
                 eprintln!("{e}");
             }
+        }
+        // "f musician": muda a função de todos os aparelhos.
+        if let Some(name) = l.strip_prefix("f ") {
+            let role = serde_json::from_value(name.into())?;
+            let db = engine.db();
+            let mut p = Pairing::load(&db)?;
+            for t in p.devices.iter().map(|d| d.token.clone()).collect::<Vec<_>>() {
+                p.set_role(&t, Some(role));
+            }
+            p.save(&db)?;
+            drop(db);
+            server.settings_changed();
         }
         println!("conectadas: {:?}", server.connected());
         line.clear();

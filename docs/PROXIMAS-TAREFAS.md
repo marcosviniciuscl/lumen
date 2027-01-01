@@ -4,6 +4,15 @@ O que falta no Windows está em [WINDOWS.md](WINDOWS.md), para fazer tudo de uma
 
 Leia antes o `AGENTS.md` (regras, estrutura, comandos).
 
+## Controle para iPhone, pelo navegador (01/01/2027)
+
+Ao vivo, Bíblia, Mídia e Cenas em `http://<computador>:7070/controle`, com o QR em Controle remoto. Sem
+prancha no Penpot: segue o desenho aprovado. Testado num navegador do tamanho do iPhone, com o servidor
+de verdade: PIN errado e certo, versículo e Próximo, envio de vídeo, Parar, cenas, função Músico e queda.
+
+Falta conferir num iPhone: abrir pelo QR, "Adicionar à Tela de Início", enviar foto (HEIC vira JPEG) e
+vídeo comprido, bloquear e desbloquear a tela (reconecta sozinho) e o teclado na busca da Bíblia.
+
 ## Câmera do celular em H.264 (01/01/2027)
 
 Pedido do usuário: a câmera do app travava e a do Iriun não. O Iriun (fechado) também recebe H.264.
@@ -26,8 +35,6 @@ qualidade e a câmera da frente com ela no telão, e sair e voltar ao Wi-Fi.
 
 Sem prancha no Penpot. Falta conferir com o celular de verdade: vídeo comprido, avançar e voltar, tela
 apagada, sair do Wi-Fi no meio e o "Parar de enviar" da notificação.
-
-**Falta da Etapa 4:** o controle web para iPhone (mostrar o desenho antes de programar).
 
 ## Etapa 3 do som: som do computador inteiro (01/01/2027)
 
@@ -71,7 +78,7 @@ vídeo de celular em HEVC, o som numa segunda placa, o começo suave na mesa e o
 
 2. **Tela de Som:** feita (acima).
 3. **Som do computador inteiro:** feito (acima). Windows depois.
-4. **Celulares:** projetar sem copiar o arquivo (feito) e controle web para iPhone. DLNA e Chromecast
+4. **Celulares:** projetar sem copiar o arquivo (feito) e controle web para iPhone (feito). DLNA e Chromecast
    ficaram de fora (pedido do usuário).
 
 ## Captura leve, automações, Bíblia em partes e Parar no app (31/12/2026)

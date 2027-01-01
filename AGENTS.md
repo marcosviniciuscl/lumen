@@ -277,7 +277,16 @@ scripts/versao.sh       Muda a versão em todos os arquivos (`correcao`, `novida
 - Roteamento em `App.svelte`:
   - `#/output` e `#/output/<id>`: telas de saída;
   - `#/identify/<n>`: identificar monitor;
+  - caminho `/controle` (pela porta 7070): o controle pelo navegador, para iPhone;
   - qualquer outro: o operador (`Operator.svelte`).
+- **Controle pelo navegador** (`components/remote/`; pedido do usuário, sem prancha no Penpot): Ao vivo,
+  Bíblia, Mídia e Cenas para quem não tem Android. Abre pelo QR "iPhone" em Controle remoto
+  (`server_info`, `remote_qr`), com o mesmo PIN e as mesmas funções do app (`net.pair`, `net.auth`;
+  quem decide é o porteiro do servidor). As consultas passam por `net.invoke` (`QUERIES` em `net.ts`).
+  `stop.ts` é o espelho do `Stop.kt`. É HTTP: sem câmera e sem service worker, e a autorização vale
+  só para aquele endereço (outra rede, ou o atalho na tela de início, pede o PIN de novo). O iPhone
+  derruba a conexão calado em segundo plano: `net.wake` confere ao voltar. Campos com letra de 16 px
+  ou mais, senão o Safari amplia a página. Teste com o `demo` (rode antes o `vite build`).
 - Telas principais (`src/lib/components`):
 
   | Componente | O que é | Prancha |

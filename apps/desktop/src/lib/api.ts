@@ -115,6 +115,8 @@ export type TextStyle = {
   text_background: string | null;
 };
 export type Role = "admin" | "operator" | "musician" | "preacher" | "display" | "camera";
+/** `remote`: o controle pelo navegador (iPhone), com o QR em SVG. */
+export type ServerInfo = { port: number | null; ip: string | null; remote: string | null; remote_qr: string | null };
 export type RemoteSettings = {
   allow_upload: boolean;
   control_others: boolean;
@@ -628,7 +630,7 @@ export const api = {
   browserAudio: (id: string, a: { volume?: number; muted?: boolean }) =>
     invoke<void>("browser_audio", { id, volume: a.volume ?? null, muted: a.muted ?? null }),
   androidApp: () => invoke<AndroidApp | null>("android_app"),
-  serverInfo: () => invoke<{ port: number | null; ip: string | null }>("server_info"),
+  serverInfo: () => invoke<ServerInfo>("server_info"),
   getGeneral: () => invoke<GeneralSettings>("get_general"),
   setGeneral: (settings: GeneralSettings) => invoke<void>("set_general", { settings }),
   detectHardware: (webgl: string | null) => invoke<Recommendation>("detect_hardware", { webgl }),

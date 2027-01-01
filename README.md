@@ -176,10 +176,14 @@ navegador, sem instalar nada:
   Ele toca no telão sem ser copiado para o computador. Fique no Wi-Fi até acabar: se a rede cair, o
   vídeo espera e segue de onde parou. Para um vídeo importante, prefira copiar (**Só enviar**).
 - **Câmera ao vivo:** no app, ícone de câmera. O celular transmite o vídeo (H.264) pelo Wi-Fi
-  (até 1080p, 15 qps, sem som) e aparece em **Mídia › Câmeras**; "Projetar" põe no nível 1. Se o
+  (meta de 30 quadros por segundo em 720p, sem som) e aparece em **Mídia › Câmeras**; "Projetar" põe no nível 1. Se o
   celular desconectar, a câmera sai do telão sozinha. Serve para mostrar quem está falando, uma
   apresentação das crianças, um batismo. Para transmissão
   profissional (várias câmeras, cenas), veja "Cenas e transmissão".
+- **iPhone (ou qualquer celular, pelo navegador):** em Configurações › Controle remoto, aponte a câmera do
+  iPhone para o QR "iPhone: abrir" e digite o PIN. Tem Ao vivo, Bíblia, Mídia (envia do celular) e Cenas.
+  Para abrir como um app: Safari › Compartilhar › **Adicionar à Tela de Início** (o atalho pede o PIN
+  uma vez). Em outra rede, abra de novo pelo QR. Não filma: para câmera, use o app Android.
 - Só celulares pareados enviam arquivos e transmitem.
 - **Instalar e atualizar o app:** o computador distribui o APK (QR em Configurações › Controle remoto, página
   `/app`). O app instalado confere a versão a cada conexão, baixa a nova sozinho e pede para
