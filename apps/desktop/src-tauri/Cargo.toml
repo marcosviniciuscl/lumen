@@ -64,6 +64,8 @@ windows = { version = "0.61", features = [
   "Win32_Networking_WinHttp",
 ] }
 # Assinatura e soma da atualização automática (no Linux, a nettle e a GLib do AppImage).
+# A mesma do Tauri: o aviso de página que caiu e o MIDI sem pergunta (webview_guard.rs).
+webview2-com = "0.39"
 ed25519-compact = { version = "2", default-features = false, features = ["std"] }
 sha2 = "0.11"
 

@@ -2644,6 +2644,7 @@ dependencies = [
  "tracing-subscriber",
  "uuid",
  "webkit2gtk",
+ "webview2-com",
  "windows 0.61.3",
  "winit",
  "x11rb",

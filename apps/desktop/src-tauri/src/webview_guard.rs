@@ -95,8 +95,18 @@ impl Inner {
 pub fn attach(webview: &Webview) {
     let label = webview.label().to_string();
     let Some(guard) = webview.app_handle().try_state::<Guard>() else { return };
-    #[cfg_attr(not(target_os = "linux"), allow(unused_variables))]
     let fresh = guard.lock().attached.insert(label.clone());
+    #[cfg(windows)]
+    if fresh {
+        let app = webview.app_handle().clone();
+        let _ = webview.with_webview(move |wv| {
+            // SAFETY: chamado na linha da janela, com a página aberta.
+            let done = unsafe { wv.controller().CoreWebView2().map_err(|e| e.to_string()).and_then(|core| edge(&core, app, label)) };
+            if let Err(e) = done {
+                tracing::warn!("a janela abriu sem a proteção da página: {e}");
+            }
+        });
+    }
     #[cfg(target_os = "linux")]
     if fresh {
         let app = webview.app_handle().clone();
@@ -109,6 +119,39 @@ pub fn attach(webview: &Webview) {
             });
         });
     }
+}
+
+/// Windows (WebView2): a página que cai abre de novo, e o MIDI dos atalhos entra sem perguntar (a
+/// pergunta do Edge aparecia em inglês a cada abertura; as páginas daqui são só as do Lumen).
+#[cfg(windows)]
+unsafe fn edge(core: &webview2_com::Microsoft::Web::WebView2::Win32::ICoreWebView2, app: AppHandle, label: String) -> Result<(), String> {
+    use webview2_com::Microsoft::Web::WebView2::Win32::*;
+    use webview2_com::{PermissionRequestedEventHandler, ProcessFailedEventHandler};
+    let mut token = 0;
+    let midi = PermissionRequestedEventHandler::create(Box::new(|_, args| {
+        let Some(args) = args else { return Ok(()) };
+        let mut kind = COREWEBVIEW2_PERMISSION_KIND::default();
+        unsafe {
+            args.PermissionKind(&mut kind)?;
+            if kind == COREWEBVIEW2_PERMISSION_KIND_MIDI_SYSTEM_EXCLUSIVE_MESSAGES {
+                args.SetState(COREWEBVIEW2_PERMISSION_STATE_ALLOW)?;
+            }
+        }
+        Ok(())
+    }));
+    unsafe { core.add_PermissionRequested(&midi, &mut token) }.map_err(|e| e.to_string())?;
+    let failed = ProcessFailedEventHandler::create(Box::new(move |view, args| {
+        let (Some(view), Some(args)) = (view, args) else { return Ok(()) };
+        let mut kind = COREWEBVIEW2_PROCESS_FAILED_KIND::default();
+        unsafe { args.ProcessFailedKind(&mut kind)? };
+        let hung = kind == COREWEBVIEW2_PROCESS_FAILED_KIND_RENDER_PROCESS_UNRESPONSIVE;
+        if hung || kind == COREWEBVIEW2_PROCESS_FAILED_KIND_RENDER_PROCESS_EXITED {
+            terminated(&app, &label, hung);
+            unsafe { view.Reload()? };
+        }
+        Ok(())
+    }));
+    unsafe { core.add_ProcessFailed(&failed, &mut token) }.map_err(|e| e.to_string())
 }
 
 /// A tela do operador está viva: deu sinal há pouco, ainda não começou a dar ou

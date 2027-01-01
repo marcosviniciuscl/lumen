@@ -33,10 +33,11 @@ Check "instala sem perguntas (código $($p.ExitCode))" ($p.ExitCode -eq 0)
 foreach ($f in "lumen-desktop.exe", "lumen-launcher.exe", "uninstall.exe", "libmpv-2.dll", "ffmpeg.exe", "cloudflared.exe", "electron\electron.exe", "electron\resources\app\main.js", "poppler\pdftoppm.exe") {
   Check "tem $f" (Test-Path "$dir\$f")
 }
-& "$dir\ffmpeg.exe" -hide_banner -version | Select-Object -First 1
-Check "o ffmpeg abre" ($LASTEXITCODE -eq 0)
-& cmd /c "`"$dir\poppler\pdftoppm.exe`" -v 2>&1" | Select-Object -First 1
-Check "o leitor de PDF abre" ($LASTEXITCODE -eq 0)
+# Guarda tudo antes de olhar: o "Select-Object -First" mata o programa no meio e estraga o código de saída.
+$ff = & "$dir\ffmpeg.exe" -hide_banner -version
+Check "o ffmpeg abre: $($ff[0])" ($LASTEXITCODE -eq 0)
+$pdf = & cmd /c "`"$dir\poppler\pdftoppm.exe`" -v 2>&1"
+Check "o leitor de PDF abre: $($pdf[0])" ("$pdf" -match "version")
 
 Start-Process "$dir\lumen-desktop.exe"
 Check "abre pelo launcher" (Wait-For 60 { (App) -and (Get-Process lumen-launcher -ErrorAction SilentlyContinue) -and (Opened) -ge 1 })
