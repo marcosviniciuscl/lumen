@@ -13,6 +13,7 @@ pub mod db;
 pub mod engine;
 pub mod interactive;
 pub mod media;
+pub mod mixer;
 pub mod model;
 pub mod pairing;
 pub mod perf;

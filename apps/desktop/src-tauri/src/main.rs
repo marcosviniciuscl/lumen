@@ -295,12 +295,13 @@ async fn set_general(app: AppHandle, settings: GeneralSettings) -> CmdResult<()>
     config::apply_log(&settings);
     config::set_interface(settings.network.interface.clone());
     awake::apply(&app, &settings);
-    sound::set_device(&app, settings.audio_device.clone());
-    sound::set_quiz(&app, settings.quiz_sound, settings.quiz_volume);
-    sound::set_fade(&app, settings.sound_fade_ms);
-    preview::devices_changed(&app, &settings);
-    if before.audio_device != settings.audio_device {
+    sound::settings_changed(&app, &settings);
+    preview::settings_changed(&app, &settings);
+    if before.audio_device != settings.audio_device && !sound::browser_routed(&app) {
         browser::audio_changed(&app);
+    }
+    if before.sound != settings.sound {
+        browser::mix_changed(&app);
     }
     app.emit("general", &settings).map_err(err)?;
     settings_changed(&app);
@@ -996,6 +997,7 @@ fn main() {
             tray::tray_visible,
             sound::sound_info,
             sound::sound_test,
+            sound::sound_levels,
             debug::ui_log,
             debug::bug_report,
             debug::open_reports_folder,

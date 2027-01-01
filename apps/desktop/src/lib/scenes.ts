@@ -105,7 +105,9 @@ export type Rule = { on: Trigger; output: string; enter: string | null; leave: L
 export type Held = { scene: string; base: string };
 /** Jeito antigo (até a 0.2.5): o núcleo transforma em regra. */
 export type Auto = { on: Trigger; output: string };
-export type SceneDef = { id: string; name: string; layers: Layer[]; auto: Auto[]; template: string | null };
+/** O que acontece com a música enquanto a cena está no ar. */
+export type SceneSound = "keep" | "duck" | "mute";
+export type SceneDef = { id: string; name: string; layers: Layer[]; auto: Auto[]; template: string | null; sound?: SceneSound };
 /** `on`: "Usar cenas". Desligado, os telões mostram só o que é projetado. */
 export type SceneSet = { on: boolean; rules: Rule[]; scenes: SceneDef[]; slots: (string | null)[]; speaker: string };
 export type Bus = { output: string; program: string; preview: string; transition_ms: number; last_ms: number; held?: Held };

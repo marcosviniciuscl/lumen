@@ -226,6 +226,28 @@ pub struct Auto {
     pub output: String,
 }
 
+/// O que acontece com a música enquanto a cena está no ar.
+#[derive(Debug, Clone, Copy, PartialEq, Eq, Default, Serialize, Deserialize)]
+#[serde(rename_all = "snake_case")]
+pub enum SceneSound {
+    #[default]
+    Keep,
+    /// Abaixa a música (para alguém falar por cima).
+    Duck,
+    Mute,
+}
+
+impl SceneSound {
+    /// Quanto sobra do volume da música, de 0 a 1.
+    pub fn music(self) -> f32 {
+        match self {
+            SceneSound::Keep => 1.0,
+            SceneSound::Duck => 0.45,
+            SceneSound::Mute => 0.0,
+        }
+    }
+}
+
 #[derive(Debug, Clone, PartialEq, Serialize, Deserialize)]
 pub struct SceneDef {
     pub id: String,
@@ -236,6 +258,8 @@ pub struct SceneDef {
     /// Veio dos modelos do Lumen (dá para restaurar).
     #[serde(default)]
     pub template: Option<String>,
+    #[serde(default)]
+    pub sound: SceneSound,
 }
 
 /// Configuração das cenas (fica salva).
@@ -319,6 +343,7 @@ pub fn templates() -> Vec<SceneDef> {
         layers,
         auto: vec![],
         template: Some(id.into()),
+        sound: SceneSound::Keep,
     };
     vec![
         def("projecao", "Só projeção", vec![layer("projecao", LayerKind::Projection, 0.0, 0.0, 100.0, 100.0)]),
@@ -470,8 +495,17 @@ impl SceneSet {
     pub fn restore(&mut self, id: &str) -> bool {
         let Some(cur) = self.scenes.iter_mut().find(|s| s.id == id) else { return false };
         let Some(t) = cur.template.clone().and_then(|t| templates().into_iter().find(|x| x.id == t)) else { return false };
-        *cur = SceneDef { id: cur.id.clone(), ..t };
+        *cur = SceneDef { id: cur.id.clone(), sound: cur.sound, ..t };
         true
+    }
+
+    /// O som da cena `program` (a primeira, antes de qualquer troca; `Keep` com as cenas desligadas).
+    pub fn sound_of(&self, program: Option<&str>) -> SceneSound {
+        let scene = match program {
+            Some(id) => self.get(id),
+            None => self.scenes.first(),
+        };
+        scene.filter(|_| self.on).map_or(SceneSound::Keep, |s| s.sound)
     }
 
     /// Câmera que uma camada mostra: a fonte fixa ou a da vaga.
@@ -577,7 +611,7 @@ mod tests {
         assert_eq!(back.name, "Pastor");
         assert_eq!(set.rules.len(), 1, "restaurar mantém as automações");
 
-        let bad = SceneDef { id: "x".into(), name: " ".into(), layers: vec![], auto: vec![], template: None };
+        let bad = SceneDef { id: "x".into(), name: " ".into(), layers: vec![], auto: vec![], template: None, sound: SceneSound::Keep };
         assert!(set.save(bad).is_err());
     }
 
@@ -600,7 +634,7 @@ mod tests {
         let l: Layer = serde_json::from_value(serde_json::json!({"id":"foto","type":"photo","file":"a.jpg","x":0,"y":0,"w":100,"h":100})).unwrap();
         assert_eq!(l.kind, LayerKind::Photo { file: "a.jpg".into(), zoom: 100, pan_x: 50.0, pan_y: 50.0, turn: 0, dark: 0 });
         let mut set = SceneSet::default();
-        let scene = |kind| SceneDef { id: "s".into(), name: "S".into(), layers: vec![layer("foto", kind, 0.0, 0.0, 100.0, 100.0)], auto: vec![], template: None };
+        let scene = |kind| SceneDef { id: "s".into(), name: "S".into(), layers: vec![layer("foto", kind, 0.0, 0.0, 100.0, 100.0)], auto: vec![], template: None, sound: SceneSound::Keep };
         set.save(scene(LayerKind::Photo { file: "a.jpg".into(), zoom: 9000, pan_x: -5.0, pan_y: 300.0, turn: 5, dark: 100 })).unwrap();
         assert_eq!(set.get("s").unwrap().layers[0].kind, LayerKind::Photo { file: "a.jpg".into(), zoom: 400, pan_x: 0.0, pan_y: 100.0, turn: 1, dark: 95 });
         assert_eq!(set.photos().collect::<Vec<_>>(), ["a.jpg"]);

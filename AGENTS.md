@@ -506,7 +506,7 @@ scripts/versao.sh       Muda a versão em todos os arquivos (`correcao`, `novida
     (o `browser/` vai dentro dele, em `resources/app`; no desenvolvimento o Tauri copia os dois para
     `target/debug`) só enquanto há página ligada. Conversa por TCP local (4 bytes de tamanho, 1 de
     tipo: 1 = JSON, 2 = quadro BGRA com largura e altura). Páginas (nome, endereço, volume, mudo) na configuração
-    `browser_sources`; no Linux o som vai pelo `PULSE_SINK` do aparelho escolhido. Som como no OBS:
+    `browser_sources`; no Linux o som vai pela saída própria (`route.rs`, tela de Som). Som como no OBS:
     `start` acompanha o estado e a página fora do ar fica muda. O volume entra pela
     `browser/preload.js` (em todos os quadros da página, qualquer site): multiplica o volume de cada
     `<video>`/`<audio>`; o mudo é o do Electron;
@@ -533,8 +533,23 @@ scripts/versao.sh       Muda a versão em todos os arquivos (`correcao`, `novida
     **Começo suave** (`general.sound_fade_ms`): `Playback::level_at` calcula o volume pela posição,
     sem guardar nada; vale aqui e no telão nativo. **Volume próprio** de uma mídia
     (`MediaItem.volume` → `MediaRef.volume`): entra no lugar do volume do controle ao ir ao ar.
-    Liga e volume em `general.quiz_sound`/`quiz_volume` (`sound::set_quiz`). Sem libmpv, toca o
-    `QuizSound.svelte` da interface;
+    Liga e volume em `general.quiz_sound`/`quiz_volume` (`sound::settings_changed`). Sem libmpv, toca o
+    `QuizSound.svelte` da interface.
+    **Tela de Som** (`SoundView.svelte`; regras em `lumen-core/mixer.rs`, espelho em `mixer.ts`):
+    saídas (`general.sound.outs`; o aparelho da igreja continua em `audio_device` e o do técnico em
+    `tech_device`) e para onde vai cada canal (`sound.routes`). Cada canal tem um som principal, na
+    saída da igreja (volume 0 se ela não estiver marcada: é ele que mede), e um player por saída a
+    mais (`Strip::extra`), que segue o principal mudando a velocidade em até 2% (`Track::chase`;
+    o ponto vem do `Lead`: `SCREEN` para o vídeo no telão nativo). Arquivo que repete: passe a
+    duração, senão a saída pula a cada volta. Aparelho desligado, repetido ou igual ao da igreja não
+    abre player (`extra_plays`). **Medidor:** filtro `astats` da libmpv, lido só com alguma tela
+    olhando (`meter::watched`, comando `sound_levels`, `levels.svelte.ts`, `Meter.svelte`).
+    **Som na cena** (`SceneDef.sound`): a cena no ar do telão principal abaixa ou cala a música;
+  - **som do navegador** (`lumen_render::route`, Linux): o Electron toca numa saída de mentira do
+    PipeWire (`lumen_navegador`), e um `pw-loopback` leva a cada saída marcada. Quem abre é a thread
+    "som" (`sound::browser_sink`), porque os processos morrem junto com a thread que os criou. Sem
+    as ferramentas do PipeWire, ou com a saída da igreja direto no ALSA, volta ao jeito antigo
+    (`PULSE_SINK` do aparelho da igreja);
   - `preview.rs`: **Visualizar** da Mídia: um player da libmpv que mostra só na janela
     (`MediaPreview.svelte` busca os quadros com `preview_frame`) e toca só na **saída do técnico**
     (`general.tech_device`). Na dúvida, mudo (`ear`): sem saída escolhida, desligada ou igual à da

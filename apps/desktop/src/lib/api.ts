@@ -1,5 +1,6 @@
 // Tipos espelhados do núcleo em Rust (crates/lumen-core/src/model.rs) e
 // funções para chamar os comandos do Tauri.
+import type { SoundSettings } from "./mixer";
 import { invoke as tauriInvoke } from "@tauri-apps/api/core";
 import { debugOn, dlog } from "./debug";
 import { listen } from "@tauri-apps/api/event";
@@ -69,6 +70,8 @@ export type GeneralSettings = {
   audio_device: string | null;
   /** Saída do técnico: o som do Visualizar; null = sem som. */
   tech_device: string | null;
+  /** Saídas a mais, para onde vai cada som e os volumes (tela de Som, `mixer.ts`). */
+  sound: SoundSettings;
   /** Começo suave do vídeo e da música, em ms (0 = na hora). */
   sound_fade_ms: number;
   /** Quiz pelo celular pela internet (link público ao começar). Desligado = só a rede local. */
@@ -568,7 +571,10 @@ export const api = {
   openReportsFolder: () => invoke<void>("open_reports_folder"),
   /** Saída de som: se o programa toca o som (libmpv) e os aparelhos. */
   soundInfo: () => invoke<{ available: boolean; devices: AudioDevice[] }>("sound_info"),
-  soundTest: () => invoke<void>("sound_test"),
+  /** Bipe numa saída da tela de Som (sem `out`, na da igreja). */
+  soundTest: (out?: string) => invoke<void>("sound_test", { out: out ?? null }),
+  /** Medidores: vídeo, música, quiz, navegador e Visualizar, de 0 a 1. */
+  soundLevels: () => invoke<number[]>("sound_levels"),
   bibleBooks: () => invoke<[number, string][]>("bible_books"),
   bibleLookup: (reference: string, version: string) => invoke<BibleLookup>("bible_lookup", { reference, version }),
   /** JSON (uma versão: precisa de sigla e nome) ou SQL (todas as versões do arquivo). */

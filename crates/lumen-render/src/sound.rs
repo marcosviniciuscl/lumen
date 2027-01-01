@@ -19,8 +19,119 @@ pub struct AudioDevice {
     pub description: String,
 }
 
-/// Mantém o player no ponto do estado ao vivo: play, pausa, posição e volume.
+/// Saída de mentira onde o navegador embutido toca; de lá o som vai às saídas escolhidas.
+pub const BROWSER_SINK: &str = "lumen_navegador";
+
+/// Os medidores da tela de Som. Quem toca escreve; a interface lê (`levels`).
+pub mod meter {
+    use std::sync::atomic::{AtomicU32, AtomicU64, Ordering::Relaxed};
+    use std::sync::OnceLock;
+    use std::time::Instant;
+
+    pub const VIDEO: usize = 0;
+    pub const MUSIC: usize = 1;
+    pub const QUIZ: usize = 2;
+    pub const BROWSER: usize = 3;
+    pub const PREVIEW: usize = 4;
+    const N: usize = 5;
+
+    static LEVEL: [AtomicU32; N] = [const { AtomicU32::new(0) }; N];
+    static AT: [AtomicU64; N] = [const { AtomicU64::new(0) }; N];
+    static WATCHED: AtomicU64 = AtomicU64::new(0);
+
+    /// ms desde o começo do programa (nunca 0).
+    fn now() -> u64 {
+        static T0: OnceLock<Instant> = OnceLock::new();
+        T0.get_or_init(Instant::now).elapsed().as_millis() as u64 + 1
+    }
+
+    /// De 0 (silêncio, -60 dB) a 1 (o máximo), já com o volume (em %, na curva da libmpv).
+    pub fn scale(db: f32, volume: f32) -> f32 {
+        if volume <= 0.0 || !db.is_finite() {
+            return 0.0;
+        }
+        ((db + 60.0 * (volume / 100.0).log10() + 60.0) / 60.0).clamp(0.0, 1.0)
+    }
+
+    pub fn put(channel: usize, level: f32) {
+        LEVEL[channel].store(level.to_bits(), Relaxed);
+        AT[channel].store(now(), Relaxed);
+    }
+
+    /// O som de cada canal agora. Quem parou de escrever está em silêncio.
+    pub fn levels() -> [f32; N] {
+        let t = now();
+        WATCHED.store(t, Relaxed);
+        std::array::from_fn(|i| {
+            let at = AT[i].load(Relaxed);
+            if at != 0 && t.saturating_sub(at) < 350 { f32::from_bits(LEVEL[i].load(Relaxed)) } else { 0.0 }
+        })
+    }
+
+    /// Alguém está olhando os medidores?
+    pub fn watched() -> bool {
+        let w = WATCHED.load(Relaxed);
+        w != 0 && now().saturating_sub(w) < 1500
+    }
+}
+
+/// Onde o som principal de um canal está, para as outras saídas andarem junto com ele.
 #[derive(Debug, Default)]
+pub struct Lead(std::sync::Mutex<Option<(f64, Instant)>>);
+
+/// O som do vídeo, quando quem toca é o telão.
+pub static SCREEN: Lead = Lead::new();
+
+impl Lead {
+    pub const fn new() -> Self {
+        Self(std::sync::Mutex::new(None))
+    }
+
+    fn set(&self, at: Option<(f64, Instant)>) {
+        if let Ok(mut l) = self.0.lock() {
+            *l = at;
+        }
+    }
+
+    /// Ponto do arquivo (s) agora. `None`: ninguém tocou nos últimos 2 s.
+    pub fn now(&self) -> Option<f64> {
+        let (pos, t) = (*self.0.lock().ok()?)?;
+        let ago = t.elapsed().as_secs_f64();
+        (ago < 2.0).then_some(pos + ago)
+    }
+}
+
+/// Como uma saída a mais alcança a principal.
+#[derive(Debug, PartialEq)]
+enum Catch {
+    /// Velocidade do som: de 0,98 a 1,02, sem ninguém notar.
+    Speed(f64),
+    Jump,
+}
+
+/// A diferença entre os dois pontos. Num arquivo que repete (`lap`: a duração), o fim e o começo são
+/// vizinhos: sem isso, a cada volta a saída pulava à toa.
+fn gap(want: f64, here: f64, lap: Option<f64>) -> f64 {
+    let d = want - here;
+    match lap.filter(|l| *l > 0.0) {
+        Some(l) => (d + l / 2.0).rem_euclid(l) - l / 2.0,
+        None => d,
+    }
+}
+
+/// `behind`: quantos segundos a saída está atrás da principal (negativo = na frente).
+fn catch_up(behind: f64) -> Catch {
+    if behind.abs() > 0.4 {
+        Catch::Jump
+    } else if behind.abs() < 0.012 {
+        Catch::Speed(1.0)
+    } else {
+        Catch::Speed(1.0 + (behind * 0.25).clamp(-0.02, 0.02))
+    }
+}
+
+/// Mantém o player no ponto do estado ao vivo: play, pausa, posição e volume.
+#[derive(Debug)]
 pub struct Follow {
     key: Option<(bool, u64, u64)>,
     last: Option<Instant>,
@@ -30,6 +141,19 @@ pub struct Follow {
     healed: Option<Instant>,
     /// Começo suave (ms): `Playback::level_at`.
     pub fade_ms: u64,
+    /// Volume da saída (0 a 1), por cima do volume do canal. 0 = mudo.
+    pub gain: f32,
+    /// Quanto a cena no ar deixa deste som (0 a 1). Entra no medidor; o `gain` não.
+    pub scene: f32,
+    /// Som principal do canal: escreve o medidor e onde está.
+    pub main: Option<(usize, &'static Lead)>,
+    asked: Option<Instant>,
+}
+
+impl Default for Follow {
+    fn default() -> Self {
+        Self { key: None, last: None, last_pos: None, healed: None, fade_ms: 0, gain: 1.0, scene: 1.0, main: None, asked: None }
+    }
 }
 
 impl Follow {
@@ -41,7 +165,11 @@ impl Follow {
 
     pub fn apply(&mut self, player: &mut Player, pb: &Playback, looped: bool, duration_ms: u64, audible: bool, now_ms: u64) {
         let key = (pb.playing, pb.position_ms, pb.at_ms);
-        player.set_volume(pb.level_at(now_ms, self.fade_ms), !audible || pb.muted);
+        let level = pb.level_at(now_ms, self.fade_ms);
+        let gain = self.gain * self.scene;
+        let audible = audible && gain > 0.0;
+        player.set_volume((level as f32 * gain).round() as u8, !audible || pb.muted);
+        self.tell(player, pb, level);
         let changed = self.key != Some(key);
         // Tocando, só corrige deriva grande (cada salto engasga o vídeo e o som).
         let check = pb.playing && self.last.is_none_or(|t| t.elapsed() > Duration::from_secs(5));
@@ -70,6 +198,23 @@ impl Follow {
             let should_play = pb.playing && target_ms(pb, looped, duration_ms, now_ms).is_some();
             heal(player, should_play, audible && !pb.muted);
         }
+    }
+
+    /// Conta aos medidores e às outras saídas o que toca aqui.
+    fn tell(&mut self, player: &mut Player, pb: &Playback, level: u8) {
+        let Some((channel, lead)) = self.main else { return };
+        let playing = pb.playing && player.flag("eof-reached") != Some(true);
+        lead.set(player.sound_at().filter(|_| playing));
+        if !playing {
+            return;
+        }
+        let every = if meter::watched() { 60 } else { 250 };
+        if self.asked.is_none_or(|t| t.elapsed() > Duration::from_millis(every)) {
+            self.asked = Some(Instant::now());
+            player.ask_sound();
+        }
+        let level = if pb.muted { 0.0 } else { level as f32 * self.scene };
+        meter::put(channel, player.peak_db().map_or(0.0, |db| meter::scale(db, level)));
     }
 }
 
@@ -154,12 +299,15 @@ pub struct Track {
     player: Player,
     file: String,
     follow: Follow,
+    /// Última conferência com a saída principal e o último pulo (`chase`).
+    chased: Option<Instant>,
+    jumped: Option<Instant>,
 }
 
 impl Track {
     pub fn new(api: Arc<Api>, device: Option<&str>) -> Result<Self> {
         let opts = PlayerOptions { audio: true, hwdec: false, video: false, device: device.map(str::to_string) };
-        Ok(Self { player: Player::new(api, &opts)?, file: String::new(), follow: Follow::default() })
+        Ok(Self { player: Player::new(api, &opts)?, file: String::new(), follow: Follow::default(), chased: None, jumped: None })
     }
 
     /// Toca `path` acompanhando `pb` (chame de novo a cada estado ou de tempos em tempos).
@@ -173,6 +321,52 @@ impl Track {
         }
         self.player.drain_events();
         self.follow.apply(&mut self.player, pb, looped, duration_ms, true, now_ms);
+    }
+
+    /// Este é o som principal do canal: mede e serve de guia às outras saídas.
+    pub fn lead(&mut self, channel: usize, lead: &'static Lead) {
+        self.follow.main = Some((channel, lead));
+    }
+
+    /// Volume da saída, de 0 a 1 (0 = mudo).
+    pub fn set_gain(&mut self, gain: f32) {
+        self.follow.gain = gain;
+    }
+
+    /// Quanto a cena no ar deixa deste som, de 0 a 1.
+    pub fn set_scene(&mut self, k: f32) {
+        self.follow.scene = k;
+    }
+
+    /// Anda junto com a saída principal, mudando a velocidade bem pouco. Chame depois do `follow`.
+    /// Sem isso, cada aparelho toca no relógio dele, e quem ouve os dois escuta um eco.
+    pub fn chase(&mut self, lead: &Lead, playing: bool, lap: Option<f64>) {
+        if !playing || self.chased.is_some_and(|t| t.elapsed() < Duration::from_millis(200)) {
+            return;
+        }
+        self.chased = Some(Instant::now());
+        // A velocidade muda o tom junto (sem isso, a libmpv estica o som e ele treme).
+        self.player.set("audio-pitch-correction", "no");
+        if let (Some(want), Some((pos, t))) = (lead.now(), self.player.sound_at()) {
+            let behind = gap(want, pos + t.elapsed().as_secs_f64(), lap);
+            match catch_up(behind) {
+                Catch::Speed(s) => self.player.set("speed", &format!("{s:.4}")),
+                // Depois de pular, dá tempo de o som sair antes de conferir de novo.
+                Catch::Jump if self.jumped.is_none_or(|t| t.elapsed() > Duration::from_secs(2)) => {
+                    self.jumped = Some(Instant::now());
+                    self.player.set("speed", "1");
+                    let to = lap.filter(|l| *l > 0.0).map_or(want, |l| want.rem_euclid(l));
+                    self.player.seek_ms((to.max(0.0) * 1000.0) as u64);
+                }
+                Catch::Jump => {}
+            }
+        }
+        self.player.ask_sound();
+    }
+
+    /// Ponto do arquivo (s) que se ouve agora aqui.
+    pub fn heard(&self) -> Option<f64> {
+        self.player.sound_at().map(|(p, t)| p + t.elapsed().as_secs_f64())
     }
 
     /// Começo suave, em ms (0 = na hora).
@@ -243,10 +437,20 @@ impl Effects {
         heal(p, false, volume > 0);
     }
 
-    /// Esvazia os avisos da libmpv (chame de tempos em tempos).
-    pub fn drain(&mut self) {
+    /// Esvazia os avisos da libmpv (chame de tempos em tempos). `meter`: volume dos efeitos, na
+    /// saída que mede.
+    pub fn drain(&mut self, meter: Option<u8>) {
+        let mut peak = None;
         for p in &mut self.players {
             p.drain_events();
+            if let Some(volume) = meter.filter(|_| meter::watched() && p.get_flag("eof-reached") == Some(false) && p.get_flag("pause") == Some(false)) {
+                p.ask_sound();
+                let now = p.peak_db().map_or(0.0, |db| meter::scale(db, volume as f32));
+                peak = Some(now.max(peak.unwrap_or(0.0)));
+            }
+        }
+        if let Some(l) = peak {
+            meter::put(meter::QUIZ, l);
         }
     }
 
@@ -258,8 +462,9 @@ impl Effects {
 }
 
 /// Bipe curto no aparelho escolhido (botão "Testar o som"). Espera terminar.
-pub fn test_tone(api: Arc<Api>, device: Option<&str>) -> Result<()> {
+pub fn test_tone(api: Arc<Api>, device: Option<&str>, volume: u8) -> Result<()> {
     let mut t = Track::new(api, device)?;
+    t.player.set_volume(volume, false);
     t.player.load("av://lavfi:sine=frequency=660:duration=0.7", false)?;
     for _ in 0..12 {
         std::thread::sleep(Duration::from_millis(100));
@@ -286,9 +491,30 @@ mod tests {
         std::thread::sleep(Duration::from_millis(500));
         for i in 0..12 {
             fx.play(i % 2, 100);
-            fx.drain();
+            fx.drain(None);
             std::thread::sleep(Duration::from_millis(1000));
         }
+    }
+
+    #[test]
+    fn meter_follows_the_volume() {
+        assert_eq!(meter::scale(0.0, 100.0), 1.0);
+        assert_eq!(meter::scale(-30.0, 100.0), 0.5);
+        assert!((meter::scale(0.0, 50.0) - 0.7).abs() < 0.01, "metade do volume tira uns 18 dB");
+        assert_eq!(meter::scale(f32::NEG_INFINITY, 100.0), 0.0);
+        assert_eq!(meter::scale(0.0, 0.0), 0.0);
+    }
+
+    #[test]
+    fn other_outputs_catch_up_gently() {
+        assert_eq!(catch_up(0.005), Catch::Speed(1.0));
+        assert_eq!(catch_up(0.2), Catch::Speed(1.02));
+        assert!(matches!(catch_up(-0.04), Catch::Speed(s) if s < 1.0 && s > 0.98));
+        assert_eq!(catch_up(-3.0), Catch::Jump);
+        // Um já voltou ao começo e o outro ainda está no fim: 50 ms, não 10 s.
+        assert!((gap(0.02, 9.97, Some(10.0)) - 0.05).abs() < 1e-9);
+        assert!((gap(10.03, 0.01, Some(10.0)) - 0.02).abs() < 1e-9);
+        assert_eq!(gap(8.0, 2.0, None), 6.0);
     }
 
     #[test]

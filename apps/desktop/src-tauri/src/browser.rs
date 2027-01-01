@@ -222,6 +222,11 @@ impl Sidecar {
 /// (`pulse/<nome>` ou `pipewire/<nome>` da libmpv) ou do ALSA.
 #[cfg(target_os = "linux")]
 fn sound_env(app: &AppHandle, cmd: &mut Command) {
+    // Pela saída própria, o som chega a todas as saídas marcadas na tela de Som.
+    if crate::sound::browser_sink(app) {
+        cmd.env("PULSE_SINK", lumen_render::sound::BROWSER_SINK);
+        return;
+    }
     let st = app.state::<AppState>();
     let dev = crate::load_general(&st.engine.db()).audio_device.unwrap_or_default();
     if let Some(sink) = dev.strip_prefix("pulse/").or_else(|| dev.strip_prefix("pipewire/")) {
@@ -500,11 +505,32 @@ fn close_page(app: &AppHandle, id: &str) {
 
 fn open_msg(app: &AppHandle, d: &BrowserDef, air: bool) -> Value {
     let (w, h, fps) = frame_opts(app);
-    json!({ "op": "open", "id": d.id, "url": d.url, "w": w, "h": h, "fps": fps, "volume": d.volume as f64 / 100.0, "muted": d.muted || !air })
+    let (volume, muted) = page_sound(app, d, air);
+    json!({ "op": "open", "id": d.id, "url": d.url, "w": w, "h": h, "fps": fps, "volume": volume, "muted": muted })
 }
 
-fn audio_msg(d: &BrowserDef, air: bool) -> Value {
-    json!({ "op": "audio", "id": d.id, "volume": d.volume as f64 / 100.0, "muted": d.muted || !air })
+fn audio_msg(app: &AppHandle, d: &BrowserDef, air: bool) -> Value {
+    let (volume, muted) = page_sound(app, d, air);
+    json!({ "op": "audio", "id": d.id, "volume": volume, "muted": muted })
+}
+
+/// O volume (0 a 1) e o mudo da página, com os do canal Navegador da tela de Som.
+fn page_sound(app: &AppHandle, d: &BrowserDef, air: bool) -> (f64, bool) {
+    let s = crate::load_general(&app.state::<AppState>().engine.db()).sound;
+    (d.volume as f64 * s.browser_volume.min(100) as f64 / 10_000.0, d.muted || s.browser_muted || !air)
+}
+
+/// O canal Navegador da tela de Som mudou.
+pub fn mix_changed(app: &AppHandle) {
+    let defs = defs(app);
+    if let Ok(inner) = app.state::<Browsers>().0.lock() {
+        let Some(sc) = &inner.sidecar else { return };
+        for (id, p) in &inner.pages {
+            if let Some(d) = defs.iter().find(|d| &d.id == id) {
+                sc.send(audio_msg(app, d, p.air));
+            }
+        }
+    }
 }
 
 /// Câmeras no ar agora (as das cenas no ar e a do telão).
@@ -550,7 +576,7 @@ fn follow_air(app: &AppHandle, s: &lumen_core::model::LiveState) {
             changed = true;
             if let Some(d) = defs.iter().find(|d| &d.id == id) {
                 tracing::debug!(target: "lumen::navegador", "“{}” {} do ar", d.name, if now { "entrou" } else { "saiu" });
-                msgs.push(audio_msg(d, now));
+                msgs.push(audio_msg(app, d, now));
             }
         }
         if let Some(sc) = &inner.sidecar {
@@ -676,7 +702,7 @@ pub fn browser_audio(app: AppHandle, id: String, volume: Option<u8>, muted: Opti
     save_defs(&app, &all)?;
     let air = app.state::<Browsers>().0.lock().ok().and_then(|i| i.pages.get(&id).map(|p| p.air));
     if let Some(air) = air {
-        let _ = send(&app, audio_msg(&d, air));
+        let _ = send(&app, audio_msg(&app, &d, air));
     }
     emit(&app);
     Ok(())

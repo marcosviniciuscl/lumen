@@ -2,6 +2,18 @@
 
 Leia antes o `AGENTS.md` (regras, estrutura, comandos).
 
+## Etapa 2 do som: tela de Som (01/01/2027)
+
+- **Saídas** à vontade, com aparelho, volume, medidor e teste; **canais** (vídeo, música, quiz,
+  navegador, Visualizar) com volume, mudo, medidor e as saídas de cada um.
+- **Cenas:** medidor na cena no ar e a escolha de abaixar ou calar a música.
+- **App 0.9.12:** só guarda o som da cena (o 0.9.11 o apaga ao ajustar a cena pelo celular).
+- Testado num PipeWire separado: duas saídas a 3 ms uma da outra, cada uma no seu volume, e o som
+  do navegador nas duas.
+
+Sem prancha no Penpot (desenho aprovado na conversa). Falta conferir com duas placas de verdade:
+eco entre as saídas, tirar e pôr a placa USB com o som tocando, e uma página do navegador.
+
 ## Etapa 1 do som e do dia a dia (01/01/2027)
 
 Lista do usuário depois da virada, aprovada em 4 etapas. Feita a primeira:
@@ -16,10 +28,9 @@ Lista do usuário depois da virada, aprovada em 4 etapas. Feita a primeira:
 Sem prancha no Penpot: Visualizar e "Abertos antes". Falta conferir no programa: a prévia com um
 vídeo de celular em HEVC, o som numa segunda placa, o começo suave na mesa e o app num celular.
 
-**Próximas etapas (mostrar o roteiro e, na 2, o desenho antes de programar):**
+**Próximas etapas (mostrar o roteiro antes de programar):**
 
-2. **Tela de Som:** várias saídas (Igreja, Lado de fora, Técnico), mixer com medidor como no OBS,
-   medidor nas cenas e cena que pode mudar o som.
+2. **Tela de Som:** feita (acima).
 3. **Som do computador inteiro:** o Lumen como saída padrão do Linux (PipeWire), um canal por
    programa; fechou ou caiu, o som volta ao normal. Windows depois.
 4. **Celulares:** projetar sem copiar o arquivo, receber por DLNA e controle web para iPhone.

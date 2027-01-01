@@ -19,6 +19,7 @@
   import { recent } from "../recent.svelte";
   import ScreensView from "./ScreensView.svelte";
   import ScenesView from "./ScenesView.svelte";
+  import SoundView from "./SoundView.svelte";
   import InteractiveView from "./InteractiveView.svelte";
   import PluginsView from "./PluginsView.svelte";
   import QuickSearch from "./QuickSearch.svelte";
@@ -38,7 +39,7 @@
   import { conversions } from "../conversions.svelte";
   import { onMount, untrack } from "svelte";
 
-  type View = "live" | "songs" | "bible" | "media" | "scenes" | "screens" | "interactive" | "plugins" | "settings";
+  type View = "live" | "songs" | "bible" | "media" | "scenes" | "screens" | "interactive" | "sound" | "plugins" | "settings";
   // Apresentações (PowerPoint/PDF) ficam dentro da Mídia, junto de vídeos e áudios.
   type MediaTab = "videos" | "images" | "audios" | "presentations";
   let view = $state<View>("live");
@@ -118,6 +119,7 @@
     { id: "media", icon: "video", label: "Mídia" },
     { id: "scenes", icon: "camera", label: "Cenas" },
     { id: "interactive", icon: "clock", label: "Interativos" },
+    { id: "sound", icon: "volume", label: "Som" },
   ];
 
   function typing(e: KeyboardEvent) {
@@ -264,6 +266,8 @@
     <section class="wide"><ScenesView /></section>
   {:else if view === "interactive"}
     <section class="wide"><InteractiveView /></section>
+  {:else if view === "sound"}
+    <section class="wide"><SoundView /></section>
   {:else if view === "plugins"}
     <section class="wide"><PluginsView /></section>
   {:else if view === "settings"}

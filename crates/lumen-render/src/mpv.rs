@@ -59,6 +59,9 @@ struct EventProperty {
 const EVENT_PROPERTY: c_int = 22;
 /// Resposta de `mpv_get_property_async`.
 const EVENT_GET_REPLY: c_int = 3;
+/// Quem perguntou (0 = o mudo do sistema, `system_mute`).
+const ASK_POSITION: u64 = 1;
+const ASK_PEAK: u64 = 2;
 
 /// O que o desenho precisa saber a cada quadro. A libmpv avisa quando muda (`drain_events`):
 /// perguntar (`get_property`) espera a libmpv, que às vezes espera o quadro que ainda não foi
@@ -74,6 +77,10 @@ const WATCHED: [(&str, c_int); 5] = [
     ("pause", FORMAT_FLAG),
     ("eof-reached", FORMAT_FLAG),
 ];
+
+/// Mede o som antes do volume (tela de Som): o pico de cada meio décimo de segundo, em dB.
+const METER: &str = "@medidor:lavfi=[astats=metadata=1:reset=3:measure_overall=Peak_level:measure_perchannel=none]";
+const METER_KEY: &CStr = c"af-metadata/medidor/by-key/lavfi.astats.Overall.Peak_level";
 
 const FORMAT_STRING: c_int = 1;
 const FORMAT_FLAG: c_int = 3;
@@ -298,6 +305,10 @@ pub struct Player {
     /// Última resposta sobre o mudo do sistema e a pergunta que ainda espera (`system_mute`).
     sys_mute: Option<bool>,
     asked: Option<Instant>,
+    /// Onde o som está e o pico dele (`ask_sound`).
+    heard: Option<(f64, Instant)>,
+    peak: Option<f32>,
+    asked_sound: Option<Instant>,
     loaded: Option<String>,
     /// Últimos valores enviados (a thread de desenho repete a cada quadro;
     /// cada envio acorda a libmpv).
@@ -316,7 +327,7 @@ impl Player {
             if handle.is_null() {
                 bail!("mpv_create falhou (LC_NUMERIC precisa ser \"C\")");
             }
-            let mut p = Self { api, handle, render: ptr::null_mut(), buf: vec![], frame_w: 0, frame_h: 0, stride: 0, seen: [None; WATCHED.len()], sys_mute: None, asked: None, loaded: None, props: Default::default() };
+            let mut p = Self { api, handle, render: ptr::null_mut(), buf: vec![], frame_w: 0, frame_h: 0, stride: 0, seen: [None; WATCHED.len()], sys_mute: None, asked: None, heard: None, peak: None, asked_sound: None, loaded: None, props: Default::default() };
             let hw = if opts.hwdec { "auto-copy-safe" } else { "no" };
             let device = opts.device.clone().unwrap_or_else(|| "auto".into());
             for (k, v) in [
@@ -336,6 +347,7 @@ impl Player {
                 ("audio-display", "no"),
                 ("sub-auto", "no"),
                 ("image-display-duration", "inf"),
+                ("af", METER),
                 ("audio", if opts.audio { "auto" } else { "no" }),
                 // Conversão de cor no processador (API "sw"): o caminho rápido do swscale, que
                 // só vale para os planos separados (a placa entrega NV12). Num projetor não muda
@@ -494,7 +506,8 @@ impl Player {
     pub fn audio_devices(&self) -> Vec<crate::sound::AudioDevice> {
         let list = self.get_string("audio-device-list").unwrap_or_default();
         let mut v: Vec<crate::sound::AudioDevice> = serde_json::from_str(&list).unwrap_or_default();
-        v.retain(|d| d.name != "auto");
+        // A saída do navegador é do próprio Lumen (`route.rs`).
+        v.retain(|d| d.name != "auto" && !d.name.contains(crate::sound::BROWSER_SINK));
         v
     }
 
@@ -527,6 +540,26 @@ impl Player {
                 // Os que importam para achar problema (ids da client.h da libmpv).
                 match (*e).event_id {
                     EVENT_PROPERTY => self.watch_event(&*e),
+                    EVENT_GET_REPLY if (*e).reply_userdata == ASK_POSITION => {
+                        // SAFETY: nesta resposta `data` aponta para um mpv_event_property (número).
+                        self.heard = match ((*e).data as *const EventProperty).as_ref() {
+                            Some(p) if (*e).error >= 0 && p.format == FORMAT_DOUBLE && !p.data.is_null() => {
+                                self.asked_sound.map(|t| (*(p.data as *const c_double), t))
+                            }
+                            _ => None,
+                        };
+                    }
+                    EVENT_GET_REPLY if (*e).reply_userdata == ASK_PEAK => {
+                        self.asked_sound = None;
+                        // SAFETY: nesta resposta `data` aponta para um mpv_event_property (texto: char**).
+                        self.peak = match ((*e).data as *const EventProperty).as_ref() {
+                            Some(p) if (*e).error >= 0 && p.format == FORMAT_STRING && !p.data.is_null() => {
+                                let text = *(p.data as *const *const c_char);
+                                (!text.is_null()).then(|| CStr::from_ptr(text).to_string_lossy().trim().parse().ok()).flatten()
+                            }
+                            _ => None,
+                        };
+                    }
                     EVENT_GET_REPLY => {
                         self.asked = None;
                         // SAFETY: nesta resposta `data` aponta para um mpv_event_property (sim/não).
@@ -664,6 +697,30 @@ impl Player {
             unsafe { (self.api.get_async)(self.handle, 0, c"ao-mute".as_ptr(), FORMAT_FLAG) };
         }
         seen
+    }
+
+    /// Pergunta onde o som está e o pico dele, sem esperar (o telão pararia). As respostas chegam
+    /// no `drain_events`: `sound_at` e `peak_db`.
+    pub fn ask_sound(&mut self) {
+        if self.asked_sound.is_some_and(|t| t.elapsed() < Duration::from_secs(2)) {
+            return;
+        }
+        self.asked_sound = Some(Instant::now());
+        // SAFETY: nomes válidos durante a chamada (a libmpv os copia).
+        unsafe {
+            (self.api.get_async)(self.handle, ASK_POSITION, c"audio-pts".as_ptr(), FORMAT_DOUBLE);
+            (self.api.get_async)(self.handle, ASK_PEAK, METER_KEY.as_ptr(), FORMAT_STRING);
+        }
+    }
+
+    /// Ponto do arquivo (s) que se ouvia naquele instante.
+    pub fn sound_at(&self) -> Option<(f64, Instant)> {
+        self.heard
+    }
+
+    /// Pico do som do arquivo, em dB (antes do volume).
+    pub fn peak_db(&self) -> Option<f32> {
+        self.peak
     }
 
     /// Tira o mudo que o sistema de som pôs. Vale quantas vezes ele voltar.

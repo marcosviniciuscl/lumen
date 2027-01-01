@@ -654,6 +654,12 @@ export const mock = {
       case "tray_visible": return false;
       case "ui_log": return null;
       case "sound_info": return { available: false, devices: [] };
+      case "sound_levels": {
+        // Demonstração: um som de mentira enquanto algo toca.
+        const on = (p: { playing: boolean; muted: boolean; volume: number }, x: unknown) =>
+          x && p.playing && !p.muted ? Math.max(0, 0.7 + Math.random() * 0.25 + Math.log10(Math.max(1, p.volume) / 100)) : 0;
+        return [on(state.playback, state.live_media?.kind === "video"), on(state.audio_playback, state.live_audio), 0, 0, 0];
+      }
       case "sound_test": throw new Error("O teste de som só existe no programa instalado.");
       case "bug_report":
       case "open_reports_folder":

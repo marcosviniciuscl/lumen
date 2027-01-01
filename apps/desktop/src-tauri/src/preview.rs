@@ -16,6 +16,7 @@ use std::time::{Duration, Instant};
 use lumen_core::settings::GeneralSettings;
 use lumen_core::MediaKind;
 use lumen_render::mpv::{Api, Player, PlayerOptions};
+use lumen_render::sound::meter;
 use serde::{Deserialize, Serialize};
 use tauri::{AppHandle, Emitter, Manager};
 
@@ -56,7 +57,7 @@ fn ear(tech: Option<&str>, church: Option<&str>, default: Option<&str>, found: &
 }
 
 /// Nome da saída padrão do sistema (só no Linux com PipeWire).
-fn default_sink() -> Option<String> {
+pub(crate) fn default_sink() -> Option<String> {
     if !cfg!(target_os = "linux") {
         return None;
     }
@@ -74,7 +75,7 @@ enum Msg {
     Pause,
     Seek(u64),
     Volume(u8),
-    Devices(Option<String>, Option<String>),
+    General(Box<GeneralSettings>),
 }
 
 #[derive(Default)]
@@ -140,6 +141,7 @@ pub fn preview_open(app: AppHandle, id: i64, volume: u8) -> CmdResult<()> {
         video: m.kind == MediaKind::Video,
         hwdec: perf.hw_decode,
         volume,
+        gain: gain(&general),
         tech: general.tech_device,
         church: general.audio_device,
     };
@@ -192,9 +194,15 @@ pub fn preview_close(app: AppHandle) {
     }
 }
 
-/// Trocaram a saída do técnico ou a da igreja nas configurações.
-pub fn devices_changed(app: &AppHandle, g: &GeneralSettings) {
-    app.state::<Preview>().send(Msg::Devices(g.tech_device.clone(), g.audio_device.clone()));
+/// As configurações gerais mudaram (saídas, volumes).
+pub fn settings_changed(app: &AppHandle, g: &GeneralSettings) {
+    app.state::<Preview>().send(Msg::General(Box::new(g.clone())));
+}
+
+/// Volume do canal Visualizar e da saída do técnico (tela de Som), de 0 a 1 cada.
+fn gain(g: &GeneralSettings) -> (f32, f32) {
+    let own = if g.sound.preview_muted { 0 } else { g.sound.preview_volume.min(100) };
+    (own as f32 / 100.0, g.tech_volume() as f32 / 100.0)
 }
 
 struct Job {
@@ -204,6 +212,7 @@ struct Job {
     video: bool,
     hwdec: bool,
     volume: u8,
+    gain: (f32, f32),
     tech: Option<String>,
     church: Option<String>,
 }
@@ -212,7 +221,7 @@ impl Job {
     fn run(mut self, api: Arc<Api>, rx: &Receiver<Msg>, shared: &Mutex<Shared>) -> Result<(), String> {
         // Nasce sem som (`audio: false` não abre saída nenhuma); `listen` liga se puder.
         let mut p = Player::new(api, &PlayerOptions { audio: false, hwdec: self.hwdec, video: self.video, device: self.tech.clone() }).map_err(err)?;
-        p.set_volume(self.volume, false);
+        self.loud(&mut p);
         let mut default = default_sink();
         let mut ear = self.listen(&mut p, default.as_deref(), None);
         p.load(&self.path, false).map_err(err)?;
@@ -221,7 +230,7 @@ impl Job {
         let mut playing = true;
         let (mut stale, mut sent) = (false, Instant::now() - EVERY);
         let (mut told, mut told_at) = (None, Instant::now());
-        let mut looked = Instant::now();
+        let (mut looked, mut asked) = (Instant::now(), Instant::now());
         loop {
             match rx.recv_timeout(Duration::from_millis(10)) {
                 Ok(Msg::Play) => {
@@ -236,11 +245,18 @@ impl Job {
                     p.set_paused(true);
                 }
                 Ok(Msg::Seek(ms)) => p.seek_ms(ms),
-                Ok(Msg::Volume(v)) => p.set_volume(v, false),
-                Ok(Msg::Devices(tech, church)) => {
-                    (self.tech, self.church) = (tech, church);
-                    default = default_sink();
-                    ear = self.listen(&mut p, default.as_deref(), None);
+                Ok(Msg::Volume(v)) => {
+                    self.volume = v;
+                    self.loud(&mut p);
+                }
+                Ok(Msg::General(g)) => {
+                    self.gain = gain(&g);
+                    self.loud(&mut p);
+                    if (&self.tech, &self.church) != (&g.tech_device, &g.audio_device) {
+                        (self.tech, self.church) = (g.tech_device, g.audio_device);
+                        default = default_sink();
+                        ear = self.listen(&mut p, default.as_deref(), None);
+                    }
                 }
                 Err(RecvTimeoutError::Timeout) => {}
                 Err(RecvTimeoutError::Disconnected) => return Ok(()),
@@ -257,6 +273,14 @@ impl Job {
                 }
             } else {
                 p.drain_events();
+            }
+            if meter::watched() && asked.elapsed() > Duration::from_millis(60) {
+                asked = Instant::now();
+                p.ask_sound();
+                let on = playing && ear == Ear::Ok && p.flag("eof-reached") != Some(true);
+                if let Some(db) = p.peak_db().filter(|_| on) {
+                    meter::put(meter::PREVIEW, meter::scale(db, self.volume as f32 * self.gain.0));
+                }
             }
             // Tirou o fone: o sistema levaria o som para a saída padrão.
             if looked.elapsed() > Duration::from_millis(500) {
@@ -277,6 +301,11 @@ impl Job {
                 }
             }
         }
+    }
+
+    fn loud(&self, p: &mut Player) {
+        let v = self.volume as f32 * self.gain.0 * self.gain.1;
+        p.set_volume(v.round() as u8, v <= 0.0);
     }
 
     /// Liga ou desliga o som conforme as saídas de agora.

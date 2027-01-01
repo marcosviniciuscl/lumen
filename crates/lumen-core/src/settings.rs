@@ -67,6 +67,8 @@ pub struct GeneralSettings {
     /// Saída do técnico: por onde sai o som do Visualizar, da Mídia. `None` = mudo (nunca vai
     /// para a caixa de som da igreja).
     pub tech_device: Option<String>,
+    /// Saídas a mais, para onde vai cada som e os volumes (tela de Som, `mixer.rs`).
+    pub sound: crate::mixer::SoundSettings,
     /// Começo suave: em quantos ms o som do vídeo e da música sobe ao começar (0 = na hora).
     pub sound_fade_ms: u16,
     /// Quiz pelo celular pela internet: o link público é criado ao começar o quiz
@@ -241,6 +243,7 @@ impl Default for GeneralSettings {
             countdown_auto_off: true,
             audio_device: None,
             tech_device: None,
+            sound: Default::default(),
             sound_fade_ms: 1500,
             quiz_public: true,
             quiz_sound: true,

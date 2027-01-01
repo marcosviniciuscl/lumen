@@ -6,12 +6,16 @@
   import { live } from "../live.svelte";
   import { browsers } from "../browsers.svelte";
   import { shortUrl } from "../sources";
+  import { levels } from "../levels.svelte";
   import Icon from "./Icon.svelte";
+  import Meter from "./Meter.svelte";
 
   let { onopen }: { onopen?: (id: string) => void } = $props();
 
   const s = $derived(live.state);
   const pages = $derived((browsers.list?.sources ?? []).filter((b) => b.on));
+
+  $effect(() => levels.watch());
 
   // Enquanto arrasta, o valor fica aqui (e vai ao Lumen a cada 120 ms).
   let dragging = $state<Record<string, number>>({});
@@ -80,9 +84,12 @@
       <button class={["icon ghost mx-mute", { on: c.muted }]} title={c.muted ? "Ligar o som" : "Sem som"} aria-label={c.muted ? "Ligar o som" : "Sem som"} onclick={c.mute}>
         <Icon name={c.muted || c.volume === 0 ? "volumeOff" : "volume"} size={16} />
       </button>
+      <div class="mx-vol">
+      <Meter level={c.key === "video" ? levels.video : c.key === "audio" ? levels.music : c.playing ? levels.browser : 0} label={`Medidor: ${c.name}`} />
       <input class="range" type="range" min="0" max="100" value={shown(c)} style:--p={`${shown(c)}%`} aria-label={`Volume: ${c.name}`}
         oninput={(e) => slide(c.key, +e.currentTarget.value, c.setVolume)}
         onchange={(e) => slide(c.key, +e.currentTarget.value, c.setVolume, true)} />
+      </div>
       <span class="pct">{c.muted ? "mudo" : `${shown(c)}%`}</span>
       {#if c.page && onopen}
         <button class="sm ghost" onclick={() => onopen(c.page!.id)}><Icon name="globe" size={13} /> Mexer</button>
@@ -107,6 +114,7 @@
   .air { color: var(--ok); }
   .mx-mute { width: 36px; height: 32px; padding: 0; display: grid; place-items: center; }
   .mx-mute.on { color: var(--live); }
+  .mx-vol { display: flex; flex-direction: column; gap: 8px; min-width: 0; }
   .pct { font-size: 12px; color: var(--mu); text-align: right; font-variant-numeric: tabular-nums; }
   .range {
     -webkit-appearance: none; appearance: none; width: 100%; height: 6px; padding: 0; border: 0; border-radius: 999px; cursor: pointer;

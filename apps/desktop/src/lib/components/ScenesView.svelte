@@ -9,6 +9,8 @@
   import BrowserControl from "./BrowserControl.svelte";
   import AddSource, { ADD_KINDS, type AddKind } from "./AddSource.svelte";
   import AudioMixer from "./AudioMixer.svelte";
+  import Meter from "./Meter.svelte";
+  import { levels } from "../levels.svelte";
   import { screens } from "../screens.svelte";
   import { busOf, layer, slotLabel, usesCamera, type SceneDef } from "../scenes";
   import Icon from "./Icon.svelte";
@@ -197,6 +199,8 @@
   const inScenes = (id: string) => !!s && s.scene_set.scenes.some(usesCam(id));
   const usesProjection = (sc: SceneDef) => sc.layers.some((l) => l.visible && l.type === "projection");
 
+  const sceneLevel = $derived(Math.max(levels.video, levels.music, levels.browser));
+
   function onKey(e: KeyboardEvent) {
     if (editing || tab !== "scenes" || e.ctrlKey || e.metaKey) return;
     const t = e.target as HTMLElement;
@@ -300,6 +304,7 @@
               <Icon name="edit" size={14} />
             </button>
           </div>
+          {#if bus.program === sc.id}<Meter level={sceneLevel} label="Som no ar" />{/if}
           <div class="nm"><span>{sc.name}</span>{#if i < 9}<span class="num">{i + 1}</span>{/if}</div>
         </div>
       {/each}

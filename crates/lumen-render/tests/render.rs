@@ -498,7 +498,7 @@ fn scene_output(g: Arc<Gpu>, layers: Vec<SceneLayer>) -> (Output, LiveState) {
     st.cameras = vec![lumen_core::model::Camera { id: "cel".into(), name: "Celular".into() }];
     st.scene_set.on = true;
     st.scene_set.slots = vec![Some("cel".into()), None, None];
-    st.scene_set.scenes = vec![SceneDef { id: "a".into(), name: "A".into(), layers, auto: vec![], template: None }];
+    st.scene_set.scenes = vec![SceneDef { id: "a".into(), name: "A".into(), layers, auto: vec![], template: None, sound: Default::default() }];
     st.buses = vec![Bus { output: "main".into(), program: "a".into(), preview: "a".into(), transition_ms: 0, last_ms: 0, held: None }];
     (o, st)
 }
@@ -616,6 +616,7 @@ fn scene_switch_and_plain_projection() {
         layers: vec![scene_layer("proj", LayerKind::Projection, 0.0, 0.0, 100.0, 100.0)],
         auto: vec![],
         template: None,
+        sound: Default::default(),
     });
     o.set_state(st.clone());
     let img = o.render_rgba();

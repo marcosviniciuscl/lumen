@@ -79,6 +79,8 @@ pub struct Settings {
     pub audio_device: Option<String>,
     /// Começo suave do som do vídeo, em ms (0 = na hora).
     pub sound_fade_ms: u16,
+    /// Volume do vídeo na saída deste telão (tela de Som), em %. 0 = não sai por ela.
+    pub sound_volume: u8,
     /// Endereço da votação do quiz (QR no telão).
     pub quiz_url: Option<String>,
     /// O link público está sendo criado: a sala de espera mostra "Preparando o link…" no lugar
@@ -110,6 +112,7 @@ impl Default for Settings {
             audible: false,
             audio_device: None,
             sound_fade_ms: 0,
+            sound_volume: 100,
             quiz_url: None,
             quiz_preparing: false,
             dpi: 1.0,
@@ -865,6 +868,8 @@ impl Output {
                     if let Some(vid) = &mut self.video {
                         vid.open(&path.to_string_lossy(), v.looped, crate::sound::start_ms(&pb, v.looped, v.duration_ms, now_ms));
                         vid.follow.fade_ms = self.set.sound_fade_ms as u64;
+                        vid.follow.gain = self.set.sound_volume as f32 / 100.0;
+                        vid.follow.main = self.set.audible.then_some((crate::sound::meter::VIDEO, &crate::sound::SCREEN));
                         vid.sync(&pb, v.looped, v.duration_ms, self.set.audible, now_ms);
                         vid.frame(&gpu, phys);
                         if let Some(t) = &vid.tex {

@@ -1,6 +1,7 @@
 // Padrões das configurações: espelho de crates/lumen-core/src/settings.rs e
 // style.rs. Servem para marcar o que mudou ("alterado do padrão"), para os
 // botões Restaurar e para completar configurações antigas.
+import { defaultSound } from "./mixer";
 import type {
   BackupSettings,
   Controls,
@@ -97,6 +98,7 @@ export const DEFAULT_GENERAL: GeneralSettings = {
   debug_mode: false,
   audio_device: null,
   tech_device: null,
+  sound: defaultSound(),
   sound_fade_ms: 1500,
   quiz_public: true,
   quiz_sound: true,

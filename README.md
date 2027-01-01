@@ -325,6 +325,11 @@ o aviso de licença fica embaixo da tela da Bíblia.
   sempre atrás da letra.
 - **Som:** a música e o som dos vídeos saem mesmo com o telão fechado, pelo aparelho escolhido em
   Configurações › Vídeos e imagens.
+- **Tela de Som:** crie quantas saídas quiser (Igreja, Lado de fora, Técnico…), cada uma com o seu
+  aparelho e volume, e marque por onde sai cada som: vídeo, música, quiz e navegador. Cada saída
+  precisa de um aparelho próprio. Os medidores mostram o que está tocando, e cada cena pode abaixar
+  a música ou deixá-la muda. O Visualizar sai só pelo técnico. O navegador em várias saídas
+  funciona no Linux, com PipeWire.
 - **Músicas:** `[Verso 1]`, `[Coro]`… marcam seções. Uma linha em branco começa um novo slide.
   Blocos com mais de 4 linhas são divididos sozinhos.
 - **Cifras:** escreva os acordes na linha de cima da letra, como nos sites de cifra (dá para colar

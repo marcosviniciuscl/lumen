@@ -183,6 +183,7 @@ fn settings_for(app: &AppHandle, cfg: &OutputConfig) -> Settings {
     drop(db);
     // O link público, se ligado (tunnel.rs); senão o endereço na rede.
     let quiz_url = crate::tunnel::quiz_url(app);
+    let sound_volume = general.church_volume(lumen_core::mixer::Channel::Video);
     Settings {
         cfg: cfg.clone(),
         transitions: perf.transitions,
@@ -198,6 +199,7 @@ fn settings_for(app: &AppHandle, cfg: &OutputConfig) -> Settings {
         media_dir: crate::media::media_dir(app).unwrap_or_default(),
         // Só o telão principal toca o som (senão sairia dobrado).
         audible: cfg.id == "main",
+        sound_volume,
         audio_device: general.audio_device,
         sound_fade_ms: general.sound_fade_ms,
         quiz_url,

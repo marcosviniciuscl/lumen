@@ -7,6 +7,7 @@ pub mod mirror;
 pub mod mpv;
 pub mod output;
 pub mod paint;
+pub mod route;
 pub mod sound;
 pub mod text;
 
@@ -32,4 +33,5 @@ pub fn instance_with(backends: Option<wgpu::Backends>) -> wgpu::Instance {
     desc.flags = wgpu::InstanceFlags::empty().with_env();
     wgpu::Instance::new(desc)
 }
+pub use anyhow;
 pub use wgpu;

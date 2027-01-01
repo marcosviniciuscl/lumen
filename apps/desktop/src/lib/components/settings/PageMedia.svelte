@@ -99,7 +99,7 @@
   <Card title="Som" onrestore={() => { g.audio_device = null; g.tech_device = null; g.sound_fade_ms = DEFAULT_GENERAL.sound_fade_ms; g.quiz_sound = DEFAULT_GENERAL.quiz_sound; g.quiz_volume = DEFAULT_GENERAL.quiz_volume; }}>
     <Row label="Saída de som" changed={!!g.audio_device} stack
       hint={sound.available
-        ? "Por onde saem a música e o som dos vídeos: o alto-falante do computador, o HDMI do telão ou a placa da mesa de som. O som sai mesmo com o telão fechado."
+        ? "Por onde saem a música e o som dos vídeos: o alto-falante do computador, o HDMI do telão ou a placa da mesa de som. O som sai mesmo com o telão fechado. Mais saídas e o mixer ficam na tela Som."
         : inTauri
           ? "Falta a libmpv (vem junto do programa instalado): o som sai pelo padrão do sistema."
           : "Só no programa instalado. Aqui o som sai pelo navegador."}>

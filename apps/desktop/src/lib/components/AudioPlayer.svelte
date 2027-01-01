@@ -4,6 +4,7 @@
   import { live } from "../live.svelte";
   import { untrack } from "svelte";
   import { mediaUrl, playbackKey, syncVideo } from "../media";
+  import { sceneMusic } from "../mixer";
   import { recovery } from "../recovery.svelte";
 
   const a = $derived(live.state?.live_audio ?? null);
@@ -13,7 +14,7 @@
   $effect(() => {
     const au = el;
     if (!au || !p) return;
-    au.volume = p.volume / 100;
+    au.volume = (p.volume / 100) * (live.state ? sceneMusic(live.state) : 1);
     au.muted = p.muted;
   });
   // Só acerta a posição quando chega um comando; tocando, corrige deriva grande.

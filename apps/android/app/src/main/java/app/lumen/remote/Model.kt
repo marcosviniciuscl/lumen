@@ -214,6 +214,8 @@ data class SceneDef(
     val layers: List<SceneLayer> = emptyList(),
     val auto: List<JsonElement> = emptyList(),
     val template: String? = null,
+    /** O que a cena faz com a música; o app só guarda, para não apagar ao ajustar a cena. */
+    val sound: String = "keep",
 )
 
 @Serializable
