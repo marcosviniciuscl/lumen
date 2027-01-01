@@ -1,5 +1,6 @@
 // Módulos do Lumen (prancha 04): partes que a igreja pode ligar e desligar.
 // Desligar só esconde do menu; nada é apagado. Sem as cenas, o telão mostra só o que é projetado.
+import { api } from "./api";
 import { live } from "./live.svelte";
 import { screens } from "./screens.svelte";
 
@@ -22,7 +23,9 @@ export const MODULES: ModuleInfo[] = [
 
 const KEY = "lumen-modules-off";
 
-/** Liga ou desliga "Usar cenas". Ao ligar, se nenhum telão segue as cenas, o principal passa a seguir. */
+/** Liga ou desliga "Usar cenas". Ao ligar, se nenhum telão segue as cenas, o principal passa a seguir,
+ *  e o som do computador passa a sair pelo Lumen (pedido do usuário). Essa chave é à parte, na tela
+ *  Som: desligar as cenas não mexe nela. */
 export async function useScenes(on: boolean) {
   try {
     await screens.init();
@@ -30,6 +33,11 @@ export async function useScenes(on: boolean) {
       await screens.save(screens.list.map((o) => (o.id === "main" ? { ...o, scenes: true } : o)));
     }
     await live.send({ type: "use_scenes", on });
+    const g = live.general;
+    if (on && g && !g.sound.computer && (await api.soundPrograms()).supported) {
+      await live.patchGeneral({ sound: { ...g.sound, computer: true } });
+      live.showInfo("O som do computador agora sai pelo Lumen. Para mudar, abra a tela Som.");
+    }
   } catch (e) {
     live.showError(String(e));
   }

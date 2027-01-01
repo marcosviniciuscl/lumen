@@ -19,6 +19,7 @@
   import { recent } from "../recent.svelte";
   import ScreensView from "./ScreensView.svelte";
   import ScenesView from "./ScenesView.svelte";
+  import SoundAsk from "./SoundAsk.svelte";
   import SoundView from "./SoundView.svelte";
   import InteractiveView from "./InteractiveView.svelte";
   import PluginsView from "./PluginsView.svelte";
@@ -317,6 +318,7 @@
       {/each}
     </div>
   {/if}
+  {#if !wizardOpen && view !== "sound"}<SoundAsk />{/if}
   {#if !wizardOpen}<LiveDock active={view !== "live"} onopen={() => (view = "live")} />{/if}
 </div>
 

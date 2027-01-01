@@ -103,6 +103,18 @@ export function outProblem(o: SoundOut, outs: SoundOut[], devices: AudioDevice[]
   return first.id === CHURCH && o.id === TECH ? "É o aparelho da igreja: fica sem som" : `Mesmo aparelho de “${first.name}”`;
 }
 
+/** Programa que ninguém ajustou ainda e que não sai em lugar nenhum (o técnico não toca). */
+export const newAndSilent = (g: GeneralSettings, name: string, devices: AudioDevice[]) =>
+  !g.sound.programs.some((p) => p.name === name) && !!outProblem(soundOuts(g)[1], soundOuts(g), devices);
+
+/** A cor de cada saída na mesa: igreja roxa, técnico rosa, as outras em rodízio. */
+export function outColor(outs: SoundOut[], id: string): string {
+  if (id === CHURCH) return "var(--pr)";
+  if (id === TECH) return "#f472b6";
+  const more = ["#3ea6ff", "#22c7b8", "#e0a03c", "#9ccc3c"];
+  return more[Math.max(0, outs.findIndex((o) => o.id === id) - 2) % more.length];
+}
+
 /** Medidor depois de mais um volume: 60 dB na escala toda, na curva da libmpv. */
 export const after = (level: number, volume: number) =>
   level > 0 && volume > 0 ? Math.max(0, level + Math.log10(volume / 100)) : 0;

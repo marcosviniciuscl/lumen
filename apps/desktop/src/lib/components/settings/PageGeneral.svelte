@@ -137,7 +137,7 @@
       <input type="checkbox" class="switch" bind:checked={g.show_service} />
     </Row>
     <Row label="Usar cenas" changed={modules.on("scenes")}
-      hint="Monta o telão com câmera, projeção e nome, e mostra a tela Cenas aqui e no celular. Desligado, o telão mostra só o que você projeta.">
+      hint="Monta o telão com câmera, projeção e nome, e mostra a tela Cenas aqui e no celular. Ao ligar, o som do computador também passa a sair pelo Lumen (a chave fica na tela Som). Desligado, o telão mostra só o que você projeta.">
       <input type="checkbox" class="switch" checked={modules.on("scenes")} onchange={(e) => useScenes(e.currentTarget.checked)} />
     </Row>
     <Row label="Barra de status" changed={g.status_bar !== DEFAULT_GENERAL.status_bar}

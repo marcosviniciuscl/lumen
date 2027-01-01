@@ -560,7 +560,8 @@ scripts/versao.sh       Muda a versão em todos os arquivos (`correcao`, `novida
     (`MediaItem.volume` → `MediaRef.volume`): entra no lugar do volume do controle ao ir ao ar.
     Liga e volume em `general.quiz_sound`/`quiz_volume` (`sound::settings_changed`). Sem libmpv, toca o
     `QuizSound.svelte` da interface.
-    **Tela de Som** (`SoundView.svelte`; regras em `lumen-core/mixer.rs`, espelho em `mixer.ts`):
+    **Tela de Som** (`SoundView.svelte`, uma mesa de som: `Fader.svelte` é o volume em pé e `Meter` com
+    `tall` são as luzes; cada saída tem a sua cor, `outColor`; regras em `lumen-core/mixer.rs`, espelho em `mixer.ts`):
     saídas (`general.sound.outs`; o aparelho da igreja continua em `audio_device` e o do técnico em
     `tech_device`) e para onde vai cada canal (`sound.routes`). Cada canal tem um som principal, na
     saída da igreja (volume 0 se ela não estiver marcada: é ele que mede), e um player por saída a
@@ -579,10 +580,12 @@ scripts/versao.sh       Muda a versão em todos os arquivos (`correcao`, `novida
     mesmas regras, por outro caminho (`docs/WINDOWS.md`);
   - `job.rs` (Windows): o que o Lumen abriu fecha junto com ele;
   - **som do computador inteiro** (`lumen_render::computer`, Linux; `general.sound.computer`,
-    desligado por padrão): a saída muda `lumen_computador` vira a padrão do sistema, e cada programa é
+    desligado por padrão; ligar "Usar cenas" liga junto, em `useScenes`, mas desligar as cenas não mexe
+    nela; pedido do usuário): a saída muda `lumen_computador` vira a padrão do sistema, e cada programa é
     capturado direto do fluxo dele por um `pw-loopback` por saída. A ponte nasce na saída muda, recebe
     o volume e só então vai à caixa (senão estoura em 100%). Programa novo: só no técnico
-    (`GeneralSettings::program`). Os sons do Lumen levam `lumen.own=true` (`own_volume`) e nunca são
+    (`GeneralSettings::program`); se o técnico não toca, `SoundAsk.svelte` avisa uma vez e oferece a
+    igreja. Os sons do Lumen levam `lumen.own=true` (`own_volume`) e nunca são
     capturados. Com a chave ligada, "padrão do sistema" seria a saída muda: quem abre som no Lumen usa
     o aparelho de `sound::direct`, nunca `audio_device` cru. Ordem ao ligar: `open`, sons do Lumen
     presos à caixa, `take`. Um `sh` à parte devolve a saída padrão se o Lumen cair;

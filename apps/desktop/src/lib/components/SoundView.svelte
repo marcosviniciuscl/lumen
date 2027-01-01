@@ -1,6 +1,7 @@
 <script lang="ts">
-  // Tela de Som: as saídas (aparelho, volume e medidor), o mixer (para onde vai cada som) e o que
-  // cada cena faz com a música. Sem prancha no Penpot: segue o desenho aprovado em 01/01/2027.
+  // Tela de Som, como uma mesa: um canal por som (volume em pé, medidor e por onde ele sai), as saídas
+  // à direita e o que cada cena faz com a música. Sem prancha no Penpot: segue o desenho aprovado em
+  // 01/01/2027.
   import { onMount } from "svelte";
   import { api, inTauri } from "../api";
   import { live } from "../live.svelte";
@@ -8,11 +9,13 @@
   import { screens } from "../screens.svelte";
   import { sound } from "../sound.svelte";
   import { busOf, type SceneDef, type SceneSound } from "../scenes";
-  import { after, CHURCH, outProblem, programOf, soundOuts, TECH, withOut, withoutOut, withProgram, withRoute, type ChannelId, type SoundOut } from "../mixer";
+  import { after, CHURCH, outColor, outProblem, programOf, soundOuts, TECH, withOut, withoutOut, withProgram, withRoute, type ChannelId, type SoundOut } from "../mixer";
   import type { GeneralSettings } from "../api";
+  import Fader from "./Fader.svelte";
   import Icon from "./Icon.svelte";
   import Meter from "./Meter.svelte";
   import Select from "./Select.svelte";
+  import Seg from "./settings/Seg.svelte";
 
   const g = $derived(live.general);
   const s = $derived(live.state);
@@ -65,7 +68,7 @@
       { id: "browser", icon: "globe", name: "Navegador", note: "páginas no ar",
         volume: snd.browser_volume, muted: snd.browser_muted, level: levels.browser, ...to("browser"),
         set: (v) => save({ sound: { ...snd, browser_volume: v } }), mute: () => save({ sound: { ...snd, browser_muted: !snd.browser_muted } }) },
-      { id: "preview", icon: "eye", name: "Visualizar", note: "só o técnico ouve",
+      { id: "preview", icon: "eye", name: "Visualizar", note: outs[1] && outProblem(outs[1], outs, sound.devices) ? "escolha o aparelho do Técnico" : "só o técnico ouve",
         volume: snd.preview_volume, muted: snd.preview_muted, level: levels.preview, routes: [TECH],
         set: (v) => save({ sound: { ...snd, preview_volume: v } }), mute: () => save({ sound: { ...snd, preview_muted: !snd.preview_muted } }) },
     ];
@@ -81,7 +84,7 @@
       const p = programOf(g, name);
       const now = pc.programs.find((x) => x.name === name);
       return {
-        id: `pc:${name}`, icon: "monitor", name, note: now ? "aberto no som" : "não está tocando", volume: p.volume, muted: p.muted, level: now?.level ?? 0,
+        id: `pc:${name}`, icon: "monitor", name, note: now ? "aberto" : "fechado", volume: p.volume, muted: p.muted, level: now?.level ?? 0,
         routes: p.routes,
         route: (o) => save(withProgram(g, { ...p, routes: p.routes.includes(o) ? p.routes.filter((x) => x !== o) : [...p.routes, o] })),
         set: (v) => save(withProgram(g, { ...p, volume: v })),
@@ -90,10 +93,11 @@
       };
     });
   });
-  const techOff = $derived(outs.length > 1 && !!outProblem(outs[1], outs, sound.devices));
 
   const goes = (r: Row, o: SoundOut) => r.routes.includes(o.id);
-  const nowhere = (r: Row) => !!r.route && !outs.some((o) => goes(r, o));
+  // Não sai em lugar nenhum: nada marcado, ou só saídas que não tocam agora.
+  const nowhere = (r: Row) => !!r.route && !outs.some((o) => goes(r, o) && !outProblem(o, outs, sound.devices));
+  const at = (key: string, v: number) => dragging[key] ?? v;
   function outLevel(o: SoundOut) {
     if (outProblem(o, outs, sound.devices)) return 0;
     return after(Math.max(0, ...[...rows, ...programs].filter((r) => goes(r, o)).map((r) => r.level)), o.volume);
@@ -131,178 +135,204 @@
   }
 
   const SCENE: { value: SceneSound; label: string }[] = [
-    { value: "keep", label: "Não mexer no som" },
-    { value: "duck", label: "Abaixar a música" },
-    { value: "mute", label: "Música no mudo" },
+    { value: "keep", label: "Normal" },
+    { value: "duck", label: "Abaixar" },
+    { value: "mute", label: "Mudo" },
   ];
   const program = $derived(s && screens.list.some((o) => o.id === "main" && o.scenes) ? busOf(s, "main").program : null);
   const setScene = (sc: SceneDef, v: SceneSound) => void live.send({ type: "save_scene", scene: { ...$state.snapshot(sc), sound: v } });
-  const sceneLevel = $derived(Math.max(levels.video, levels.music, levels.browser));
+  const computer = (on: boolean) => g && save({ sound: { ...g.sound, computer: on } });
 </script>
 
-{#snippet range(key: string, value: number, label: string, send: (v: number) => void)}
-  <input class="snd-range" type="range" min="0" max="100" value={dragging[key] ?? value} style:--p={`${dragging[key] ?? value}%`} aria-label={label}
-    oninput={(e) => slide(key, +e.currentTarget.value, send, false)}
-    onchange={(e) => slide(key, +e.currentTarget.value, send, true)} />
-{/snippet}
-
 {#snippet channel(r: Row)}
-        <div class="snd-row">
-          <span class="snd-ch"><Icon name={r.icon} size={18} /><span><b>{r.name}</b><small title={r.note} class={{ "snd-none": nowhere(r) }}>{nowhere(r) ? "sem saída: não toca" : r.note}</small></span></span>
-          <div class="snd-vol">
-            <Meter level={r.level} label={`Medidor: ${r.name}`} />
-            {@render range(r.id, r.volume, `Volume: ${r.name}`, r.set)}
-          </div>
-          <span class="snd-pct">{r.muted ? "mudo" : `${dragging[r.id] ?? r.volume}%`}</span>
-          <button class={["icon snd-mute", { on: r.muted }]} aria-pressed={r.muted} title={r.muted ? "Ligar o som" : "Sem som"} aria-label={`Mudo: ${r.name}`} onclick={r.mute}>
-            <Icon name={r.muted ? "volumeOff" : "volume"} size={16} /></button>
-          <div class="snd-to" role="group" aria-label={`Saídas: ${r.name}`}>
-            {#each outs as o (o.id)}
-              <button class={["snd-sm", { on: goes(r, o) }]} aria-pressed={goes(r, o)} disabled={!r.route}
-                title={!r.route ? "O Visualizar só toca na saída do técnico" : goes(r, o) ? `Sai em ${o.name}` : `Não sai em ${o.name}`}
-                onclick={() => r.route?.(o.id)}>{o.name}</button>
-            {/each}
-            {#if r.forget}
-              <button class="icon ghost snd-ic" title="Esquecer este programa" aria-label={`Esquecer ${r.name}`} onclick={r.forget}><Icon name="trash" size={15} /></button>
-            {/if}
-          </div>
-        </div>
+  <div class={["snd-st", { on: r.level > 0.02 && !r.muted, off: r.muted, lost: nowhere(r) }]} role="group" aria-label={r.name}>
+    {#if r.forget}
+      <button class="icon ghost snd-forget" title="Esquecer este programa" aria-label={`Esquecer ${r.name}`} onclick={r.forget}><Icon name="trash" size={14} /></button>
+    {/if}
+    <span class="snd-ico"><Icon name={r.icon} size={19} /></span>
+    <b title={r.name}>{r.name}</b>
+    <small title={nowhere(r) ? "Marque embaixo uma saída que esteja tocando" : r.note}>{nowhere(r) ? "sem saída" : r.note}</small>
+    <div class="snd-mid">
+      <Meter tall level={r.muted ? 0 : r.level} label={`Medidor: ${r.name}`} />
+      <Fader value={at(r.id, r.volume)} off={r.muted} label={`Volume: ${r.name}`} onslide={(v, done) => slide(r.id, v, r.set, done)} />
+    </div>
+    <span class="snd-pct">{at(r.id, r.volume)}<i>%</i></span>
+    <button class="snd-mute" aria-pressed={r.muted} aria-label={`Mudo: ${r.name}`} title={r.muted ? "Ligar o som" : "Deixar sem som"} onclick={r.mute}>
+      <Icon name={r.muted ? "volumeOff" : "volume"} size={15} /> Mudo</button>
+    <div class="snd-to scroll" role="group" aria-label={`Saídas: ${r.name}`}>
+      <span>{r.route ? "Sai em" : "Só sai em"}</span>
+      {#each outs.filter((o) => r.route || goes(r, o)) as o (o.id)}
+        <button class="snd-chip" style:--c={outColor(outs, o.id)} aria-pressed={goes(r, o)} disabled={!r.route}
+          title={!r.route ? "O Visualizar só toca na saída do técnico" : goes(r, o) ? `Sai em ${o.name}` : `Não sai em ${o.name}`}
+          onclick={() => r.route?.(o.id)}><i></i><span>{o.name}</span></button>
+      {/each}
+    </div>
+  </div>
 {/snippet}
 
 <div class="snd scroll">
   <div class="snd-head">
     <h1>Som</h1>
-    <span class="muted">Por onde sai cada som e em que volume.</span>
+    <p>{g?.sound.computer ? "O som do computador passa por aqui: as teclas de volume não mudam nada, use os volumes desta tela." : "Arraste para mudar o volume. Toque numa saída para ligar ou desligar."}</p>
+    {#if g && (pc.supported || g.sound.computer)}
+      <label class="snd-pc" title="Cada programa (Chrome, VLC…) vira um canal. Um programa novo começa só no Técnico, para nada sair na igreja sem querer. Ao desligar ou fechar o Lumen, o som volta ao normal.">
+        Som do computador pelo Lumen
+        <input type="checkbox" class="switch" checked={g.sound.computer} onchange={(e) => computer(e.currentTarget.checked)} />
+      </label>
+    {/if}
   </div>
   {#if inTauri && sound.checked && !sound.available}
     <p class="snd-warn"><Icon name="volumeOff" size={16} /> Falta a libmpv (vem junto do programa instalado): o som sai só pelo padrão do sistema.</p>
   {/if}
 
   {#if g && s}
-    <div class="snd-sec">
-      <span class="label">Saídas</span>
-      <button class="snd-sm" onclick={add}><Icon name="plus" size={14} /> Saída</button>
-    </div>
-    <div class="snd-outs">
-      {#each outs as o (o.id)}
-        <div class="snd-out">
-          <div class="snd-top">
-            <input class="snd-name" value={o.name} maxlength="30" aria-label="Nome da saída" spellcheck="false"
-              onchange={(e) => rename(o, e.currentTarget)} onkeydown={(e) => e.key === "Enter" && e.currentTarget.blur()} />
-            <button class="icon ghost snd-ic" title="Testar o som desta saída" aria-label={`Testar ${o.name}`} disabled={testing !== null || !sound.available} onclick={() => test(o)}>
-              <Icon name="volume" size={15} /></button>
-            {#if o.id !== CHURCH && o.id !== TECH}
-              <button class="icon ghost snd-ic" title="Remover esta saída" aria-label={`Remover ${o.name}`} onclick={() => save(withoutOut(g, o.id))}>
-                <Icon name="trash" size={15} /></button>
+    <div class="snd-desk">
+      <section class="snd-card snd-chans">
+        <h2>Canais</h2>
+        <div class="snd-strips scroll">
+          {#each rows as r (r.id)}{@render channel(r)}{/each}
+          {#if pc.supported || g.sound.computer}
+            <span class="snd-sep"></span>
+            {#each programs as r (r.id)}{@render channel(r)}{/each}
+            {#if !g.sound.computer}
+              <div class="snd-st snd-empty">
+                <span class="snd-ico"><Icon name="monitor" size={19} /></span>
+                <b>Outros programas</b>
+                <p>Chrome, VLC e outros podem virar canais aqui, e você escolhe por onde cada um sai.</p>
+                <button onclick={() => computer(true)}>Ligar</button>
+              </div>
+            {:else if !programs.length}
+              <div class="snd-st snd-empty">
+                <span class="snd-ico"><Icon name="monitor" size={19} /></span>
+                <b>Outros programas</b>
+                <p>{pc.on ? "Nenhum com som aberto. Eles aparecem aqui quando começam a tocar." : "Preparando…"}</p>
+              </div>
             {/if}
-            <b>{dragging[`out:${o.id}`] ?? o.volume}%</b>
-          </div>
-          <Meter level={outLevel(o)} label={`Medidor: ${o.name}`} />
-          {@render range(`out:${o.id}`, o.volume, `Volume: ${o.name}`, (v) => save(withOut(g, { ...o, volume: v })))}
-          <Select label={`Aparelho: ${o.name}`} value={o.device ?? ""} options={options(o)} disabled={!sound.available}
-            onchange={(v) => save(withOut(g, { ...o, device: v || null }))} />
-          {#if outProblem(o, outs, sound.devices)}<span class="snd-prob">{outProblem(o, outs, sound.devices)}</span>{/if}
+          {/if}
         </div>
-      {/each}
-    </div>
+      </section>
 
-    <div class="snd-sec"><span class="label">Canais</span></div>
-    <div class="snd-rows">
-      {#each rows as r (r.id)}
-        {@render channel(r)}
-      {/each}
-    </div>
-
-    {#if pc.supported || g.sound.computer}
-      <div class="snd-sec"><span class="label">Som do computador</span></div>
-      <label class="snd-pc">
-        <span><b>Passar o som do computador pelo Lumen</b>
-          <small>Cada programa (Chrome, VLC…) vira um canal aqui. Um programa novo começa só no Técnico, para nada sair na igreja sem querer. Ao desligar ou fechar o Lumen, o som volta ao normal.</small></span>
-        <input type="checkbox" class="switch" checked={g.sound.computer} onchange={(e) => save({ sound: { ...g.sound, computer: e.currentTarget.checked } })} />
-      </label>
-      {#if g.sound.computer}
-        {#if techOff}
-          <p class="snd-warn"><Icon name="volumeOff" size={16} /> O Técnico não está tocando agora: um programa novo fica sem som até você marcar uma saída para ele.</p>
-        {/if}
-        <div class="snd-rows">
-          {#each programs as r (r.id)}
-            {@render channel(r)}
-          {:else}
-            <p class="muted snd-empty">{pc.on ? "Nenhum programa com som aberto. Eles aparecem aqui quando começam a tocar." : "Preparando…"}</p>
+      <section class="snd-side">
+        <div class="snd-sec"><h2>Saídas</h2><button class="snd-sm" onclick={add}><Icon name="plus" size={14} /> Saída</button></div>
+        <div class="snd-outs scroll">
+          {#each outs as o (o.id)}
+            {@render output(o, outProblem(o, outs, sound.devices), outLevel(o))}
           {/each}
         </div>
-        <p class="muted snd-note">Com isso ligado, as teclas de volume do computador não mudam o som: use os volumes desta tela.</p>
-      {/if}
-    {/if}
+      </section>
+    </div>
 
     {#if s.scene_set.on}
-      <div class="snd-sec"><span class="label">Som nas cenas</span><span class="muted snd-note">O que acontece com a música enquanto a cena está no telão principal.</span></div>
-      <div class="snd-scenes">
-        {#each s.scene_set.scenes as sc (sc.id)}
-          <div class="snd-scene">
-            <span class="snd-sn">{sc.name}{#if program === sc.id}<i>No ar</i>{/if}</span>
-            <Select label={`Som da cena ${sc.name}`} value={sc.sound ?? "keep"} options={SCENE} onchange={(v) => setScene(sc, v)} />
-            <Meter level={program === sc.id ? sceneLevel : 0} label={`Medidor: ${sc.name}`} />
-          </div>
-        {/each}
-      </div>
+      <section class="snd-card">
+        <div class="snd-sec"><h2>Som nas cenas</h2><small>o que acontece com a música enquanto a cena está no telão</small></div>
+        <div class="snd-scenes scroll">
+          {#each s.scene_set.scenes as sc (sc.id)}
+            <div class={["snd-scene", { live: program === sc.id }]} role="group" aria-label={`Som da cena ${sc.name}`}>
+              <b><span>{sc.name}</span>{#if program === sc.id}<i>No ar</i>{/if}</b>
+              <Seg options={SCENE} value={sc.sound ?? "keep"} onchange={(v) => setScene(sc, v)} />
+            </div>
+          {/each}
+        </div>
+      </section>
     {/if}
   {/if}
 </div>
 
+{#snippet output(o: SoundOut, problem: string | null, level: number)}
+  <div class="snd-out" style:--c={outColor(outs, o.id)}>
+    <div class="snd-top">
+      <i class="snd-dot"></i>
+      <input class="snd-name" value={o.name} maxlength="30" aria-label="Nome da saída" spellcheck="false"
+        onchange={(e) => rename(o, e.currentTarget)} onkeydown={(e) => e.key === "Enter" && e.currentTarget.blur()} />
+      {#if o.id !== CHURCH && o.id !== TECH}
+        <button class="icon ghost snd-ic" title="Remover esta saída" aria-label={`Remover ${o.name}`} onclick={() => g && save(withoutOut(g, o.id))}><Icon name="trash" size={15} /></button>
+      {/if}
+      <button class="snd-sm" aria-label={`Testar ${o.name}`} disabled={testing !== null || !sound.available} onclick={() => test(o)}><Icon name="play" size={12} /> Testar</button>
+    </div>
+    <div class="snd-omid">
+      <Meter tall {level} label={`Medidor: ${o.name}`} />
+      <Fader value={at(`out:${o.id}`, o.volume)} color={outColor(outs, o.id)} label={`Volume: ${o.name}`}
+        onslide={(v, done) => slide(`out:${o.id}`, v, (x) => g && save(withOut(g, { ...o, volume: x })), done)} />
+      <div class="snd-big"><b>{at(`out:${o.id}`, o.volume)}<i>%</i></b>
+        <span class={{ prob: problem, play: !problem && level > 0.02 }}>{problem ?? (level > 0.02 ? "Tocando" : "Em silêncio")}</span></div>
+    </div>
+    <Select label={`Aparelho: ${o.name}`} value={o.device ?? ""} options={options(o)} disabled={!sound.available}
+      onchange={(v) => g && save(withOut(g, { ...o, device: v || null }))} />
+  </div>
+{/snippet}
+
 <style>
-  .snd { height: 100%; overflow-y: auto; padding: 20px 24px 90px; display: flex; flex-direction: column; gap: 10px; }
-  .snd-head { display: flex; align-items: baseline; gap: 14px; flex-wrap: wrap; }
-  .snd-head h1 { margin: 0; font-size: 22px; }
+  .snd { height: 100%; overflow-y: auto; padding: 20px 24px 84px; display: flex; flex-direction: column; gap: 14px; }
+  .snd h2 { margin: 0; font-size: 14px; }
+  .snd small { font-size: 12px; color: var(--mu); }
+  .snd-head { display: flex; align-items: center; gap: 14px; }
+  .snd-head h1 { margin: 0; font-size: 24px; }
+  .snd-head p { flex: 1; min-width: 0; margin: 0; font-size: 13px; color: var(--mu); }
+  .snd-pc { flex: none; display: flex; align-items: center; gap: 10px; height: 38px; padding: 0 12px 0 14px; border-radius: 10px; background: var(--s2); font-size: 13px; font-weight: 600; cursor: pointer; }
   .snd-warn { display: flex; align-items: center; gap: 8px; margin: 0; padding: 10px 14px; border-radius: 10px; background: var(--s1); color: var(--warn); font-size: 13px; }
-  .snd-sec { display: flex; align-items: center; gap: 12px; margin-top: 10px; min-height: 32px; }
+  .snd-card { padding: 14px 16px; border-radius: 16px; background: var(--s1); border: 1px solid var(--bd); }
+  .snd-sec { display: flex; align-items: center; gap: 10px; }
   .snd-sec .snd-sm { margin-left: auto; }
-  .snd-note { font-size: 12px; }
-  .snd-sm { height: 32px; padding: 0 12px; font-size: 12px; display: inline-flex; align-items: center; gap: 6px; }
-  .snd-outs { display: grid; grid-template-columns: repeat(auto-fill, minmax(230px, 1fr)); gap: 12px; }
-  .snd-out { display: flex; flex-direction: column; gap: 10px; min-width: 0; padding: 14px; border-radius: 12px; background: var(--s1); }
-  .snd-top { display: flex; align-items: center; gap: 4px; }
-  .snd-top b { min-width: 42px; text-align: right; font-size: 12px; color: var(--mu); font-variant-numeric: tabular-nums; }
-  .snd-name { flex: 1; min-width: 0; height: 30px; padding: 0 8px; margin-left: -8px; border: 1px solid transparent; border-radius: 8px; background: transparent; font-size: 14px; font-weight: 700; }
+  .snd-sm { height: 30px; padding: 0 10px; border-radius: 8px; font-size: 12px; gap: 6px; flex: none; }
+
+  /* A mesa ocupa o que sobra da janela; cada parte rola sozinha. */
+  .snd-desk { flex: 1 0 540px; display: grid; grid-template-columns: minmax(0, 1fr) minmax(250px, 320px); gap: 16px; }
+  .snd-chans { display: flex; flex-direction: column; gap: 12px; min-width: 0; min-height: 0; }
+  .snd-strips { flex: 1; min-height: 0; display: flex; gap: 10px; overflow-x: auto; padding-bottom: 2px; }
+  .snd-sep { flex: none; width: 1px; background: var(--bd); }
+  .snd-st { position: relative; flex: 1 0 104px; max-width: 190px; min-width: 0; display: flex; flex-direction: column; align-items: center; padding: 14px 9px 10px;
+    border-radius: 14px; border: 1px solid transparent; background: var(--s2); transition: background 0.3s, border-color 0.3s; }
+  .snd-st > b, .snd-st > small { max-width: 100%; overflow: hidden; text-overflow: ellipsis; white-space: nowrap; }
+  .snd-st > b { margin-top: 8px; font-size: 13.5px; }
+  .snd-st > small { margin-top: 2px; }
+  .snd-ico { flex: none; width: 40px; height: 40px; display: grid; place-items: center; border-radius: 12px; background: var(--s3); color: var(--mu); transition: background 0.3s, color 0.3s; }
+  .snd-st.on { background: color-mix(in srgb, var(--pr) 9%, var(--s2)); border-color: color-mix(in srgb, var(--pr) 45%, transparent); }
+  .snd-st.on .snd-ico { background: var(--pr); color: #fff; }
+  .snd-st.lost { border-color: var(--warn); background: color-mix(in srgb, var(--warn) 7%, var(--s2)); }
+  .snd-st.lost .snd-ico { background: color-mix(in srgb, var(--warn) 22%, transparent); color: var(--warn); }
+  .snd-st.lost > small { color: var(--warn); font-weight: 600; }
+  .snd-forget { position: absolute; top: 6px; right: 6px; width: 26px; height: 26px; padding: 0; }
+  .snd-mid { flex: 1; min-height: 110px; display: flex; gap: 14px; margin: 14px 0 10px; }
+  .snd-pct { font-size: 19px; font-weight: 700; font-variant-numeric: tabular-nums; }
+  .snd-pct i, .snd-big i { margin-left: 1px; font-size: 12px; font-style: normal; font-weight: 500; color: var(--mu); }
+  .snd-st.off .snd-pct { color: var(--dim); }
+  .snd-mute { width: 100%; height: 32px; margin: 8px 0 10px; padding: 0; border-radius: 9px; background: color-mix(in srgb, var(--tx) 8%, transparent); font-size: 12px; gap: 6px; flex: none; }
+  .snd-st.off .snd-mute { background: var(--live); color: #fff; }
+  .snd-to { width: 100%; flex: none; height: 116px; overflow-y: auto; display: flex; flex-direction: column; gap: 5px; }
+  .snd-to > span { font-size: 11px; color: var(--mu); }
+  .snd-chip { width: 100%; height: 27px; flex: none; justify-content: flex-start; gap: 7px; padding: 0 8px; border-radius: 8px; border: 1px solid color-mix(in srgb, var(--tx) 12%, transparent); background: transparent;
+    font-size: 12px; font-weight: 500; color: var(--mu); transition: background 0.15s, color 0.15s; }
+  .snd-chip span { overflow: hidden; text-overflow: ellipsis; }
+  .snd-chip i { flex: none; width: 8px; height: 8px; border-radius: 50%; border: 1.5px solid var(--dim); }
+  .snd-chip[aria-pressed="true"] { border-color: transparent; background: color-mix(in srgb, var(--c) 24%, transparent); color: var(--tx); font-weight: 600; }
+  .snd-chip[aria-pressed="true"] i { background: var(--c); border-color: var(--c); }
+  .snd-chip:disabled { opacity: 1; }
+  .snd-empty { flex: 0 0 150px; border: 1px dashed var(--bd); background: transparent; justify-content: center; text-align: center; }
+  .snd-empty p { margin: 8px 0 14px; font-size: 12px; line-height: 1.5; color: var(--mu); }
+
+  .snd-side { display: flex; flex-direction: column; gap: 10px; min-height: 0; }
+  .snd-outs { flex: 1 1 0; min-height: 0; overflow-y: auto; display: flex; flex-direction: column; gap: 10px; }
+  .snd-out { flex: 1 0 174px; max-height: 300px; display: flex; flex-direction: column; gap: 10px; padding: 12px 14px; border-radius: 16px; background: var(--s1); border: 1px solid var(--bd); }
+  .snd-top { display: flex; align-items: center; gap: 6px; }
+  .snd-dot { flex: none; width: 10px; height: 10px; border-radius: 50%; background: var(--c); }
+  .snd-name { flex: 1; min-width: 0; height: 30px; padding: 0 6px; border: 1px solid transparent; border-radius: 8px; background: transparent; font-size: 14px; font-weight: 700; }
   .snd-name:hover, .snd-name:focus { background: var(--s2); }
-  .snd-ic { width: 30px; height: 30px; padding: 0; display: grid; place-items: center; }
-  .snd-prob { font-size: 12px; color: var(--warn); }
-  .snd-rows { display: flex; flex-direction: column; gap: 8px; }
-  .snd-row { display: grid; grid-template-columns: minmax(130px, 200px) minmax(120px, 1fr) 42px 36px minmax(0, auto); align-items: center; gap: 14px;
-    padding: 12px 14px; border-radius: 12px; background: var(--s1); }
-  .snd-ch { display: flex; align-items: center; gap: 10px; min-width: 0; }
-  .snd-ch > span { display: flex; flex-direction: column; min-width: 0; }
-  .snd-ch b { font-size: 14px; }
-  .snd-ch small { font-size: 12px; color: var(--mu); overflow: hidden; text-overflow: ellipsis; white-space: nowrap; }
-  .snd-ch small.snd-none { color: var(--warn); }
-  .snd-vol { display: flex; flex-direction: column; gap: 10px; min-width: 0; }
-  .snd-pct { font-size: 12px; color: var(--mu); text-align: right; font-variant-numeric: tabular-nums; }
-  .snd-mute { width: 36px; height: 32px; padding: 0; display: grid; place-items: center; }
-  .snd-mute.on { background: var(--live); color: #fff; }
-  .snd-to { display: flex; flex-wrap: wrap; gap: 6px; max-width: 420px; }
-  .snd-to .snd-sm.on { background: var(--pr); color: #fff; }
-  .snd-to .snd-sm:disabled:not(.on) { opacity: 0.35; }
-  .snd-to .snd-sm.on:disabled { opacity: 1; }
-  .snd-pc { display: flex; align-items: center; justify-content: space-between; gap: 20px; padding: 12px 14px; border-radius: 12px; background: var(--s1); cursor: pointer; }
-  .snd-pc b { font-size: 14px; }
-  .snd-pc small { display: block; margin-top: 2px; max-width: 720px; font-size: 12px; line-height: 1.5; color: var(--mu); }
-  .snd-empty { margin: 4px 0; font-size: 13px; }
-  p.snd-note { margin: 0; }
-  .snd-scenes { border-radius: 12px; background: var(--s1); padding: 4px 14px; }
-  .snd-scene { display: grid; grid-template-columns: minmax(130px, 200px) minmax(160px, 260px) minmax(80px, 1fr); align-items: center; gap: 14px; padding: 8px 0; }
-  .snd-scene + .snd-scene { border-top: 1px solid var(--s3); }
-  .snd-sn { font-size: 13px; font-weight: 600; }
-  .snd-sn i { margin-left: 8px; font-style: normal; font-size: 11px; color: var(--live); }
-  .snd-range {
-    -webkit-appearance: none; appearance: none; width: 100%; height: 6px; padding: 0; border: 0; border-radius: 999px; cursor: pointer;
-    background: linear-gradient(to right, var(--pr) var(--p, 0%), var(--s3) var(--p, 0%));
-  }
-  .snd-range::-webkit-slider-thumb {
-    -webkit-appearance: none; appearance: none; width: 14px; height: 14px; border-radius: 50%;
-    background: #fff; box-shadow: 0 1px 4px rgba(0, 0, 0, 0.45);
-  }
-  @media (max-width: 1150px) {
-    .snd-row { grid-template-columns: minmax(130px, 180px) minmax(120px, 1fr) 42px 36px; }
-    .snd-to { grid-column: 1 / -1; max-width: none; }
-  }
+  .snd-ic { width: 30px; height: 30px; padding: 0; flex: none; }
+  .snd-omid { flex: 1; min-height: 0; display: flex; gap: 14px; }
+  .snd-big { align-self: center; min-width: 0; margin-left: 4px; }
+  .snd-big b { font-size: 28px; line-height: 1.1; font-variant-numeric: tabular-nums; }
+  .snd-big span { display: block; font-size: 12px; line-height: 1.35; color: var(--mu); }
+  .snd-big .play { color: var(--ok); }
+  .snd-big .prob { color: var(--warn); }
+
+  .snd-scenes { display: flex; gap: 10px; margin-top: 10px; overflow-x: auto; padding-bottom: 2px; }
+  .snd-scene { flex: 1 0 220px; padding: 10px 12px; border-radius: 12px; border: 1px solid transparent; background: var(--s2); }
+  .snd-scene.live { border-color: var(--live); }
+  .snd-scene b { display: flex; align-items: center; gap: 8px; margin-bottom: 8px; font-size: 13px; }
+  .snd-scene b span { flex: 1; min-width: 0; overflow: hidden; text-overflow: ellipsis; white-space: nowrap; }
+  .snd-scene b i { padding: 1px 8px; border-radius: 999px; background: var(--live); color: #fff; font-size: 11px; font-style: normal; }
+  .snd-scene :global(.seg) { display: flex; }
+  .snd-scene :global(.seg button) { flex: 1; padding: 0 6px; font-size: 12px; }
+  .snd-scene :global(.seg button.on) { background: var(--pr); color: #fff; }
+  @media (prefers-reduced-motion: reduce) { .snd * { transition: none !important; } }
 </style>
