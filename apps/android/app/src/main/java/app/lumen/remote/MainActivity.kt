@@ -174,7 +174,9 @@ private fun Connected(client: LumenClient, chosen: Mode, choose: (Mode) -> Unit,
 
     // Em segundo plano o app desconecta (menos como tela ou câmera, que seguem trabalhando).
     val owner = LocalLifecycleOwner.current
-    val working = !needsPin && mode != Mode.Control
+    // Com um vídeo deste celular no telão, também: é por aqui que o app sabe que ele acabou.
+    val video by PhoneVideo.current.collectAsStateWithLifecycle()
+    val working = !needsPin && (mode != Mode.Control || video != null)
     DisposableEffect(owner, working) {
         val obs = LifecycleEventObserver { _, e ->
             when (e) {

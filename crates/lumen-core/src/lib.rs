@@ -19,6 +19,7 @@ pub mod pairing;
 pub mod perf;
 pub mod present;
 pub mod reference;
+pub mod remote;
 pub mod scenes;
 pub mod settings;
 pub mod song;

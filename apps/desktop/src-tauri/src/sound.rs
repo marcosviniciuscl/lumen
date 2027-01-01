@@ -536,7 +536,7 @@ fn scene_music(st: &LiveState, follows: bool) -> f32 {
 }
 
 fn path(dir: &Path, m: &MediaRef) -> String {
-    dir.join(&m.file).to_string_lossy().into_owned()
+    lumen_core::remote::path(dir, &m.file)
 }
 
 /// O vídeo que se ouve agora. As mesmas regras que escondem o vídeo no telão calam o som.

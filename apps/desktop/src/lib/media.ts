@@ -22,8 +22,11 @@ export function isMediaItem(kind: ItemKind): boolean {
   return kind === "video" || kind === "image" || kind === "audio";
 }
 
+/** Vídeo que fica no celular (remote.rs): o telão o lê direto; as telas pela rede, pelo servidor. */
+export const isRemote = (file: string) => file.startsWith("celular:");
+
 export function mediaUrl(file: string | null | undefined): string {
-  if (!file) return "";
+  if (!file || (isRemote(file) && !inNet)) return "";
   if (file.startsWith("blob:") || file.startsWith("http")) return file; // modo demonstração
   if (inNet) return `/media/${encodeURIComponent(file)}`;
   if (!toUrl || folder === null) return "";

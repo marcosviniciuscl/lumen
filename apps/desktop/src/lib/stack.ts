@@ -34,7 +34,7 @@ export function raiseOf(cmd: Command): Raise | null {
   switch (c.type) {
     case "go_live": case "preview_to_live": case "next": case "prev": return "air";
     case "show_bible": case "show_presentation": return c.preview ? null : "air";
-    case "set_media_layer": case "show_camera": return "media";
+    case "set_media_layer": case "show_remote": case "show_camera": return "media";
     case "media_play": return c.audio ? null : "media";
     case "countdown_start": case "quiz_load": case "quiz_goto": case "quiz_next": case "quiz_reveal":
     case "quiz_ranking": case "raffle_pick": case "interactive_show":

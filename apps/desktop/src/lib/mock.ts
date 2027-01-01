@@ -506,6 +506,12 @@ function applyOther(cmd: Command) {
       }
       break;
     }
+    case "show_remote":
+      state.playback = { ...state.playback, playing: true, position_ms: 0, at_ms: Date.now(), muted: false };
+      state.live_media = { id: 0, kind: "video", file: `celular:${cmd.name}`, thumb: null, looped: false, duration_ms: cmd.duration_ms ?? 0, name: cmd.name };
+      state.live_media_item = null; state.live_camera = null;
+      if (state.mode === "background") state.mode = "normal";
+      break;
     case "clear_text": state.live = null; break;
     case "clear_media": state.live_media = null; state.live_media_item = null; state.live_camera = null; break;
     case "show_camera":

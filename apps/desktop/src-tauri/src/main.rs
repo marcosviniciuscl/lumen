@@ -528,6 +528,30 @@ fn net_notice(app: &AppHandle, engine: &Engine, ev: lumen_server::NetEvent) {
     }
 }
 
+/// Vídeo projetado direto do celular que parou de chegar: avisa e, se não voltar, tira do telão.
+/// Só conta quando o que já tinha chegado acaba: um vídeo que chegou inteiro toca até o fim.
+fn phone_video(app: &AppHandle, engine: &Engine, warned: &mut bool) {
+    const WARN_MS: u64 = 6_000;
+    const GIVE_UP_MS: u64 = 40_000;
+    let now = lumen_core::engine::now_ms();
+    let st = engine.snapshot();
+    let video = st.live_media.as_ref().filter(|m| st.playback.playing && lumen_core::remote::is_remote(&m.file));
+    let (Some(m), Some(w)) = (video, lumen_core::remote::wait(now)) else {
+        *warned = false;
+        return;
+    };
+    let lasted = w.lasted_ms(now);
+    if lasted > WARN_MS && !*warned {
+        *warned = true;
+        let body = format!("“{}” está no celular e parou de chegar. Veja se ele continua no Wi-Fi: quando voltar, o vídeo segue de onde parou.", m.name);
+        notices::add(app, notices::Level::Warn, "phone", "O vídeo do celular parou", &body, true);
+    }
+    if lasted > GIVE_UP_MS && engine.apply(lumen_core::Command::ClearMedia).is_ok() {
+        *warned = false;
+        notices::add(app, notices::Level::Warn, "phone", "O vídeo do celular saiu do telão", &format!("O celular não respondeu mais. Projete “{}” de novo pelo app.", m.name), true);
+    }
+}
+
 pub(crate) fn quit(app: &AppHandle) {
     launcher_link::bye(app);
     main_window::save(app);
@@ -799,10 +823,13 @@ fn main() {
 
             // Automações do relógio (contagem que zerou sai sozinha, automático do quiz): Engine::tick.
             let ticker = engine.clone();
+            let handle = app.handle().clone();
+            let mut warned = false;
             std::thread::Builder::new()
                 .name("relogio".into())
                 .spawn(move || loop {
                     std::thread::sleep(std::time::Duration::from_millis(lumen_core::engine::TICK_MS));
+                    phone_video(&handle, &ticker, &mut warned);
                     if ticker.tick(lumen_core::engine::now_ms()) {
                         tracing::debug!(target: "lumen::comando", "a contagem zerou e saiu do telão sozinha");
                     }

@@ -12,6 +12,10 @@
     <uses-permission android:name="android.permission.REQUEST_INSTALL_PACKAGES" />
     <!-- Avisar "Lumen atualizado" (o Android fecha o app ao instalar a versão nova). -->
     <uses-permission android:name="android.permission.POST_NOTIFICATIONS" />
+    <!-- Projetar direto do celular: o vídeo continua com a tela apagada (PhoneVideo.kt). -->
+    <uses-permission android:name="android.permission.FOREGROUND_SERVICE" />
+    <uses-permission android:name="android.permission.FOREGROUND_SERVICE_DATA_SYNC" />
+    <uses-permission android:name="android.permission.WAKE_LOCK" />
     <!-- Mostrar fotos, vídeos e músicas do celular na aba Mídia. -->
     <uses-permission android:name="android.permission.READ_EXTERNAL_STORAGE" android:maxSdkVersion="32" />
     <uses-permission android:name="android.permission.READ_MEDIA_IMAGES" />
@@ -38,6 +42,7 @@
                 <category android:name="android.intent.category.LAUNCHER" />
             </intent-filter>
         </activity>
+        <service android:name=".PhoneVideoService" android:exported="false" android:foregroundServiceType="dataSync" />
         <receiver android:name=".UpdateReceiver" android:exported="false" />
     </application>
 </manifest>

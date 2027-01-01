@@ -152,7 +152,7 @@
   // Fundo em loop sem som, no modo leve, fica parado (só a miniatura).
   const isLoopBg = $derived(!!visual && visual.kind === "video" && visual.looped && !!playback?.muted);
   const playVideo = $derived(
-    !!visual && visual.kind === "video" && motion && !(isLoopBg && !videoBackground) && !recovery.safe,
+    !!visual && visual.kind === "video" && motion && !(isLoopBg && !videoBackground) && !recovery.safe && !!mediaUrl(visual.file),
   );
 
   let videoEl: HTMLVideoElement | undefined = $state();

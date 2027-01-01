@@ -351,6 +351,7 @@ impl Video {
             self.file = path.to_string();
             self.tex = None;
             self.follow.reset();
+            self.follow.remote = path.starts_with("http://");
         }
     }
 
@@ -858,7 +859,7 @@ impl Output {
             let media_key = visual.as_ref().filter(|_| show_media).map(|v| format!("{}|{}|{}", v.file, v.looped, play_video));
             self.f_media.set(media_key.clone(), now, dur);
             if let (Some(v), Some(key)) = (visual.as_ref().filter(|_| show_media), media_key.as_ref()) {
-                let path = self.set.media_dir.join(&v.file);
+                let path = lumen_core::remote::path(&self.set.media_dir, &v.file);
                 if v.kind == MediaKind::Video && play_video && self.mpv.is_some() {
                     if self.video.is_none() && self.may_retry() {
                         self.video =
@@ -866,7 +867,7 @@ impl Output {
                         self.video_failed = self.video.is_none().then(Instant::now);
                     }
                     if let Some(vid) = &mut self.video {
-                        vid.open(&path.to_string_lossy(), v.looped, crate::sound::start_ms(&pb, v.looped, v.duration_ms, now_ms));
+                        vid.open(&path, v.looped, crate::sound::start_ms(&pb, v.looped, v.duration_ms, now_ms));
                         vid.follow.fade_ms = self.set.sound_fade_ms as u64;
                         vid.follow.gain = self.set.sound_volume as f32 / 100.0;
                         vid.follow.main = self.set.audible.then_some((crate::sound::meter::VIDEO, &crate::sound::SCREEN));

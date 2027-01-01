@@ -172,6 +172,9 @@ navegador, sem instalar nada:
   "Projetar agora" (o primeiro vai ao ar e os outros entram no culto). O que o computador já tem
   (mesmo nome e tamanho) tem um ✓ verde e abre na hora, sem enviar de novo. O envio continua mesmo
   saindo da tela. Tudo fica na biblioteca do computador ("Chegou do celular"; a miniatura é feita aqui).
+- **Projetar direto do celular:** segure um vídeo na aba Mídia e toque em **Projetar direto do celular**.
+  Ele toca no telão sem ser copiado para o computador. Fique no Wi-Fi até acabar: se a rede cair, o
+  vídeo espera e segue de onde parou. Para um vídeo importante, prefira copiar (**Só enviar**).
 - **Câmera ao vivo:** no app, ícone de câmera. O celular transmite quadros JPEG pelo Wi-Fi
   (até 1080p, 15 qps, sem som) e aparece em **Mídia › Câmeras**; "Projetar" põe no nível 1. Se o
   celular desconectar, a câmera sai do telão sozinha. Serve para mostrar quem está falando, uma

@@ -3,7 +3,7 @@
   // −10 s, Pausar, +10 s, o que fazer ao terminar, volume e por onde sai o som.
   import { live } from "../../live.svelte";
   import { now as clockNow } from "../../clock";
-  import { fmtTime, mediaUrl, playbackPosition, videoFrames } from "../../media";
+  import { fmtTime, isRemote, mediaUrl, playbackPosition, videoFrames } from "../../media";
   import { sound } from "../../sound.svelte";
   import type { ServiceItem } from "../../api";
   import Icon from "../Icon.svelte";
@@ -33,7 +33,7 @@
   $effect(() => {
     const file = media.file;
     frames = [];
-    if (!live.perf.live_thumbnails) return;
+    if (!live.perf.live_thumbnails || isRemote(file)) return;
     let gone = false;
     videoFrames(file, N).then((f) => !gone && (frames = f)).catch(() => {});
     return () => (gone = true);

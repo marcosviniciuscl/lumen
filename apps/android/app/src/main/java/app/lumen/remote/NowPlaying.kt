@@ -196,6 +196,7 @@ fun NowPlayingScreen(client: LumenClient, s: LiveState, onBack: () -> Unit) {
     BackHandler(onBack = onBack)
     val ctx = LocalContext.current
     val jobs by client.uploads.jobs.collectAsStateWithLifecycle()
+    val direct by PhoneVideo.current.collectAsStateWithLifecycle()
     val t = target(s)
     // Pediu para projetar e ainda está indo para o computador.
     val pending = jobs.lastOrNull { it.then == Uploads.Then.Project && it.status != Uploads.Status.Done }
@@ -233,7 +234,7 @@ fun NowPlayingScreen(client: LumenClient, s: LiveState, onBack: () -> Unit) {
             } else if (t != null) {
                 val m = t.media
                 title = t.title
-                val local = client.uploads.phoneFileOf(m.id)
+                val local = direct?.takeIf { m.onPhone } ?: client.uploads.phoneFileOf(m.id)
                 when {
                     m.kind == "audio" -> Box(
                         Modifier.fillMaxSize().background(Brush.linearGradient(listOf(C.pr.copy(alpha = 0.5f), C.s2))),

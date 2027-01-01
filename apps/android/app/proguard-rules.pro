@@ -6,3 +6,6 @@
 -dontwarn org.conscrypt.**
 -dontwarn org.bouncycastle.**
 -dontwarn org.openjsse.**
+# Ktor: partes que só existem no Java do computador.
+-dontwarn java.lang.management.**
+-dontwarn org.slf4j.**

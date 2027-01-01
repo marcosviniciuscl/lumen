@@ -4,6 +4,20 @@ O que falta no Windows está em [WINDOWS.md](WINDOWS.md), para fazer tudo de uma
 
 Leia antes o `AGENTS.md` (regras, estrutura, comandos).
 
+## Etapa 4, primeira parte: projetar direto do celular (01/01/2027)
+
+- **App 0.9.13:** na Mídia, segure um vídeo e toque em "Projetar direto do celular". O computador lê
+  o vídeo pelo Wi-Fi, sem guardar o arquivo; para os outros aparelhos é uma mídia como outra.
+- **Wi-Fi que cai:** o vídeo e o relógio dele esperam e seguem de onde pararam. Aviso no sino depois de
+  6 s; 40 s sem resposta, sai do telão.
+- Testado com um "celular" de mentira: queda de 3 s no meio, volta e fim do vídeo; e o servidor do app
+  entregando o arquivo inteiro e em pedaços.
+
+Sem prancha no Penpot. Falta conferir com o celular de verdade: vídeo comprido, avançar e voltar, tela
+apagada, sair do Wi-Fi no meio e o "Parar de enviar" da notificação.
+
+**Falta da Etapa 4:** o controle web para iPhone (mostrar o desenho antes de programar).
+
 ## Etapa 3 do som: som do computador inteiro (01/01/2027)
 
 - **Chave na tela de Som** ("Passar o som do computador pelo Lumen", desligada por padrão, só Linux).
@@ -46,7 +60,8 @@ vídeo de celular em HEVC, o som numa segunda placa, o começo suave na mesa e o
 
 2. **Tela de Som:** feita (acima).
 3. **Som do computador inteiro:** feito (acima). Windows depois.
-4. **Celulares:** projetar sem copiar o arquivo, receber por DLNA e controle web para iPhone.
+4. **Celulares:** projetar sem copiar o arquivo (feito) e controle web para iPhone. DLNA e Chromecast
+   ficaram de fora (pedido do usuário).
 
 ## Captura leve, automações, Bíblia em partes e Parar no app (31/12/2026)
 

@@ -70,12 +70,13 @@ const ASK_PEAK: u64 = 2;
 /// Só entra aqui o que a libmpv avisa de verdade (a lista `mp_event_property_change` do `command.c`
 /// dela). O `ao-mute` não está lá: acompanhado por aqui, o mudo do sistema nunca era visto e o vídeo
 /// ficava sem som (`system_mute`).
-const WATCHED: [(&str, c_int); 5] = [
+const WATCHED: [(&str, c_int); 6] = [
     ("dwidth", FORMAT_INT64),
     ("dheight", FORMAT_INT64),
     ("current-tracks/video/demux-rotation", FORMAT_INT64),
     ("pause", FORMAT_FLAG),
     ("eof-reached", FORMAT_FLAG),
+    ("paused-for-cache", FORMAT_FLAG),
 ];
 
 /// Mede o som antes do volume (tela de Som): o pico de cada meio décimo de segundo, em dB.
@@ -347,6 +348,8 @@ impl Player {
                 ("audio-display", "no"),
                 ("sub-auto", "no"),
                 ("image-display-duration", "inf"),
+                // Vídeo que está no celular: desiste do que não responde e abre de novo (`Follow`).
+                ("network-timeout", "8"),
                 ("af", METER),
                 ("audio", if opts.audio { "auto" } else { "no" }),
                 // Conversão de cor no processador (API "sw"): o caminho rápido do swscale, que
@@ -464,7 +467,7 @@ impl Player {
             return Ok(());
         }
         let start = if start_ms == 0 { "none".to_string() } else { format!("{:.3}", start_ms as f64 / 1000.0) };
-        tracing::debug!(target: "lumen::video", "abrindo {path} (repetir: {looped}, a partir de {start} s)");
+        tracing::debug!(target: "lumen::video", "abrindo {} (repetir: {looped}, a partir de {start} s)", if path.starts_with("http://") { "vídeo do celular" } else { path });
         self.set("loop-file", if looped { "inf" } else { "no" });
         self.set("start", &start);
         self.command(&["loadfile", path, "replace"]).inspect_err(|e| tracing::debug!(target: "lumen::video", "loadfile falhou: {e}"))?;
@@ -474,13 +477,22 @@ impl Player {
         Ok(())
     }
 
+    /// Abre de novo o mesmo arquivo (a rede caiu no meio).
+    pub fn reload(&mut self, looped: bool, start_ms: u64) {
+        if let Some(path) = self.loaded.take() {
+            if self.load_at(&path, looped, start_ms).is_err() {
+                self.loaded = Some(path);
+            }
+        }
+    }
+
     pub fn loaded(&self) -> Option<&str> {
         self.loaded.as_deref()
     }
 
     pub fn stop(&mut self) {
         if let Some(f) = self.loaded.take() {
-            tracing::debug!(target: "lumen::video", "parando {f}");
+            tracing::debug!(target: "lumen::video", "parando {}", if f.starts_with("http://") { "o vídeo do celular" } else { &f });
             let _ = self.command(&["stop"]);
         }
     }

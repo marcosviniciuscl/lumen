@@ -226,7 +226,7 @@ private fun PhoneGallery(client: LumenClient, onPlaying: () -> Unit) {
                         }
                     }
                     item(span = { GridItemSpan(maxLineSpan) }) {
-                        Text("Toque para pôr no telão. Segure para escolher vários ou só enviar.", color = C.dim, fontSize = 12.sp)
+                        Text("Toque para pôr no telão. Segure para escolher vários, só enviar ou projetar um vídeo sem copiar.", color = C.dim, fontSize = 12.sp)
                     }
                 }
             }
@@ -253,6 +253,20 @@ private fun PhoneGallery(client: LumenClient, onPlaying: () -> Unit) {
                         Text("✓ já no computador: $already · enviar: ${selected.size - already}", color = C.mu, fontSize = 13.sp)
                     }
                     TextButton(onClick = { selected = emptyList() }) { Text("Cancelar") }
+                }
+                // Um vídeo só: dá para projetar sem copiar.
+                selected.singleOrNull()?.takeIf { it.kind == "video" && !known.containsKey(it.key) }?.let { m ->
+                    Button(
+                        onClick = {
+                            PhoneVideo.project(ctx, client, m)
+                            selected = emptyList()
+                            onPlaying()
+                        },
+                        modifier = Modifier.fillMaxWidth().height(42.dp),
+                        contentPadding = PaddingValues(horizontal = 6.dp),
+                        colors = ButtonDefaults.buttonColors(containerColor = C.s3, contentColor = C.tx),
+                    ) { Text("Projetar direto do celular", maxLines = 1) }
+                    Text("Sem copiar para o computador. Fique no Wi-Fi até o vídeo acabar.", color = C.mu, fontSize = 12.sp)
                 }
                 Row(horizontalArrangement = Arrangement.spacedBy(8.dp)) {
                     // Fica na Mídia do computador; o telão não muda.

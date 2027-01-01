@@ -26,7 +26,7 @@ android {
         minSdk = 26
         targetSdk = 34
         versionCode = autoVersionCode
-        versionName = "0.9.12"
+        versionName = "0.9.13"
     }
 
     signingConfigs {
@@ -73,6 +73,12 @@ dependencies {
     implementation("androidx.compose.ui:ui-tooling-preview")
     debugImplementation("androidx.compose.ui:ui-tooling")
     implementation("com.squareup.okhttp3:okhttp:4.12.0")
+    // Projetar direto do celular: o app entrega o vídeo por HTTP (PhoneVideo.kt).
+    val ktor = "3.0.3"
+    implementation("io.ktor:ktor-server-core:$ktor")
+    implementation("io.ktor:ktor-server-cio:$ktor")
+    implementation("io.ktor:ktor-server-partial-content:$ktor")
+    implementation("io.ktor:ktor-server-auto-head-response:$ktor")
     // Câmera ao vivo do celular.
     val camerax = "1.3.4"
     implementation("androidx.camera:camera-camera2:$camerax")

@@ -82,6 +82,14 @@ pub enum Command {
         #[serde(default)]
         sound: bool,
     },
+    /// Projeta, com som, um vídeo que continua no celular (`remote`). `source`: o celular manda
+    /// `:porta/caminho`; o servidor troca pelo nome registrado, o único que vale aqui.
+    ShowRemote {
+        source: String,
+        name: String,
+        #[serde(default)]
+        duration_ms: u64,
+    },
     /// Põe a câmera de um celular no nível 1 (tira a foto/vídeo do culto).
     ShowCamera { id: String },
     HideCamera,
@@ -273,7 +281,8 @@ impl OnAir {
             live: s.live,
             preview: s.preview,
             mode: s.mode,
-            live_media: s.live_media.clone(),
+            // O vídeo que está no celular não volta: o endereço dele some com o programa.
+            live_media: s.live_media.clone().filter(|m| !crate::remote::is_remote(&m.file)),
             live_media_item: s.live_media_item,
             playback: s.playback,
             live_audio: s.live_audio.clone(),
@@ -449,6 +458,7 @@ impl Engine {
     /// vídeo e a música que acabaram saem do ar (senão seguiam "no telão" na janela e no celular).
     /// Devolve `true` se a contagem saiu do telão.
     pub fn tick(&self, now: u64) -> bool {
+        self.wait_for_phone(now);
         let (expired, quiz, (video, audio)) = {
             let s = self.tx.borrow();
             (s.interactive.countdown_expired(now, COUNTDOWN_OFF_MS), s.interactive.quiz_due(now), ended(&s, now))
@@ -471,6 +481,22 @@ impl Engine {
         }
         let on = crate::GeneralSettings::load(&self.db()).map(|g| g.countdown_auto_off).unwrap_or(true);
         on && self.apply(Command::InteractiveShow { what: None }).is_ok()
+    }
+
+    /// O vídeo que está no celular parou esperando o Wi-Fi: o relógio dele espera junto. Sem isso,
+    /// o Lumen pularia o pedaço que não chegou e tiraria o vídeo do ar antes do fim.
+    fn wait_for_phone(&self, now: u64) {
+        let Some(w) = crate::remote::wait(now) else { return };
+        self.tx.send_if_modified(|s| {
+            let ours = s.live_media.as_ref().is_some_and(|m| crate::remote::is_remote(&m.file));
+            // Pausou ou pulou depois do recado: vale o comando.
+            if !ours || !s.playback.playing || s.playback.at_ms != w.at_ms {
+                return false;
+            }
+            s.playback = Playback { position_ms: w.position_ms, at_ms: now, ..s.playback };
+            s.revision += 1;
+            true
+        });
     }
 
     /// Aplica um comando. No modo de depuração, cada comando vai ao registro
@@ -1050,7 +1076,7 @@ fn raise_of(cmd: &Command) -> Option<Raise> {
     Some(match cmd {
         C::GoLive { .. } | C::PreviewToLive | C::Next | C::Prev => Raise::Air,
         C::ShowBible { preview: false, .. } | C::ShowPresentation { preview: false, .. } => Raise::Air,
-        C::SetMediaLayer { .. } | C::ShowCamera { .. } | C::MediaPlay { audio: false } => Raise::Media,
+        C::SetMediaLayer { .. } | C::ShowRemote { .. } | C::ShowCamera { .. } | C::MediaPlay { audio: false } => Raise::Media,
         C::CountdownStart { .. }
         | C::QuizLoad { .. }
         | C::QuizGoto { .. }
@@ -1433,6 +1459,20 @@ fn apply_to_state(s: &mut LiveState, cmd: Command, new_item: Option<ServiceItem>
                 }
             }
         }
+        Command::ShowRemote { source, name, duration_ms } => {
+            if crate::remote::url(&source).is_none() {
+                return Err(Error::NotFound("vídeo do celular (projete de novo pelo app)".into()));
+            }
+            s.playback = Playback { playing: true, position_ms: 0, at_ms: now_ms(), muted: false, ..s.playback };
+            pause_other(s, false);
+            s.live_media =
+                Some(MediaRef { id: 0, kind: MediaKind::Video, file: source, thumb: None, looped: false, duration_ms, name, volume: None });
+            s.live_media_item = None;
+            s.live_camera = None;
+            if s.mode == OutputMode::Background {
+                s.mode = OutputMode::Normal;
+            }
+        }
         Command::SetWallpaper { wallpaper } => s.wallpaper = wallpaper,
         Command::ClearText => s.live = None,
         Command::ClearMedia => {
@@ -1796,6 +1836,30 @@ pub fn summarize(s: &LiveState) -> String {
 #[cfg(test)]
 mod tests {
     use super::*;
+
+    #[test]
+    fn phone_video_waits_for_the_network() {
+        let e = Engine::new(Db::open_in_memory().unwrap());
+        let show = |source: &str| Command::ShowRemote { source: source.into(), name: "Testemunho".into(), duration_ms: 60_000 };
+        assert!(e.apply(show("http://10.0.0.1/x")).is_err(), "só o que o servidor registrou");
+        let file = crate::remote::register("192.168.0.7".parse().unwrap(), ":40123/v/abc").unwrap();
+        e.apply(show(&file)).unwrap();
+        let p = e.snapshot().playback;
+        assert!(p.playing && !p.muted && e.snapshot().service.items.is_empty());
+        assert!(OnAir::of(&e.snapshot()).live_media.is_none());
+
+        // Parou em 5 s: 50 s depois continua em 5 s, e não acabou.
+        crate::remote::waiting(5_000, p.at_ms);
+        let now = now_ms();
+        e.tick(now);
+        assert_eq!(e.snapshot().playback.position_at(now), 5_000);
+        // Um pulo depois do recado não se perde.
+        e.apply(Command::MediaSeek { ms: 30_000, audio: false }).unwrap();
+        let sought = e.snapshot().playback;
+        crate::remote::waiting(5_000, sought.at_ms.wrapping_sub(1));
+        e.tick(now_ms());
+        assert_eq!(e.snapshot().playback, sought);
+    }
 
     #[test]
     fn debug_log_helpers_are_short_and_safe() {

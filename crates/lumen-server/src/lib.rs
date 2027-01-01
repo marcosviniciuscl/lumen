@@ -36,6 +36,8 @@ use axum::{
     routing::{get, post},
     Json, Router,
 };
+use std::net::IpAddr;
+
 pub use bytes::Bytes;
 use futures_util::{SinkExt, StreamExt};
 use lumen_core::pairing::Role;
@@ -606,7 +608,7 @@ impl AppState {
                 role.label()
             ));
         }
-        let sends = matches!(cmd, Command::SetMediaLayer { .. } | Command::ShowCamera { .. } | Command::ShowPresentation { .. });
+        let sends = matches!(cmd, Command::SetMediaLayer { .. } | Command::ShowRemote { .. } | Command::ShowCamera { .. } | Command::ShowPresentation { .. });
         if sends && !role.can_send_media() {
             return Gate::Deny(format!("Sua função ({}) não projeta mídia.", role.label()));
         }
@@ -633,6 +635,9 @@ impl AppState {
                 owners.insert(m.file, (token.clone(), name.clone()));
             }
         }
+        if let (Command::ShowRemote { source, .. }, Ok(mut owners)) = (&cmd, self.owners.lock()) {
+            owners.insert(source.clone(), (token.clone(), name.clone()));
+        }
         if sends && role != Role::Admin && !g.remote.project_without_approval {
             let label = self.label(&cmd);
             return Gate::Pending(Command::RequestApproval { device: name, label, command: Box::new(cmd) });
@@ -655,6 +660,7 @@ impl AppState {
                 ),
                 Err(_) => "Mídia".into(),
             },
+            Command::ShowRemote { name, .. } => format!("Vídeo do celular: {name}"),
             Command::ShowCamera { id } => {
                 let name = self.cameras.lock().ok().and_then(|m| m.get(id).map(|f| f.name.clone()));
                 format!("Câmera: {}", name.unwrap_or_else(|| id.clone()))
@@ -718,9 +724,21 @@ fn media_verb(cmd: &Command) -> Option<&'static str> {
         Command::MediaMute { muted: true, audio: false } => "tirou o som de",
         Command::MediaMute { muted: false, audio: false } => "ligou o som de",
         Command::ClearMedia | Command::ClearLive => "tirou do telão",
-        Command::SetMediaLayer { .. } => "trocou",
+        Command::SetMediaLayer { .. } | Command::ShowRemote { .. } => "trocou",
         _ => return None,
     })
+}
+
+/// Vídeo que fica no celular: guarda o endereço e põe o nome no lugar, antes de o comando ir ao
+/// registro, aos pedidos de aprovação e ao estado.
+fn own_video(cmd: Command, from: IpAddr) -> Command {
+    match cmd {
+        Command::ShowRemote { source, name, duration_ms } => {
+            let source = lumen_core::remote::register(from, &source).unwrap_or_default();
+            Command::ShowRemote { source, name: lumen_core::engine::clip(&name, 120), duration_ms }
+        }
+        c => c,
+    }
 }
 
 fn router(st: AppState) -> Router {
@@ -738,9 +756,18 @@ fn router(st: AppState) -> Router {
         .route("/app/android.json", get(app_info))
         .route("/app/lumen.apk", get(app_apk));
     if let Some(dir) = st.media_dir.clone() {
-        r = r.nest_service("/media", tower_http::services::ServeDir::new(dir));
+        r = r.nest_service("/media", tower_http::services::ServeDir::new(dir).fallback(get(phone_media)));
     }
     r.fallback(get(asset)).with_state(st)
+}
+
+/// Vídeo que fica no celular: a tela pela rede vai buscá-lo lá.
+async fn phone_media(uri: Uri) -> Response {
+    let file = uri.path().trim_start_matches('/').replace("%3A", ":");
+    match lumen_core::remote::url(&file) {
+        Some(url) => axum::response::Redirect::temporary(&url).into_response(),
+        None => StatusCode::NOT_FOUND.into_response(),
+    }
 }
 
 /// Sobe o servidor em `0.0.0.0:port` e anuncia na rede.
@@ -1217,10 +1244,15 @@ struct WsQuery {
     token: Option<String>,
 }
 
-async fn ws_handler(ws: WebSocketUpgrade, Query(q): Query<WsQuery>, State(st): State<AppState>) -> impl IntoResponse {
+async fn ws_handler(
+    ws: WebSocketUpgrade,
+    ConnectInfo(from): ConnectInfo<SocketAddr>,
+    Query(q): Query<WsQuery>,
+    State(st): State<AppState>,
+) -> impl IntoResponse {
     let screen = q.screen.filter(|s| !s.is_empty() && s.len() <= 64);
     let token = q.token.filter(|t| !t.is_empty() && t.len() <= 128);
-    ws.on_upgrade(move |socket| client(socket, st, screen, token))
+    ws.on_upgrade(move |socket| client(socket, st, screen, token, from.ip()))
 }
 
 fn encode(msg: &ServerMsg) -> Message {
@@ -1268,7 +1300,7 @@ impl Drop for Presence {
     }
 }
 
-async fn client(socket: WebSocket, st: AppState, screen: Option<String>, mut token: Option<String>) {
+async fn client(socket: WebSocket, st: AppState, screen: Option<String>, mut token: Option<String>, from: IpAddr) {
     tracing::debug!(target: "lumen::rede", "conectou: {}", st.device_label(&token, &screen));
     let mut bye = Bye { screen: screen.clone(), who: st.paired(&token), on_event: st.on_event.clone() };
     bye.hello();
@@ -1380,7 +1412,7 @@ async fn client(socket: WebSocket, st: AppState, screen: Option<String>, mut tok
                             out.push(ServerMsg::Error { message: NOT_PAIRED.into() });
                             out.push(ServerMsg::Auth { required: true, paired: false, role: None });
                         }
-                        Ok(cmd) => match st.gate_logged(&token, &screen, cmd) {
+                        Ok(cmd) => match st.gate_logged(&token, &screen, own_video(cmd, from)) {
                             Gate::Apply(cmd) => {
                                 if let Err(e) = st.engine.apply(cmd) {
                                     out.push(ServerMsg::Error { message: e.to_string() });
@@ -1674,6 +1706,10 @@ mod tests {
         };
         assert!(get("/", None).await.ends_with("<html>ok</html>"));
         assert!(get("/tela", None).await.ends_with("<html>ok</html>"), "rota da interface cai no index");
+        let phone = lumen_core::remote::register("192.168.0.7".parse().unwrap(), ":40123/v/abc").unwrap();
+        let there = get(&format!("/media/{}", phone.replace(':', "%3A")), None).await;
+        assert!(there.starts_with("HTTP/1.1 307") && there.contains("location: http://192.168.0.7:40123/v/abc"), "{there}");
+        assert!(get("/media/nada.mp4", None).await.starts_with("HTTP/1.1 404"));
         let part = get("/media/a.txt", Some("bytes=2-4")).await;
         assert!(part.starts_with("HTTP/1.1 206") && part.ends_with("234"), "vídeo precisa de Range: {part}");
         let _ = std::fs::remove_dir_all(dir);

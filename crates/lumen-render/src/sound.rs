@@ -148,11 +148,16 @@ pub struct Follow {
     /// Som principal do canal: escreve o medidor e onde está.
     pub main: Option<(usize, &'static Lead)>,
     asked: Option<Instant>,
+    /// O arquivo vem de um celular pelo Wi-Fi (`lumen_core::remote`).
+    pub remote: bool,
+    /// Conferência da rede, e a última vez que o arquivo foi aberto.
+    net: Option<Instant>,
+    opened: Option<Instant>,
 }
 
 impl Default for Follow {
     fn default() -> Self {
-        Self { key: None, last: None, last_pos: None, healed: None, fade_ms: 0, gain: 1.0, scene: 1.0, main: None, asked: None }
+        Self { key: None, last: None, last_pos: None, healed: None, fade_ms: 0, gain: 1.0, scene: 1.0, main: None, asked: None, remote: false, net: None, opened: None }
     }
 }
 
@@ -161,6 +166,8 @@ impl Follow {
     pub fn reset(&mut self) {
         self.key = None;
         self.last_pos = None;
+        self.net = None;
+        self.opened = Some(Instant::now());
     }
 
     pub fn apply(&mut self, player: &mut Player, pb: &Playback, looped: bool, duration_ms: u64, audible: bool, now_ms: u64) {
@@ -170,11 +177,15 @@ impl Follow {
         let audible = audible && gain > 0.0;
         player.set_volume((level as f32 * gain).round() as u8, !audible || pb.muted);
         self.tell(player, pb, level);
+        if self.remote && pb.playing {
+            self.network(player, pb, looped, duration_ms, now_ms);
+        }
         let changed = self.key != Some(key);
         // Tocando, só corrige deriva grande (cada salto engasga o vídeo e o som).
         let check = pb.playing && self.last.is_none_or(|t| t.elapsed() > Duration::from_secs(5));
         if changed || check {
-            let tol = if changed { 400 } else if audible { 3000 } else { 1500 };
+            // Pela rede, um salto custa esperar de novo: o estado é que segue o player (`network`).
+            let tol = if self.remote { 1500 } else if changed { 400 } else if audible { 3000 } else { 1500 };
             let at = player.position_ms();
             // Player parado no mesmo ponto (aparelho de som travado, arquivo sem o que tocar):
             // pular de novo a cada 5 s não adianta, só enche o registro.
@@ -197,6 +208,32 @@ impl Follow {
             self.healed = Some(Instant::now());
             let should_play = pb.playing && target_ms(pb, looped, duration_ms, now_ms).is_some();
             heal(player, should_play, audible && !pb.muted);
+        }
+    }
+
+    /// Vídeo do celular: enquanto falta rede, avisa o núcleo para o relógio esperar; se o arquivo
+    /// foi cortado no meio (o celular saiu da rede), abre de novo de onde parou até conseguir.
+    fn network(&mut self, player: &mut Player, pb: &Playback, looped: bool, duration_ms: u64, now_ms: u64) {
+        if self.net.is_some_and(|t| t.elapsed() < Duration::from_millis(200)) {
+            return;
+        }
+        self.net = Some(Instant::now());
+        // Sem `eof-reached` = ainda abrindo (ou não abriu).
+        let end = player.flag("eof-reached");
+        let here = pb.position_at(now_ms);
+        let cut = end == Some(true) && (duration_ms == 0 || here + 2000 < duration_ms);
+        if end.is_some() && !cut && player.flag("paused-for-cache") != Some(true) {
+            return;
+        }
+        let at = player.position_ms().filter(|_| end.is_some()).unwrap_or(pb.position_ms);
+        if self.main.is_some() {
+            lumen_core::remote::waiting(at, pb.at_ms);
+        }
+        // Abrindo, dá tempo de a libmpv desistir sozinha (`network-timeout`).
+        let patience = if end.is_none() { 12 } else { 2 };
+        if (cut || end.is_none()) && self.opened.is_none_or(|t| t.elapsed() > Duration::from_secs(patience)) {
+            self.opened = Some(Instant::now());
+            player.reload(looped, at);
         }
     }
 
@@ -323,6 +360,7 @@ impl Track {
             }
             self.file = path.to_string();
             self.follow.reset();
+            self.follow.remote = path.starts_with("http://");
         }
         self.player.drain_events();
         self.follow.apply(&mut self.player, pb, looped, duration_ms, true, now_ms);
