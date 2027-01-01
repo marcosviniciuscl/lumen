@@ -1996,7 +1996,7 @@ mod tests {
         assert!(http(here(&server), "GET /app HTTP/1.1", b"").await.contains("Versão 0.2.0"));
 
         let none = start(Engine::new(Db::open_in_memory().unwrap()), Config::new("T", 0)).await.unwrap();
-        assert!(http(none.addr, "GET /app/android.json HTTP/1.1", b"").await.starts_with("HTTP/1.1 404"));
+        assert!(http(here(&none), "GET /app/android.json HTTP/1.1", b"").await.starts_with("HTTP/1.1 404"));
     }
 
     #[tokio::test]
@@ -2029,8 +2029,10 @@ mod tests {
         let (mut slow, _) = connect_async(format!("ws://{}/camera/watch?id=cam&fps=10", here(&server))).await.unwrap();
         // 1 s de câmera a uns 100 quadros por segundo; a prévia recebe perto de 10.
         let feeder = tokio::spawn(async move {
-            for i in 0..100u8 {
-                tx.send_replace(Bytes::copy_from_slice(&[i, 1]));
+            // Pelo relógio, não pela conta: no Windows cada espera de 10 ms leva uns 16.
+            let start = std::time::Instant::now();
+            while start.elapsed() < std::time::Duration::from_secs(1) {
+                tx.send_replace(Bytes::from_static(b"quadro"));
                 tokio::time::sleep(std::time::Duration::from_millis(10)).await;
             }
             tx.send_replace(Bytes::from_static(b"ultimo"));
