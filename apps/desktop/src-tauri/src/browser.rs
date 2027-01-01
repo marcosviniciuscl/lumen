@@ -228,7 +228,7 @@ fn sound_env(app: &AppHandle, cmd: &mut Command) {
         return;
     }
     let st = app.state::<AppState>();
-    let dev = crate::load_general(&st.engine.db()).audio_device.unwrap_or_default();
+    let dev = crate::sound::direct(crate::load_general(&st.engine.db())).audio_device.unwrap_or_default();
     if let Some(sink) = dev.strip_prefix("pulse/").or_else(|| dev.strip_prefix("pipewire/")) {
         cmd.env("PULSE_SINK", sink);
     } else if let Some(alsa) = dev.strip_prefix("alsa/") {

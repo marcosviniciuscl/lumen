@@ -24,6 +24,7 @@ use lumen_core::model::{FooterKind, Layer, LiveState, MediaRef, OutputMode, Play
 use lumen_core::settings::GeneralSettings;
 use lumen_core::MediaKind;
 use lumen_render::mpv::Api;
+use lumen_render::computer::{ComputerSound, Program};
 use lumen_render::route::{BrowserRoute, Leg};
 use lumen_render::sound::{meter, test_tone, AudioDevice, Effects, Lead, Track, SCREEN};
 use serde::Serialize;
@@ -85,6 +86,31 @@ pub fn start(app: &AppHandle) {
         }
     });
 }
+
+/// A caixa da igreja enquanto o som do computador passa pelo Lumen: o padrão do sistema é a saída
+/// muda, então os sons do Lumen vão direto ao aparelho.
+static CHURCH_NOW: Mutex<Option<String>> = Mutex::new(None);
+
+/// As configurações com o aparelho da igreja que vale agora.
+pub fn direct(mut g: GeneralSettings) -> GeneralSettings {
+    if let Some(d) = CHURCH_NOW.lock().ok().and_then(|c| c.clone()) {
+        g.audio_device = Some(d);
+    }
+    g
+}
+
+/// A caixa da igreja com o som do computador passando por aqui (`None`: a escolhida serve).
+fn church_now(chosen: Option<&str>, outputs: &[String], real: Option<String>) -> Option<String> {
+    let fits = match chosen {
+        None => false,
+        // Direto no ALSA, não passa pelo PipeWire: nada a trocar.
+        Some(d) => !wired(d) || outputs.iter().any(|o| o == sink(d)),
+    };
+    if fits { chosen.map(str::to_string) } else { real.map(|r| format!("pipewire/{r}")) }
+}
+
+/// Os programas do computador, para a tela de Som.
+static PROGRAMS: Mutex<(bool, Vec<Program>)> = Mutex::new((false, vec![]));
 
 /// As configurações gerais mudaram.
 pub fn settings_changed(app: &AppHandle, g: &GeneralSettings) {
@@ -212,8 +238,6 @@ impl Plan {
         let extra = |c| g.extra_plays(c, found, default);
         let mut browser: Vec<Leg> = vec![];
         let church = g.church_volume(Channel::Browser);
-        // O PipeWire só leva a aparelhos dele (e aos do PulseAudio, que são os mesmos).
-        let wired = |d: &str| d.starts_with("pipewire/") || d.starts_with("pulse/");
         if church > 0 {
             browser.push((g.audio_device.as_deref().filter(|d| wired(d)).map(|d| sink(d).to_string()), church));
         }
@@ -226,11 +250,19 @@ impl Plan {
     }
 }
 
+/// O PipeWire só leva a aparelhos dele (e aos do PulseAudio, que são os mesmos).
+fn wired(d: &str) -> bool {
+    d.starts_with("pipewire/") || d.starts_with("pulse/")
+}
+
 /// Alguma saída além da da igreja está em uso? Só aí é preciso vigiar os aparelhos.
 fn many(g: &GeneralSettings) -> bool {
     let r = &g.sound.routes;
     [&r.video, &r.music, &r.quiz, &r.browser].iter().any(|l| l.iter().any(|i| i != lumen_core::mixer::CHURCH))
 }
+
+/// O som do computador não abriu: espera isto para tentar de novo.
+const PC_RETRY: Duration = Duration::from_secs(10);
 
 /// De quanto em quanto confere se os aparelhos continuam ligados.
 const LOOK: Duration = Duration::from_secs(3);
@@ -283,7 +315,59 @@ fn run(app: AppHandle, api: Arc<Api>, mut g: GeneralSettings, rx: Receiver<Msg>)
     // O telão principal segue as cenas? (Telas; só importa se alguma cena mexe no som)
     let mut follows = false;
     let mut asked: Option<Instant> = None;
+    // O som do computador inteiro. `g` leva o aparelho da igreja que vale agora; `saved`, o escolhido.
+    let mut saved = g.clone();
+    let mut pc: Option<ComputerSound> = None;
+    let mut pc_tried: Option<Instant> = None;
     loop {
+        if pc.as_mut().is_some_and(|p| !p.alive()) || (pc.is_some() && !saved.sound.computer) {
+            // Desligou a chave, ou o sistema de som reiniciou.
+            pc = None;
+            pc_tried = None;
+            tracing::debug!(target: "lumen::som", "som do computador: voltou ao normal");
+        }
+        let mut fresh = false;
+        if saved.sound.computer && pc.is_none() && pc_tried.is_none_or(|t| t.elapsed() > PC_RETRY) {
+            pc_tried = Some(Instant::now());
+            pc = ComputerSound::open();
+            fresh = pc.is_some();
+            if !fresh {
+                tracing::warn!("som do computador: não deu para abrir (falta o PipeWire?)");
+            }
+        }
+        let now_on = pc.as_ref().and_then(|p| church_now(saved.audio_device.as_deref(), &p.outputs(), p.real_default()));
+        let device = now_on.clone().or_else(|| saved.audio_device.clone());
+        if device != g.audio_device {
+            let d = device.as_deref();
+            tracing::debug!(target: "lumen::som", "aparelho de som: {}", d.unwrap_or("padrão do sistema"));
+            music.main.set_device(d);
+            video.main.set_device(d);
+            if let Some(fx) = &mut effects {
+                fx.set_device(d);
+            }
+            g.audio_device = device;
+            looked = None;
+        }
+        let told = CHURCH_NOW.lock().map(|mut c| std::mem::replace(&mut *c, now_on.clone()) != now_on).unwrap_or(false);
+        if told {
+            // O telão e o Visualizar também precisam saber.
+            crate::native::refresh(&app);
+            crate::preview::settings_changed(&app, &saved);
+        }
+        if let Some(p) = &mut pc {
+            if fresh {
+                // Só agora: os sons do Lumen já estão direto na caixa.
+                p.take();
+                tracing::debug!(target: "lumen::som", "som do computador: passando pelo Lumen");
+            }
+            let found: Vec<String> = p.outputs().iter().flat_map(|o| [format!("pipewire/{o}"), format!("pulse/{o}")]).collect();
+            p.apply(|name| program_legs(&g, name, &found));
+            p.listen();
+        }
+        if let Ok(mut l) = PROGRAMS.lock() {
+            let volume = |n: &str| Some(g.program(n)).filter(|p| !p.muted).map_or(0, |p| p.volume);
+            *l = (pc.is_some(), pc.as_ref().map(|p| p.programs(volume)).unwrap_or_default());
+        }
         let uses = st.scene_set.on && st.scene_set.scenes.iter().any(|s| s.sound.music() < 1.0);
         if uses && asked.is_none_or(|t| t.elapsed() > LOOK) {
             asked = Some(Instant::now());
@@ -297,11 +381,12 @@ fn run(app: AppHandle, api: Arc<Api>, mut g: GeneralSettings, rx: Receiver<Msg>)
         let wanted = scene_music(&st, follows);
         let wait = if rising(st.live_audio.is_some(), &st.audio_playback) || rising(st.live_media.is_some(), &st.playback) || scene != wanted {
             33
-        } else if meter::watched() && (playing || route.is_some()) {
+        } else if meter::watched() && (playing || route.is_some() || pc.is_some()) {
             60
         } else if st.interactive.showing == Some(Showing::Quiz)
             || (playing && !(music.extra.is_empty() && video.extra.is_empty()))
             || route.as_ref().is_some_and(|r| r.settling())
+            || pc.is_some()
         {
             100
         } else {
@@ -315,16 +400,11 @@ fn run(app: AppHandle, api: Arc<Api>, mut g: GeneralSettings, rx: Receiver<Msg>)
                     music.set_fade(fade);
                     video.set_fade(fade);
                 }
-                if new.audio_device != g.audio_device {
-                    let d = new.audio_device.as_deref();
-                    tracing::debug!(target: "lumen::som", "aparelho de som: {}", d.unwrap_or("padrão do sistema"));
-                    music.main.set_device(d);
-                    video.main.set_device(d);
-                    if let Some(fx) = &mut effects {
-                        fx.set_device(d);
-                    }
-                }
-                g = *new;
+                // O aparelho muda no começo da volta.
+                let device = g.audio_device.take();
+                saved = *new;
+                g = saved.clone();
+                g.audio_device = device;
                 looked = None;
             }
             Ok(Msg::Test(device, volume)) => {
@@ -340,7 +420,7 @@ fn run(app: AppHandle, api: Arc<Api>, mut g: GeneralSettings, rx: Receiver<Msg>)
             }
             Ok(Msg::Browser(reply)) => {
                 // Direto na placa (ALSA), o PipeWire não alcança o aparelho.
-                let direct = g.audio_device.as_deref().is_some_and(|d| !d.starts_with("pipewire/") && !d.starts_with("pulse/"));
+                let direct = g.audio_device.as_deref().is_some_and(|d| !wired(d));
                 if route.is_none() && !direct {
                     route = BrowserRoute::open();
                     tracing::debug!(target: "lumen::som", "saída própria do navegador: {}", if route.is_some() { "aberta" } else { "não deu (toca direto na da igreja)" });
@@ -440,6 +520,12 @@ fn run(app: AppHandle, api: Arc<Api>, mut g: GeneralSettings, rx: Receiver<Msg>)
     }
 }
 
+/// Para onde vai um programa do computador: nome da caixa no PipeWire e volume.
+fn program_legs(g: &GeneralSettings, name: &str, found: &[String]) -> Vec<Leg> {
+    let plays = g.program_plays(name, found);
+    plays.into_iter().filter_map(|p| Some((Some(sink(p.device.as_deref().filter(|d| wired(d))?).to_string()), p.volume))).collect()
+}
+
 /// Quanto da música sobra com a cena que está no telão principal.
 fn scene_music(st: &LiveState, follows: bool) -> f32 {
     if !follows {
@@ -491,7 +577,7 @@ pub fn sound_info(app: AppHandle) -> SoundInfo {
 /// Bipe curto numa saída da tela de Som (sem `out`, na da igreja), no volume dela.
 #[tauri::command]
 pub fn sound_test(app: AppHandle, out: Option<String>) -> Result<(), String> {
-    let g = crate::load_general(&app.state::<AppState>().engine.db());
+    let g = direct(crate::load_general(&app.state::<AppState>().engine.db()));
     let id = out.unwrap_or_else(|| lumen_core::mixer::CHURCH.into());
     let o = g.sound_outs().into_iter().find(|o| o.id == id).ok_or("Essa saída não existe mais.")?;
     if o.device.is_none() && o.id != lumen_core::mixer::CHURCH {
@@ -502,6 +588,23 @@ pub fn sound_test(app: AppHandle, out: Option<String>) -> Result<(), String> {
     } else {
         Err("O som precisa da libmpv (vem junto do programa instalado).".into())
     }
+}
+
+#[derive(Serialize)]
+pub struct ComputerInfo {
+    /// Dá para passar o som do computador por aqui? (Linux com PipeWire)
+    supported: bool,
+    on: bool,
+    programs: Vec<Program>,
+}
+
+/// O som do computador na tela de Som: os programas abertos e o medidor de cada um.
+#[tauri::command(async)]
+pub fn sound_programs(app: AppHandle) -> ComputerInfo {
+    static TOOLS: std::sync::OnceLock<bool> = std::sync::OnceLock::new();
+    let tools = *TOOLS.get_or_init(lumen_render::computer::supported);
+    let (on, programs) = PROGRAMS.lock().map(|p| p.clone()).unwrap_or_default();
+    ComputerInfo { supported: tools && app.state::<Sound>().available.load(Ordering::Relaxed), on, programs }
 }
 
 /// Os medidores: vídeo, música, quiz, navegador e Visualizar, de 0 a 1. Chamar é o que os liga.
@@ -530,6 +633,17 @@ mod tests {
         assert!(p.video.is_empty() && p.music.is_empty());
         g.sound.routes.browser = vec![];
         assert!(Plan::new(&g, &found, None).browser.is_empty());
+    }
+
+    #[test]
+    fn lumen_plays_straight_in_the_church_box() {
+        let outs = ["p2".to_string(), "usb".into()];
+        let now = |chosen| church_now(chosen, &outs, Some("p2".into()));
+        assert_eq!(now(None).as_deref(), Some("pipewire/p2"));
+        assert_eq!(now(Some("pulse/usb")).as_deref(), Some("pulse/usb"));
+        // Tirou a placa escolhida: a igreja continua na padrão, não na saída muda.
+        assert_eq!(now(Some("pipewire/sumiu")).as_deref(), Some("pipewire/p2"));
+        assert_eq!(now(Some("alsa/hw:0")).as_deref(), Some("alsa/hw:0"));
     }
 
     #[test]

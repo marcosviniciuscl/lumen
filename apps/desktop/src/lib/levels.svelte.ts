@@ -1,5 +1,6 @@
 // Medidores de som. Só mede enquanto alguma tela os mostra (`watch` num $effect).
 import { api } from "./api";
+import type { ComputerInfo } from "./mixer";
 
 class Levels {
   video = $state(0);
@@ -7,6 +8,9 @@ class Levels {
   quiz = $state(0);
   browser = $state(0);
   preview = $state(0);
+  /** Os programas do computador; só com alguém em `watchComputer`. */
+  computer = $state<ComputerInfo>({ supported: false, on: false, programs: [] });
+  private computerViewers = 0;
   private viewers = 0;
   private timer: ReturnType<typeof setInterval> | undefined;
 
@@ -20,10 +24,16 @@ class Levels {
     };
   };
 
+  watchComputer = () => {
+    this.computerViewers++;
+    return () => void this.computerViewers--;
+  };
+
   private async read() {
     if (document.hidden) return;
     try {
       const l = await api.soundLevels();
+      if (this.computerViewers > 0) this.computer = await api.soundPrograms();
       if (this.viewers > 0) this.show(l);
     } catch {
       // sem o programa (ou de saída): fica como está

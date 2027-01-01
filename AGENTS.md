@@ -62,6 +62,9 @@ https://github.com/marcosviniciuscl/lumen
   imagens (alto-falante, HDMI do telão, placa da mesa de som).
 - O usuário roda o programa no Linux (Debian) em casa e também em outro PC; o celular é Android.
 
+- **Windows fica para depois, tudo de uma vez** (pedido do usuário): o que só funcionar no Linux
+  entra em [`docs/WINDOWS.md`](docs/WINDOWS.md) no mesmo commit.
+
 ## Estrutura
 
 ```
@@ -550,6 +553,14 @@ scripts/versao.sh       Muda a versão em todos os arquivos (`correcao`, `novida
     "som" (`sound::browser_sink`), porque os processos morrem junto com a thread que os criou. Sem
     as ferramentas do PipeWire, ou com a saída da igreja direto no ALSA, volta ao jeito antigo
     (`PULSE_SINK` do aparelho da igreja);
+  - **som do computador inteiro** (`lumen_render::computer`, Linux; `general.sound.computer`,
+    desligado por padrão): a saída muda `lumen_computador` vira a padrão do sistema, e cada programa é
+    capturado direto do fluxo dele por um `pw-loopback` por saída. A ponte nasce na saída muda, recebe
+    o volume e só então vai à caixa (senão estoura em 100%). Programa novo: só no técnico
+    (`GeneralSettings::program`). Os sons do Lumen levam `lumen.own=true` (`own_volume`) e nunca são
+    capturados. Com a chave ligada, "padrão do sistema" seria a saída muda: quem abre som no Lumen usa
+    o aparelho de `sound::direct`, nunca `audio_device` cru. Ordem ao ligar: `open`, sons do Lumen
+    presos à caixa, `take`. Um `sh` à parte devolve a saída padrão se o Lumen cair;
   - `preview.rs`: **Visualizar** da Mídia: um player da libmpv que mostra só na janela
     (`MediaPreview.svelte` busca os quadros com `preview_frame`) e toca só na **saída do técnico**
     (`general.tech_device`). Na dúvida, mudo (`ear`): sem saída escolhida, desligada ou igual à da
@@ -915,7 +926,8 @@ dependências, HTTP na rede local, um recurso sem uso). Não crie avisos novos.
   - `heal` tira o mudo do fluxo quando o Lumen não pediu mudo. A libmpv **não avisa** quando o
     `ao-mute` muda (não o ponha em `WATCHED`): `Player::system_mute` pergunta sem esperar, e
     `clear_system_mute` manda sempre (o `set` pula valor repetido, e só tirava uma vez).
-  `crates/lumen-render/tests/sound.rs` confere tudo num PipeWire separado, sem tocar nada.
+  `crates/lumen-render/tests/sound.rs` confere tudo num PipeWire separado (`tests/room`), sem tocar
+  nada; `tests/computer.rs` faz o mesmo com o som do computador inteiro.
 - **Som no alto-falante do notebook junto com o P2:** não é do Lumen; é o "Auto-Mute Mode" da placa
   desligado. `amixer -c PCH sset 'Auto-Mute Mode' Enabled`.
 - **Testes do renderizador:** o primeiro quadro de um fade tem opacidade 0. Use `Transition::Cut`.

@@ -660,6 +660,10 @@ export const mock = {
           x && p.playing && !p.muted ? Math.max(0, 0.7 + Math.random() * 0.25 + Math.log10(Math.max(1, p.volume) / 100)) : 0;
         return [on(state.playback, state.live_media?.kind === "video"), on(state.audio_playback, state.live_audio), 0, 0, 0];
       }
+      case "sound_programs": {
+        const on = (JSON.parse(localStorage.getItem(GENERAL_KEY) ?? "{}") as Partial<GeneralSettings>).sound?.computer ?? false;
+        return { supported: true, on, programs: on ? [{ name: "Google Chrome", level: 0.5 + Math.random() * 0.3 }, { name: "VLC media player", level: 0 }] : [] };
+      }
       case "sound_test": throw new Error("O teste de som só existe no programa instalado.");
       case "bug_report":
       case "open_reports_folder":

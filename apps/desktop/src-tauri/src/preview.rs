@@ -128,7 +128,7 @@ pub fn preview_open(app: AppHandle, id: i64, volume: u8) -> CmdResult<()> {
     let st = app.state::<AppState>();
     let db = st.engine.db();
     let m = db.get_media(id).map_err(err)?;
-    let general = crate::load_general(&db);
+    let general = crate::sound::direct(crate::load_general(&db));
     let perf = lumen_core::perf::PerfSettings::load(&db).ok().flatten().unwrap_or_default();
     drop(db);
     let path = crate::media::media_dir(&app)?.join(&m.file).to_string_lossy().into_owned();
@@ -196,7 +196,7 @@ pub fn preview_close(app: AppHandle) {
 
 /// As configurações gerais mudaram (saídas, volumes).
 pub fn settings_changed(app: &AppHandle, g: &GeneralSettings) {
-    app.state::<Preview>().send(Msg::General(Box::new(g.clone())));
+    app.state::<Preview>().send(Msg::General(Box::new(crate::sound::direct(g.clone()))));
 }
 
 /// Volume do canal Visualizar e da saída do técnico (tela de Som), de 0 a 1 cada.

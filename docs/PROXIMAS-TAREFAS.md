@@ -1,6 +1,20 @@
 # Próximas tarefas
 
+O que falta no Windows está em [WINDOWS.md](WINDOWS.md), para fazer tudo de uma vez.
+
 Leia antes o `AGENTS.md` (regras, estrutura, comandos).
+
+## Etapa 3 do som: som do computador inteiro (01/01/2027)
+
+- **Chave na tela de Som** ("Passar o som do computador pelo Lumen", desligada por padrão, só Linux).
+- **Um canal por programa**, com volume, mudo, medidor e saídas. Programa novo começa só no Técnico;
+  a escolha de cada um fica guardada.
+- Fechou, caiu ou desligou a chave: a saída padrão do sistema volta sozinha.
+- Testado num PipeWire separado: programa novo não vaza para a igreja, sem estouro ao começar, dois
+  programas juntos, programa preso a uma caixa e queda de verdade do Lumen.
+
+Sem prancha no Penpot (segue a tela de Som). Falta conferir no programa, com placas de verdade:
+Chrome e VLC, tirar e pôr a placa USB com a chave ligada e fechar o Lumen com um programa tocando.
 
 ## Etapa 2 do som: tela de Som (01/01/2027)
 
@@ -31,8 +45,7 @@ vídeo de celular em HEVC, o som numa segunda placa, o começo suave na mesa e o
 **Próximas etapas (mostrar o roteiro antes de programar):**
 
 2. **Tela de Som:** feita (acima).
-3. **Som do computador inteiro:** o Lumen como saída padrão do Linux (PipeWire), um canal por
-   programa; fechou ou caiu, o som volta ao normal. Windows depois.
+3. **Som do computador inteiro:** feito (acima). Windows depois.
 4. **Celulares:** projetar sem copiar o arquivo, receber por DLNA e controle web para iPhone.
 
 ## Captura leve, automações, Bíblia em partes e Parar no app (31/12/2026)

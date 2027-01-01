@@ -330,6 +330,11 @@ o aviso de licença fica embaixo da tela da Bíblia.
   precisa de um aparelho próprio. Os medidores mostram o que está tocando, e cada cena pode abaixar
   a música ou deixá-la muda. O Visualizar sai só pelo técnico. O navegador em várias saídas
   funciona no Linux, com PipeWire.
+- **Som do computador inteiro** (Linux): na tela de Som, ligue "Passar o som do computador pelo
+  Lumen". Cada programa (Chrome, VLC…) vira um canal, com volume e saídas. Um programa novo começa
+  só no Técnico, para nada sair na igreja sem querer; sem uma saída do técnico, ele fica sem som até
+  você marcar outra. Com a chave ligada, as teclas de volume do computador não mudam o som. Ao
+  desligar a chave ou fechar o Lumen, tudo volta ao normal.
 - **Músicas:** `[Verso 1]`, `[Coro]`… marcam seções. Uma linha em branco começa um novo slide.
   Blocos com mais de 4 linhas são divididos sozinhos.
 - **Cifras:** escreva os acordes na linha de cima da letra, como nos sites de cifra (dá para colar

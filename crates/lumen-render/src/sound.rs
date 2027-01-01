@@ -255,25 +255,30 @@ pub fn own_volume() {
 #[cfg(any(target_os = "linux", test))]
 const RESTORE: &str = "state.restore-props";
 
-/// `PIPEWIRE_PROPS` com a nossa chave (o que a pessoa já tiver posto continua).
+/// O que os sons do Lumen levam: sem volume guardado, e a marca de que são dele (`computer.rs`).
+#[cfg(any(target_os = "linux", test))]
+const OURS: [(&str, &str); 2] = [(RESTORE, "false"), (crate::computer::OWN, "true")];
+
+/// `PIPEWIRE_PROPS` com as nossas chaves (o que a pessoa já tiver posto continua).
 #[cfg(any(target_os = "linux", test))]
 fn pipewire_props(current: Option<&str>) -> String {
     let now = current.unwrap_or("").trim();
-    if now.contains(RESTORE) {
-        return now.to_string();
+    let mut all = now.strip_prefix('{').and_then(|r| r.strip_suffix('}')).unwrap_or(now).trim().to_string();
+    for (k, v) in OURS.iter().filter(|(k, _)| !now.contains(k)) {
+        all = format!("{all} {k} = {v}");
     }
-    let rest = now.strip_prefix('{').and_then(|r| r.strip_suffix('}')).unwrap_or(now).trim();
-    if rest.is_empty() { format!("{{ {RESTORE} = false }}") } else { format!("{{ {rest} {RESTORE} = false }}") }
+    format!("{{ {} }}", all.trim())
 }
 
 /// O mesmo para quem usa a entrada do PulseAudio.
 #[cfg(any(target_os = "linux", test))]
 fn pulse_prop(current: Option<&str>) -> String {
     let now = current.unwrap_or("").trim();
-    if now.contains(RESTORE) {
-        return now.to_string();
+    let mut all = now.to_string();
+    for (k, v) in OURS.iter().filter(|(k, _)| !now.contains(k)) {
+        all = format!("{all} {k}={v}");
     }
-    format!("{now} {RESTORE}=false").trim_start().to_string()
+    all.trim().to_string()
 }
 
 /// Onde abrir o arquivo (`Player::load_at`): onde ele deveria estar agora; já acabou, no fim
@@ -519,11 +524,11 @@ mod tests {
 
     #[test]
     fn keeps_what_was_already_in_the_sound_variables() {
-        assert_eq!(pipewire_props(None), "{ state.restore-props = false }");
-        assert_eq!(pipewire_props(Some("{ node.latency = 256/48000 }")), "{ node.latency = 256/48000 state.restore-props = false }");
-        assert_eq!(pipewire_props(Some("{ state.restore-props = true }")), "{ state.restore-props = true }");
-        assert_eq!(pulse_prop(None), "state.restore-props=false");
-        assert_eq!(pulse_prop(Some("media.role=video")), "media.role=video state.restore-props=false");
+        assert_eq!(pipewire_props(None), "{ state.restore-props = false lumen.own = true }");
+        assert_eq!(pipewire_props(Some("{ node.latency = 256/48000 }")), "{ node.latency = 256/48000 state.restore-props = false lumen.own = true }");
+        assert_eq!(pipewire_props(Some("{ state.restore-props = true }")), "{ state.restore-props = true lumen.own = true }");
+        assert_eq!(pulse_prop(None), "state.restore-props=false lumen.own=true");
+        assert_eq!(pulse_prop(Some("media.role=video")), "media.role=video state.restore-props=false lumen.own=true");
         // Aberto de novo por ele mesmo: não repete.
         assert_eq!(pulse_prop(Some(&pulse_prop(None))), pulse_prop(None));
     }

@@ -15,7 +15,14 @@ export type SoundSettings = {
   browser_muted: boolean;
   preview_volume: number;
   preview_muted: boolean;
+  /** O som do computador inteiro passa pelo Lumen (Linux). */
+  computer: boolean;
+  /** Programas já ajustados; um novo começa só no técnico. */
+  programs: ProgramSound[];
 };
+export type ProgramSound = { name: string; volume: number; muted: boolean; routes: string[] };
+/** O que o programa conta: `programs` são os abertos no som agora. */
+export type ComputerInfo = { supported: boolean; on: boolean; programs: { name: string; level: number }[] };
 
 export const defaultSound = (): SoundSettings => ({
   outs: [
@@ -27,6 +34,8 @@ export const defaultSound = (): SoundSettings => ({
   browser_muted: false,
   preview_volume: 100,
   preview_muted: false,
+  computer: false,
+  programs: [],
 });
 
 /** As saídas com o aparelho de cada uma: o da igreja e o do técnico são os das configurações gerais. */
@@ -60,6 +69,7 @@ export function withoutOut(g: GeneralSettings, id: string): Partial<GeneralSetti
       ...g.sound,
       outs: g.sound.outs.filter((o) => o.id !== id),
       routes: { video: off(r.video), music: off(r.music), quiz: off(r.quiz), browser: off(r.browser) },
+      programs: g.sound.programs.map((p) => ({ ...p, routes: off(p.routes) })),
     },
   };
 }
@@ -69,6 +79,16 @@ export function withRoute(g: GeneralSettings, c: ChannelId, id: string): Partial
   const l = g.sound.routes[c];
   const routes = { ...g.sound.routes, [c]: l.includes(id) ? l.filter((x) => x !== id) : [...l, id] };
   return { sound: { ...g.sound, routes } };
+}
+
+/** O ajuste de um programa (igual ao `program` do Rust). */
+export const programOf = (g: GeneralSettings, name: string): ProgramSound =>
+  g.sound.programs.find((p) => p.name === name) ?? { name, volume: 100, muted: false, routes: [TECH] };
+
+export function withProgram(g: GeneralSettings, p: ProgramSound): Partial<GeneralSettings> {
+  const has = g.sound.programs.some((x) => x.name === p.name);
+  const programs = has ? g.sound.programs.map((x) => (x.name === p.name ? p : x)) : [...g.sound.programs, p];
+  return { sound: { ...g.sound, programs } };
 }
 
 const sink = (d: string) => d.slice(d.indexOf("/") + 1);

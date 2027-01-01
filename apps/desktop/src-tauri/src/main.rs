@@ -998,6 +998,7 @@ fn main() {
             sound::sound_info,
             sound::sound_test,
             sound::sound_levels,
+            sound::sound_programs,
             debug::ui_log,
             debug::bug_report,
             debug::open_reports_folder,

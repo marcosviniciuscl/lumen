@@ -35,7 +35,7 @@ pub struct BrowserRoute {
     count: u32,
 }
 
-fn command(program: &str) -> Command {
+pub(crate) fn command(program: &str) -> Command {
     let mut c = Command::new(program);
     c.stdin(Stdio::null()).stdout(Stdio::null()).stderr(Stdio::null());
     #[cfg(target_os = "linux")]
@@ -52,39 +52,41 @@ fn command(program: &str) -> Command {
     c
 }
 
-fn close(c: &mut Child) {
+pub(crate) fn close(c: &mut Child) {
     let _ = c.kill();
     let _ = c.wait();
 }
 
-/// A saída de mentira já apareceu no sistema?
-fn exists() -> bool {
-    let out = Command::new("pw-cli").args(["info", BROWSER_SINK]).stdin(Stdio::null()).output();
-    out.is_ok_and(|o| String::from_utf8_lossy(&o.stdout).contains(BROWSER_SINK))
+/// Cria uma saída de mentira, que existe enquanto o processo devolvido viver. `None`: sem PipeWire
+/// (ou sem os programas dele).
+pub(crate) fn fake_sink(name: &str, label: &str) -> Option<Child> {
+    if !cfg!(target_os = "linux") || !command("pw-loopback").arg("--version").status().is_ok_and(|s| s.success()) {
+        return None;
+    }
+    let mut owner = command("pw-cli").stdin(Stdio::piped()).spawn().ok()?;
+    // `priority.session` baixa: nunca vira a saída padrão sozinha.
+    let node = format!(
+        "create-node adapter {{ factory.name=support.null-audio-sink node.name={name} \
+         node.description=\"{label}\" media.class=Audio/Sink audio.position=[FL FR] priority.session=1 }}\n"
+    );
+    let wrote = owner.stdin.as_mut().is_some_and(|i| i.write_all(node.as_bytes()).and_then(|()| i.flush()).is_ok());
+    let t0 = Instant::now();
+    while wrote && t0.elapsed() < Duration::from_secs(2) {
+        let out = Command::new("pw-cli").args(["info", name]).stdin(Stdio::null()).output();
+        if out.is_ok_and(|o| String::from_utf8_lossy(&o.stdout).contains(name)) {
+            return Some(owner);
+        }
+        std::thread::sleep(Duration::from_millis(50));
+    }
+    close(&mut owner);
+    None
 }
 
 impl BrowserRoute {
     /// Cria a saída de mentira. `None`: sem PipeWire (ou sem os programas dele).
     pub fn open() -> Option<Self> {
-        if !cfg!(target_os = "linux") || !command("pw-loopback").arg("--version").status().is_ok_and(|s| s.success()) {
-            return None;
-        }
-        let mut owner = command("pw-cli").stdin(Stdio::piped()).spawn().ok()?;
-        // `priority.session` baixa: nunca vira a saída padrão do computador.
-        let node = format!(
-            "create-node adapter {{ factory.name=support.null-audio-sink node.name={BROWSER_SINK} \
-             node.description=\"Lumen (navegador)\" media.class=Audio/Sink audio.position=[FL FR] priority.session=1 }}\n"
-        );
-        let wrote = owner.stdin.as_mut().is_some_and(|i| i.write_all(node.as_bytes()).and_then(|()| i.flush()).is_ok());
-        let t0 = Instant::now();
-        while wrote && t0.elapsed() < Duration::from_secs(2) {
-            if exists() {
-                return Some(Self { owner, wires: vec![], ear: None, count: 0 });
-            }
-            std::thread::sleep(Duration::from_millis(50));
-        }
-        close(&mut owner);
-        None
+        let owner = fake_sink(BROWSER_SINK, "Lumen (navegador)")?;
+        Some(Self { owner, wires: vec![], ear: None, count: 0 })
     }
 
     /// Ainda vale? (o PipeWire pode ter reiniciado)

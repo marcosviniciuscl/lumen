@@ -1,6 +1,6 @@
 // Tipos espelhados do núcleo em Rust (crates/lumen-core/src/model.rs) e
 // funções para chamar os comandos do Tauri.
-import type { SoundSettings } from "./mixer";
+import type { ComputerInfo, SoundSettings } from "./mixer";
 import { invoke as tauriInvoke } from "@tauri-apps/api/core";
 import { debugOn, dlog } from "./debug";
 import { listen } from "@tauri-apps/api/event";
@@ -574,6 +574,8 @@ export const api = {
   /** Bipe numa saída da tela de Som (sem `out`, na da igreja). */
   soundTest: (out?: string) => invoke<void>("sound_test", { out: out ?? null }),
   /** Medidores: vídeo, música, quiz, navegador e Visualizar, de 0 a 1. */
+  /** O som dos programas do computador (tela de Som). */
+  soundPrograms: () => invoke<ComputerInfo>("sound_programs"),
   soundLevels: () => invoke<number[]>("sound_levels"),
   bibleBooks: () => invoke<[number, string][]>("bible_books"),
   bibleLookup: (reference: string, version: string) => invoke<BibleLookup>("bible_lookup", { reference, version }),

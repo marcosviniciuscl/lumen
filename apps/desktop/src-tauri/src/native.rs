@@ -179,7 +179,7 @@ fn settings_for(app: &AppHandle, cfg: &OutputConfig) -> Settings {
     let st = app.state::<AppState>();
     let db = st.engine.db();
     let perf = PerfSettings::load(&db).ok().flatten().unwrap_or_default();
-    let general = GeneralSettings::load(&db).unwrap_or_default();
+    let general = crate::sound::direct(GeneralSettings::load(&db).unwrap_or_default());
     drop(db);
     // O link público, se ligado (tunnel.rs); senão o endereço na rede.
     let quiz_url = crate::tunnel::quiz_url(app);

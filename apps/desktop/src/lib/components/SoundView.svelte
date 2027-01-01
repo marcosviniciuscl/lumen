@@ -8,7 +8,7 @@
   import { screens } from "../screens.svelte";
   import { sound } from "../sound.svelte";
   import { busOf, type SceneDef, type SceneSound } from "../scenes";
-  import { after, CHURCH, outProblem, soundOuts, TECH, withOut, withoutOut, withRoute, type ChannelId, type SoundOut } from "../mixer";
+  import { after, CHURCH, outProblem, programOf, soundOuts, TECH, withOut, withoutOut, withProgram, withRoute, type ChannelId, type SoundOut } from "../mixer";
   import type { GeneralSettings } from "../api";
   import Icon from "./Icon.svelte";
   import Meter from "./Meter.svelte";
@@ -25,6 +25,7 @@
     return () => clearInterval(t);
   });
   $effect(() => levels.watch());
+  $effect(() => levels.watchComputer());
 
   const save = (p: Partial<GeneralSettings>) => void live.patchGeneral(p);
 
@@ -40,8 +41,10 @@
     } else timers[key] = setTimeout(() => send(v), 150);
   }
 
-  type Row = { id: ChannelId | "preview"; icon: string; name: string; note: string; volume: number; muted: boolean; level: number;
-    set: (v: number) => void; mute: () => void };
+  type Row = { id: string; icon: string; name: string; note: string; volume: number; muted: boolean; level: number;
+    /** Por onde sai. `route` liga ou desliga uma saída; sem ela, as saídas são fixas. */
+    routes: string[]; route?: (out: string) => void;
+    set: (v: number) => void; mute: () => void; forget?: () => void };
   const rows = $derived.by<Row[]>(() => {
     if (!g || !s) return [];
     const snd = g.sound;
@@ -49,28 +52,51 @@
       set: (v: number) => void live.send({ type: "media_volume", volume: v, audio }),
       mute: () => void live.send({ type: "media_mute", muted: !(audio ? s.audio_playback : s.playback).muted, audio }),
     });
+    const to = (c: ChannelId) => ({ routes: snd.routes[c], route: (o: string) => save(withRoute(g, c, o)) });
     const video = s.live_media?.kind === "video" ? s.live_media : null;
     return [
       { id: "video", icon: "video", name: "Vídeo", note: video ? (video.name ?? video.file) : "nenhum no ar",
-        volume: s.playback.volume, muted: s.playback.muted, level: levels.video, ...media(false) },
+        volume: s.playback.volume, muted: s.playback.muted, level: levels.video, ...media(false), ...to("video") },
       { id: "music", icon: "music", name: "Música", note: s.live_audio ? (s.live_audio.name ?? s.live_audio.file) : "nenhuma tocando",
-        volume: s.audio_playback.volume, muted: s.audio_playback.muted, level: levels.music, ...media(true) },
+        volume: s.audio_playback.volume, muted: s.audio_playback.muted, level: levels.music, ...media(true), ...to("music") },
       { id: "quiz", icon: "clock", name: "Quiz", note: "tique-taque, plim e fanfarra",
-        volume: g.quiz_volume, muted: !g.quiz_sound, level: levels.quiz,
+        volume: g.quiz_volume, muted: !g.quiz_sound, level: levels.quiz, ...to("quiz"),
         set: (v) => save({ quiz_volume: v }), mute: () => save({ quiz_sound: !g.quiz_sound }) },
       { id: "browser", icon: "globe", name: "Navegador", note: "páginas no ar",
-        volume: snd.browser_volume, muted: snd.browser_muted, level: levels.browser,
+        volume: snd.browser_volume, muted: snd.browser_muted, level: levels.browser, ...to("browser"),
         set: (v) => save({ sound: { ...snd, browser_volume: v } }), mute: () => save({ sound: { ...snd, browser_muted: !snd.browser_muted } }) },
       { id: "preview", icon: "eye", name: "Visualizar", note: "só o técnico ouve",
-        volume: snd.preview_volume, muted: snd.preview_muted, level: levels.preview,
+        volume: snd.preview_volume, muted: snd.preview_muted, level: levels.preview, routes: [TECH],
         set: (v) => save({ sound: { ...snd, preview_volume: v } }), mute: () => save({ sound: { ...snd, preview_muted: !snd.preview_muted } }) },
     ];
   });
 
-  const goes = (r: Row, o: SoundOut) => (r.id === "preview" ? o.id === TECH : !!g?.sound.routes[r.id].includes(o.id));
+  // Os programas do computador: os abertos agora e os que já foram ajustados.
+  const pc = $derived(levels.computer);
+  const programs = $derived.by<Row[]>(() => {
+    if (!g || !g.sound.computer) return [];
+    const open = pc.programs.map((p) => p.name);
+    const rest = g.sound.programs.map((p) => p.name).filter((n) => !open.includes(n));
+    return [...open, ...rest].map((name) => {
+      const p = programOf(g, name);
+      const now = pc.programs.find((x) => x.name === name);
+      return {
+        id: `pc:${name}`, icon: "monitor", name, note: now ? "aberto no som" : "não está tocando", volume: p.volume, muted: p.muted, level: now?.level ?? 0,
+        routes: p.routes,
+        route: (o) => save(withProgram(g, { ...p, routes: p.routes.includes(o) ? p.routes.filter((x) => x !== o) : [...p.routes, o] })),
+        set: (v) => save(withProgram(g, { ...p, volume: v })),
+        mute: () => save(withProgram(g, { ...p, muted: !p.muted })),
+        forget: now ? undefined : () => save({ sound: { ...g.sound, programs: g.sound.programs.filter((x) => x.name !== name) } }),
+      };
+    });
+  });
+  const techOff = $derived(outs.length > 1 && !!outProblem(outs[1], outs, sound.devices));
+
+  const goes = (r: Row, o: SoundOut) => r.routes.includes(o.id);
+  const nowhere = (r: Row) => !!r.route && !outs.some((o) => goes(r, o));
   function outLevel(o: SoundOut) {
     if (outProblem(o, outs, sound.devices)) return 0;
-    return after(Math.max(0, ...rows.filter((r) => goes(r, o)).map((r) => r.level)), o.volume);
+    return after(Math.max(0, ...[...rows, ...programs].filter((r) => goes(r, o)).map((r) => r.level)), o.volume);
   }
 
   function options(o: SoundOut) {
@@ -120,6 +146,29 @@
     onchange={(e) => slide(key, +e.currentTarget.value, send, true)} />
 {/snippet}
 
+{#snippet channel(r: Row)}
+        <div class="snd-row">
+          <span class="snd-ch"><Icon name={r.icon} size={18} /><span><b>{r.name}</b><small title={r.note} class={{ "snd-none": nowhere(r) }}>{nowhere(r) ? "sem saída: não toca" : r.note}</small></span></span>
+          <div class="snd-vol">
+            <Meter level={r.level} label={`Medidor: ${r.name}`} />
+            {@render range(r.id, r.volume, `Volume: ${r.name}`, r.set)}
+          </div>
+          <span class="snd-pct">{r.muted ? "mudo" : `${dragging[r.id] ?? r.volume}%`}</span>
+          <button class={["icon snd-mute", { on: r.muted }]} aria-pressed={r.muted} title={r.muted ? "Ligar o som" : "Sem som"} aria-label={`Mudo: ${r.name}`} onclick={r.mute}>
+            <Icon name={r.muted ? "volumeOff" : "volume"} size={16} /></button>
+          <div class="snd-to" role="group" aria-label={`Saídas: ${r.name}`}>
+            {#each outs as o (o.id)}
+              <button class={["snd-sm", { on: goes(r, o) }]} aria-pressed={goes(r, o)} disabled={!r.route}
+                title={!r.route ? "O Visualizar só toca na saída do técnico" : goes(r, o) ? `Sai em ${o.name}` : `Não sai em ${o.name}`}
+                onclick={() => r.route?.(o.id)}>{o.name}</button>
+            {/each}
+            {#if r.forget}
+              <button class="icon ghost snd-ic" title="Esquecer este programa" aria-label={`Esquecer ${r.name}`} onclick={r.forget}><Icon name="trash" size={15} /></button>
+            {/if}
+          </div>
+        </div>
+{/snippet}
+
 <div class="snd scroll">
   <div class="snd-head">
     <h1>Som</h1>
@@ -160,25 +209,31 @@
     <div class="snd-sec"><span class="label">Canais</span></div>
     <div class="snd-rows">
       {#each rows as r (r.id)}
-        <div class="snd-row">
-          <span class="snd-ch"><Icon name={r.icon} size={18} /><span><b>{r.name}</b><small title={r.note} class={{ "snd-none": r.id !== "preview" && !outs.some((o) => goes(r, o)) }}>{r.id !== "preview" && !outs.some((o) => goes(r, o)) ? "sem saída: não toca" : r.note}</small></span></span>
-          <div class="snd-vol">
-            <Meter level={r.level} label={`Medidor: ${r.name}`} />
-            {@render range(r.id, r.volume, `Volume: ${r.name}`, r.set)}
-          </div>
-          <span class="snd-pct">{r.muted ? "mudo" : `${dragging[r.id] ?? r.volume}%`}</span>
-          <button class={["icon snd-mute", { on: r.muted }]} aria-pressed={r.muted} title={r.muted ? "Ligar o som" : "Sem som"} aria-label={`Mudo: ${r.name}`} onclick={r.mute}>
-            <Icon name={r.muted ? "volumeOff" : "volume"} size={16} /></button>
-          <div class="snd-to" role="group" aria-label={`Saídas: ${r.name}`}>
-            {#each outs as o (o.id)}
-              <button class={["snd-sm", { on: goes(r, o) }]} aria-pressed={goes(r, o)} disabled={r.id === "preview"}
-                title={r.id === "preview" ? "O Visualizar só toca na saída do técnico" : goes(r, o) ? `Sai em ${o.name}` : `Não sai em ${o.name}`}
-                onclick={() => r.id !== "preview" && save(withRoute(g, r.id, o.id))}>{o.name}</button>
-            {/each}
-          </div>
-        </div>
+        {@render channel(r)}
       {/each}
     </div>
+
+    {#if pc.supported || g.sound.computer}
+      <div class="snd-sec"><span class="label">Som do computador</span></div>
+      <label class="snd-pc">
+        <span><b>Passar o som do computador pelo Lumen</b>
+          <small>Cada programa (Chrome, VLC…) vira um canal aqui. Um programa novo começa só no Técnico, para nada sair na igreja sem querer. Ao desligar ou fechar o Lumen, o som volta ao normal.</small></span>
+        <input type="checkbox" class="switch" checked={g.sound.computer} onchange={(e) => save({ sound: { ...g.sound, computer: e.currentTarget.checked } })} />
+      </label>
+      {#if g.sound.computer}
+        {#if techOff}
+          <p class="snd-warn"><Icon name="volumeOff" size={16} /> O Técnico não está tocando agora: um programa novo fica sem som até você marcar uma saída para ele.</p>
+        {/if}
+        <div class="snd-rows">
+          {#each programs as r (r.id)}
+            {@render channel(r)}
+          {:else}
+            <p class="muted snd-empty">{pc.on ? "Nenhum programa com som aberto. Eles aparecem aqui quando começam a tocar." : "Preparando…"}</p>
+          {/each}
+        </div>
+        <p class="muted snd-note">Com isso ligado, as teclas de volume do computador não mudam o som: use os volumes desta tela.</p>
+      {/if}
+    {/if}
 
     {#if s.scene_set.on}
       <div class="snd-sec"><span class="label">Som nas cenas</span><span class="muted snd-note">O que acontece com a música enquanto a cena está no telão principal.</span></div>
@@ -228,6 +283,11 @@
   .snd-to .snd-sm.on { background: var(--pr); color: #fff; }
   .snd-to .snd-sm:disabled:not(.on) { opacity: 0.35; }
   .snd-to .snd-sm.on:disabled { opacity: 1; }
+  .snd-pc { display: flex; align-items: center; justify-content: space-between; gap: 20px; padding: 12px 14px; border-radius: 12px; background: var(--s1); cursor: pointer; }
+  .snd-pc b { font-size: 14px; }
+  .snd-pc small { display: block; margin-top: 2px; max-width: 720px; font-size: 12px; line-height: 1.5; color: var(--mu); }
+  .snd-empty { margin: 4px 0; font-size: 13px; }
+  p.snd-note { margin: 0; }
   .snd-scenes { border-radius: 12px; background: var(--s1); padding: 4px 14px; }
   .snd-scene { display: grid; grid-template-columns: minmax(130px, 200px) minmax(160px, 260px) minmax(80px, 1fr); align-items: center; gap: 14px; padding: 8px 0; }
   .snd-scene + .snd-scene { border-top: 1px solid var(--s3); }

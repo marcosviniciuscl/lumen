@@ -507,7 +507,7 @@ impl Player {
         let list = self.get_string("audio-device-list").unwrap_or_default();
         let mut v: Vec<crate::sound::AudioDevice> = serde_json::from_str(&list).unwrap_or_default();
         // A saída do navegador é do próprio Lumen (`route.rs`).
-        v.retain(|d| d.name != "auto" && !d.name.contains(crate::sound::BROWSER_SINK));
+        v.retain(|d| d.name != "auto" && !d.name.contains(crate::sound::BROWSER_SINK) && !d.name.contains(crate::computer::SINK));
         v
     }
 

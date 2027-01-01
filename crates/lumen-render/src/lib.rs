@@ -7,6 +7,7 @@ pub mod mirror;
 pub mod mpv;
 pub mod output;
 pub mod paint;
+pub mod computer;
 pub mod route;
 pub mod sound;
 pub mod text;
