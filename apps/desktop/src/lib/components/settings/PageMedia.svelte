@@ -43,6 +43,13 @@
       ? [{ value: g.audio_device, label: `${g.audio_device} (desligado)` }]
       : []),
   ]);
+  const techOptions = $derived([
+    { value: "", label: "Nenhuma (sem som)" },
+    ...sound.devices.filter((d) => d.name !== g.audio_device).map((d) => ({ value: d.name, label: d.description || d.name })),
+    ...(g.tech_device && !sound.devices.some((d) => d.name === g.tech_device && d.name !== g.audio_device)
+      ? [{ value: g.tech_device, label: g.tech_device === g.audio_device ? "A mesma da igreja (sem som)" : `${g.tech_device} (desligado)` }]
+      : []),
+  ]);
   let testing = $state(false);
   async function testSound() {
     testing = true;
@@ -89,7 +96,7 @@
     {/if}
   </Card>
 
-  <Card title="Som" onrestore={() => { g.audio_device = null; g.quiz_sound = DEFAULT_GENERAL.quiz_sound; g.quiz_volume = DEFAULT_GENERAL.quiz_volume; }}>
+  <Card title="Som" onrestore={() => { g.audio_device = null; g.tech_device = null; g.sound_fade_ms = DEFAULT_GENERAL.sound_fade_ms; g.quiz_sound = DEFAULT_GENERAL.quiz_sound; g.quiz_volume = DEFAULT_GENERAL.quiz_volume; }}>
     <Row label="Saída de som" changed={!!g.audio_device} stack
       hint={sound.available
         ? "Por onde saem a música e o som dos vídeos: o alto-falante do computador, o HDMI do telão ou a placa da mesa de som. O som sai mesmo com o telão fechado."
@@ -101,6 +108,17 @@
           onchange={(v) => (g.audio_device = v || null)} />
         <button disabled={!sound.available || testing} onclick={testSound}><Icon name="volume" size={15} /> {testing ? "Tocando…" : "Testar o som"}</button>
       </div>
+    </Row>
+    <Row label="Saída do técnico" changed={!!g.tech_device} stack
+      hint="Por onde você ouve o Visualizar da Mídia, como um fone em outra placa de som. Nunca sai pela igreja: sem uma saída separada, a prévia fica sem som.">
+      <div class="snd">
+        <Select value={g.tech_device ?? ""} disabled={!sound.available} options={techOptions} onchange={(v) => (g.tech_device = v || null)} />
+      </div>
+    </Row>
+    <Row label="Começo suave" changed={g.sound_fade_ms !== DEFAULT_GENERAL.sound_fade_ms}
+      hint="O som do vídeo e da música sobe aos poucos ao começar, para não estourar na caixa.">
+      <Seg value={String(g.sound_fade_ms)} onchange={(v) => (g.sound_fade_ms = Number(v))}
+        options={[{ value: "0", label: "Desligado" }, { value: "1500", label: "1,5 s" }, { value: "3000", label: "3 s" }, { value: "5000", label: "5 s" }]} />
     </Row>
     <Row label="Sons do quiz" changed={g.quiz_sound !== DEFAULT_GENERAL.quiz_sound || g.quiz_volume !== DEFAULT_GENERAL.quiz_volume}
       hint="Tique-taque nas contagens, passagem para a próxima pergunta, plim na resposta e fanfarra no ranking. Saem pelo mesmo aparelho da música.">

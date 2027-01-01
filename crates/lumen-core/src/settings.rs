@@ -64,6 +64,11 @@ pub struct GeneralSettings {
     /// Por onde sai o som (música e vídeos): o `name` de um aparelho da libmpv.
     /// `None` = o padrão do sistema.
     pub audio_device: Option<String>,
+    /// Saída do técnico: por onde sai o som do Visualizar, da Mídia. `None` = mudo (nunca vai
+    /// para a caixa de som da igreja).
+    pub tech_device: Option<String>,
+    /// Começo suave: em quantos ms o som do vídeo e da música sobe ao começar (0 = na hora).
+    pub sound_fade_ms: u16,
     /// Quiz pelo celular pela internet: o link público é criado ao começar o quiz
     /// (ligado por padrão; quase nunca a igreja tem todos no mesmo Wi-Fi).
     /// Desligado = só a rede local.
@@ -235,6 +240,8 @@ impl Default for GeneralSettings {
             keep_awake: true,
             countdown_auto_off: true,
             audio_device: None,
+            tech_device: None,
+            sound_fade_ms: 1500,
             quiz_public: true,
             quiz_sound: true,
             quiz_volume: 80,

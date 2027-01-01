@@ -33,7 +33,7 @@ class Uploads(private val client: LumenClient) {
         AddToService,
         /** Põe no culto e projeta (o primeiro de vários selecionados). */
         AddAndProject,
-        /** Só guarda no computador (outro arquivo foi projetado depois). */
+        /** Só guarda no computador: "Só enviar", ou outro arquivo foi projetado depois. */
         Keep,
     }
 

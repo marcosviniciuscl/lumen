@@ -12,6 +12,7 @@
   import { modules } from "../modules.svelte";
   import { isPresentation, presInbox } from "../presentations.svelte";
   import { conversions } from "../conversions.svelte";
+  import MediaPreview from "./MediaPreview.svelte";
 
   type Mode = "videos" | "images" | "audios" | "presentations";
   // `onmode`: mostra as abas Vídeos / Imagens / Áudios (tela "Mídia").
@@ -45,6 +46,8 @@
   let picked = $state<number | null>(null);
   let busy = $state(false);
   let dragOver = $state(false);
+  /** Aberto no Visualizar (só nesta janela). */
+  let viewing = $state<MediaItem | null>(null);
   let renaming = $state<{ id: number; name: string } | null>(null);
 
   async function load() {
@@ -232,6 +235,7 @@
   ];
   const options = (m: MediaItem): MenuEntry[] => [
     { label: m.kind === "audio" ? "Tocar" : "Projetar", icon: "play", run: () => addToService(m, true) },
+    { label: "Visualizar", icon: "eye", run: () => (viewing = m) },
     { label: "Adicionar ao culto", icon: "plus", run: () => addToService(m, false) },
     "-",
     ...extras(m),
@@ -399,6 +403,10 @@
             <button class="primary sm" title={m.kind === "audio" ? "Tocar agora" : "Projetar agora"} onclick={(e) => { e.stopPropagation(); addToService(m, true); }}>
                 <Icon name="play" size={12} /> {m.kind === "audio" ? "Tocar" : "Projetar"}
               </button>
+              <button class="sm" title="Visualizar só nesta tela: não vai para o telão" aria-label={`Visualizar ${m.name}`}
+                onclick={(e) => { e.stopPropagation(); picked = m.id; viewing = m; }} ondblclick={(e) => e.stopPropagation()}>
+                <Icon name="eye" size={14} />
+              </button>
               <button class="sm" title="Adicionar ao culto" onclick={(e) => { e.stopPropagation(); addToService(m, false); }}>
                 <Icon name="plus" size={14} />
               </button>
@@ -411,6 +419,12 @@
       {/each}
     </div>
   {/if}
+  {/if}
+
+  {#if viewing}
+    {#key viewing.id}
+      <MediaPreview media={viewing} onproject={() => viewing && addToService(viewing, true)} onclose={() => (viewing = null)} />
+    {/key}
   {/if}
 
   {#if dragOver}

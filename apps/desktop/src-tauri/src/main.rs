@@ -6,6 +6,7 @@ mod awake;
 mod battery;
 mod browser;
 mod debug;
+mod preview;
 mod sound;
 mod capture;
 mod config;
@@ -296,6 +297,8 @@ async fn set_general(app: AppHandle, settings: GeneralSettings) -> CmdResult<()>
     awake::apply(&app, &settings);
     sound::set_device(&app, settings.audio_device.clone());
     sound::set_quiz(&app, settings.quiz_sound, settings.quiz_volume);
+    sound::set_fade(&app, settings.sound_fade_ms);
+    preview::devices_changed(&app, &settings);
     if before.audio_device != settings.audio_device {
         browser::audio_changed(&app);
     }
@@ -777,6 +780,7 @@ fn main() {
             app.manage(native::Native::default());
             native::forward_states(app.handle());
             app.manage(sound::Sound::default());
+            app.manage(preview::Preview::default());
             sound::start(app.handle());
             tray::create(app.handle());
 
@@ -920,6 +924,11 @@ fn main() {
             main_window::app_ready,
             media::rename_media,
             media::set_media_flags,
+            media::set_media_volume,
+            preview::preview_open,
+            preview::preview_control,
+            preview::preview_frame,
+            preview::preview_close,
             media::delete_media,
             convert::conversions,
             convert::convert_media,

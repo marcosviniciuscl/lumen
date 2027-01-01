@@ -193,6 +193,8 @@ pub enum Command {
     },
     /// Liga/desliga o loop do vídeo de um item.
     SetItemLoop { item: Uuid, looped: bool },
+    /// Volume com que o item entra no ar (o que já está tocando não muda).
+    SetItemVolume { item: Uuid, volume: Option<u8> },
 
     /// Recado do técnico que aparece só nos retornos.
     StageMessage { text: String },
@@ -801,6 +803,7 @@ impl Engine {
                 looped: m.looped,
                 duration_ms: m.duration_ms,
                 name: m.name,
+                volume: m.volume,
             }),
             song: None,
         })
@@ -1001,7 +1004,7 @@ fn go_live(s: &mut LiveState, idx: usize, slide: usize) {
                 stop_audio(s);
             }
             s.playback =
-                Playback { playing: m.kind == MediaKind::Video, position_ms: 0, at_ms: now_ms(), muted: false, ..s.playback };
+                Playback { playing: m.kind == MediaKind::Video, position_ms: 0, at_ms: now_ms(), muted: false, volume: m.volume.unwrap_or(s.playback.volume) };
             s.live_media = Some(m);
             s.live_media_item = Some(id);
             s.live_camera = None;
@@ -1012,9 +1015,10 @@ fn go_live(s: &mut LiveState, idx: usize, slide: usize) {
         // Música: só som, o telão não muda.
         (Some(m), ItemKind::Audio) => {
             silence_video(s);
+            let volume = m.volume.unwrap_or(s.audio_playback.volume);
             s.live_audio = Some(m);
             s.live_audio_item = Some(id);
-            s.audio_playback = Playback { playing: true, position_ms: 0, at_ms: now_ms(), ..s.audio_playback };
+            s.audio_playback = Playback { playing: true, position_ms: 0, at_ms: now_ms(), volume, ..s.audio_playback };
             s.preview = next_item;
             return;
         }
@@ -1410,13 +1414,14 @@ fn apply_to_state(s: &mut LiveState, cmd: Command, new_item: Option<ServiceItem>
             let m = it.media.expect("mídia");
             if m.kind == MediaKind::Audio {
                 silence_video(s);
+                let volume = m.volume.unwrap_or(s.audio_playback.volume);
                 s.live_audio = Some(m);
                 s.live_audio_item = None;
-                s.audio_playback = Playback { playing: true, position_ms: 0, at_ms: now_ms(), ..s.audio_playback };
+                s.audio_playback = Playback { playing: true, position_ms: 0, at_ms: now_ms(), volume, ..s.audio_playback };
             } else {
                 // Fundo direto da biblioteca entra sem som (dá para ligar nos controles).
                 s.playback =
-                    Playback { playing: m.kind == MediaKind::Video, position_ms: 0, at_ms: now_ms(), muted: !sound, ..s.playback };
+                    Playback { playing: m.kind == MediaKind::Video, position_ms: 0, at_ms: now_ms(), muted: !sound, volume: m.volume.unwrap_or(s.playback.volume) };
                 if sound && m.kind == MediaKind::Video {
                     pause_other(s, false);
                 }
@@ -1598,6 +1603,13 @@ fn apply_to_state(s: &mut LiveState, cmd: Command, new_item: Option<ServiceItem>
                         m.looped = looped;
                     }
                 }
+            }
+        }
+
+        Command::SetItemVolume { item, volume } => {
+            let idx = find(s, item)?;
+            if let Some(m) = s.service.items[idx].media.as_mut() {
+                m.volume = volume.map(|v| v.min(100));
             }
         }
 
@@ -2144,6 +2156,18 @@ mod tests {
         assert!(p.position_ms >= 30_000 && p.position_ms < 31_000);
         assert_eq!(p.position_at(now_ms() + 10_000), p.position_ms, "pausado não anda");
 
+        // Começo suave: sobe até o volume e depois não mexe mais (nem ao voltar da pausa).
+        let start = crate::model::Playback { playing: true, position_ms: 0, at_ms: 0, volume: 80, muted: false };
+        let at = |ms| start.level_at(ms, 1000);
+        assert_eq!((at(0), at(500), at(1000), at(90_000)), (0, 40, 80, 80));
+        assert_eq!(start.level_at(0, 0), 80, "desligado");
+
+        // Volume próprio: vale ao entrar no ar; sem ele, fica o do controle.
+        e.apply(Command::MediaVolume { volume: 70, audio: false }).unwrap();
+        e.apply(Command::SetItemVolume { item: item.id, volume: Some(40) }).unwrap();
+        assert_eq!(e.snapshot().playback.volume, 70, "o que está tocando não muda");
+        e.apply(Command::GoLive { item: item.id, slide: 0 }).unwrap();
+        assert_eq!(e.snapshot().playback.volume, 40);
         e.apply(Command::SetItemLoop { item: item.id, looped: true }).unwrap();
         assert!(e.snapshot().live_media.unwrap().looped);
 

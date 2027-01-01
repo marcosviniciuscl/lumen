@@ -87,6 +87,9 @@ pub struct MediaItem {
     /// Convertido: o arquivo de antes, guardado para poder voltar.
     #[serde(default, skip_serializing_if = "Option::is_none")]
     pub original: Option<String>,
+    /// Volume com que entra no ar (0–100), escolhido no Visualizar. `None`: o do controle.
+    #[serde(default, skip_serializing_if = "Option::is_none")]
+    pub volume: Option<u8>,
 }
 
 /// H.264, HEVC e VP9 tocam com a ajuda da placa de vídeo em quase todo computador; o resto (AV1,
@@ -118,11 +121,12 @@ CREATE TABLE IF NOT EXISTS media (
     looped      INTEGER NOT NULL DEFAULT 0,
     added_at    INTEGER NOT NULL DEFAULT (unixepoch()),
     codec       TEXT    NOT NULL DEFAULT '',
-    original    TEXT
+    original    TEXT,
+    volume      INTEGER
 );
 "#;
 
-const COLS: &str = "id, kind, name, file, thumb, width, height, duration_ms, size_bytes, background, looped, codec, original";
+const COLS: &str = "id, kind, name, file, thumb, width, height, duration_ms, size_bytes, background, looped, codec, original, volume";
 
 fn row(r: &Row) -> rusqlite::Result<MediaItem> {
     let codec: String = r.get(11)?;
@@ -141,6 +145,7 @@ fn row(r: &Row) -> rusqlite::Result<MediaItem> {
         heavy: heavy_codec(&codec),
         codec,
         original: r.get(12)?,
+        volume: r.get::<_, Option<i64>>(13)?.map(|v| v.clamp(0, 100) as u8),
     })
 }
 
@@ -250,6 +255,11 @@ impl Db {
     pub fn set_media_flags(&self, id: i64, background: bool, looped: bool) -> Result<()> {
         self.conn()
             .execute("UPDATE media SET background = ?2, looped = ?3 WHERE id = ?1", params![id, background, looped])?;
+        Ok(())
+    }
+
+    pub fn set_media_volume(&self, id: i64, volume: Option<u8>) -> Result<()> {
+        self.conn().execute("UPDATE media SET volume = ?2 WHERE id = ?1", params![id, volume.map(|v| v.min(100) as i64)])?;
         Ok(())
     }
 

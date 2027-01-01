@@ -91,6 +91,9 @@ fn migrate(conn: &Connection) -> Result<()> {
     if !media_cols.iter().any(|c| c == "codec") {
         conn.execute_batch("ALTER TABLE media ADD COLUMN codec TEXT NOT NULL DEFAULT ''; ALTER TABLE media ADD COLUMN original TEXT;")?;
     }
+    if !media_cols.iter().any(|c| c == "volume") {
+        conn.execute_batch("ALTER TABLE media ADD COLUMN volume INTEGER")?;
+    }
     Ok(())
 }
 
@@ -402,7 +405,7 @@ mod tests {
         for _ in 0..2 {
             let db = Db::open(&path).unwrap();
             let m = &db.list_media(crate::media::MediaFilter::All, "").unwrap()[0];
-            assert_eq!((m.name.as_str(), m.codec.as_str(), m.original.as_deref()), ("Antigo", "", None));
+            assert_eq!((m.name.as_str(), m.codec.as_str(), m.original.as_deref(), m.volume), ("Antigo", "", None, None));
         }
     }
 

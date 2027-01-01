@@ -131,7 +131,7 @@ fn video_frames_from_libmpv() {
         thumb: None,
         looped: true,
         duration_ms: 3000,
-        name: "Barras".into(),
+        name: "Barras".into(), volume: None,
     });
     st.playback = Playback { playing: true, position_ms: 0, at_ms: lumen_core::engine::now_ms(), volume: 100, muted: true };
     o.set_state(st);
@@ -281,7 +281,7 @@ fn last_on_air_covers_the_rest() {
         thumb: None,
         looped: false,
         duration_ms: 0,
-        name: "Foto".into(),
+        name: "Foto".into(), volume: None,
     });
     st.interactive.showing = Some(Showing::Countdown);
 
@@ -888,7 +888,7 @@ fn on_air_video(name: &str, source: &str, rotate: Option<&str>) -> Option<(Outpu
         thumb: None,
         looped: true,
         duration_ms: 3000,
-        name: name.into(), // com som "ligado" (mudo e em repetição seria fundo, que cobre a tela)
+        name: name.into(), volume: None, // com som "ligado" (mudo e em repetição seria fundo, que cobre a tela)
     });
     st.playback = lumen_core::model::Playback { playing: true, position_ms: 0, at_ms: lumen_core::engine::now_ms(), volume: 100, muted: false };
     o.set_state(st);
@@ -911,7 +911,7 @@ fn paused_video_opens_paused() {
         thumb: None,
         looped: false,
         duration_ms: 3000,
-        name: "pausado".into(),
+        name: "pausado".into(), volume: None,
     });
     // Pausado há um minuto, em 1,5 s.
     st.playback = lumen_core::model::Playback { playing: false, position_ms: 1500, at_ms: lumen_core::engine::now_ms() - 60_000, volume: 100, muted: false };

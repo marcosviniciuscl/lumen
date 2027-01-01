@@ -28,6 +28,8 @@ pub struct Follow {
     last_pos: Option<u64>,
     /// Última vez que conferiu a pausa e o mudo vindos de fora (ver `heal`).
     healed: Option<Instant>,
+    /// Começo suave (ms): `Playback::level_at`.
+    pub fade_ms: u64,
 }
 
 impl Follow {
@@ -39,7 +41,7 @@ impl Follow {
 
     pub fn apply(&mut self, player: &mut Player, pb: &Playback, looped: bool, duration_ms: u64, audible: bool, now_ms: u64) {
         let key = (pb.playing, pb.position_ms, pb.at_ms);
-        player.set_volume(pb.volume, !audible || pb.muted);
+        player.set_volume(pb.level_at(now_ms, self.fade_ms), !audible || pb.muted);
         let changed = self.key != Some(key);
         // Tocando, só corrige deriva grande (cada salto engasga o vídeo e o som).
         let check = pb.playing && self.last.is_none_or(|t| t.elapsed() > Duration::from_secs(5));
@@ -171,6 +173,11 @@ impl Track {
         }
         self.player.drain_events();
         self.follow.apply(&mut self.player, pb, looped, duration_ms, true, now_ms);
+    }
+
+    /// Começo suave, em ms (0 = na hora).
+    pub fn set_fade(&mut self, ms: u64) {
+        self.follow.fade_ms = ms;
     }
 
     pub fn stop(&mut self) {

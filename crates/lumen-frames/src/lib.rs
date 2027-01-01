@@ -48,6 +48,28 @@ pub fn rgba_to_rgb(rgba: &[u8]) -> Vec<u8> {
     out
 }
 
+/// RGBX (como a libmpv entrega) → RGB que cabe em `max_w`×`max_h`.
+pub fn rgbx_to_rgb(img: &Image, max_w: u32, max_h: u32) -> (Vec<u8>, u32, u32) {
+    let (mut rgb, w, h) = to_rgb(img, max_w, max_h);
+    for p in rgb.as_chunks_mut::<3>().0 {
+        p.swap(0, 2);
+    }
+    (rgb, w, h)
+}
+
+/// Gira `turns` quartos de volta no sentido horário (vídeo gravado com o celular em pé).
+pub fn turn_rgb(rgb: Vec<u8>, w: u32, h: u32, turns: u8) -> (Vec<u8>, u32, u32) {
+    let Some(img) = image::RgbImage::from_raw(w, h, rgb) else { return (vec![], 0, 0) };
+    let img = match turns % 4 {
+        1 => image::imageops::rotate90(&img),
+        2 => image::imageops::rotate180(&img),
+        3 => image::imageops::rotate270(&img),
+        _ => img,
+    };
+    let (w, h) = img.dimensions();
+    (img.into_raw(), w, h)
+}
+
 /// Tira de `buf` o primeiro JPEG inteiro (o ffmpeg manda um atrás do outro). `None` = ainda não
 /// chegou inteiro; o que sobrou fica para a próxima leitura.
 pub fn next_jpeg(buf: &mut Vec<u8>) -> Option<Vec<u8>> {
@@ -120,6 +142,17 @@ pub fn to_rgb(img: &Image, max_w: u32, max_h: u32) -> (Vec<u8>, u32, u32) {
 #[cfg(test)]
 mod tests {
     use super::*;
+
+    #[test]
+    fn mpv_frame_keeps_colors_and_turns_upright() {
+        // Vermelho e azul, lado a lado; a linha tem sobra (stride).
+        let data = [255, 0, 0, 0, 0, 0, 255, 0, 9, 9, 9, 9];
+        let (rgb, w, h) = rgbx_to_rgb(&Image { w: 2, h: 1, stride: 12, data: &data }, 10, 10);
+        assert_eq!((w, h, rgb.as_slice()), (2, 1, [255, 0, 0, 0, 0, 255].as_slice()));
+        // Um quarto de volta horário: o da esquerda vai para cima.
+        let (rgb, w, h) = turn_rgb(rgb, w, h, 1);
+        assert_eq!((w, h, rgb.as_slice()), (1, 2, [255, 0, 0, 0, 0, 255].as_slice()));
+    }
 
     #[test]
     fn reduces_with_average() {

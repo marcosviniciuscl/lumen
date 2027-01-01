@@ -15,7 +15,7 @@ use std::sync::{Arc, Mutex};
 use std::time::Duration;
 
 use lumen_core::interactive::{Cue, QuizCues, Showing};
-use lumen_core::model::{FooterKind, Layer, LiveState, MediaRef, OutputMode};
+use lumen_core::model::{FooterKind, Layer, LiveState, MediaRef, OutputMode, Playback};
 use lumen_core::MediaKind;
 use lumen_render::mpv::Api;
 use lumen_render::sound::{test_tone, AudioDevice, Effects, Track};
@@ -29,6 +29,8 @@ enum Msg {
     Device(Option<String>),
     /// Sons do quiz ligados e o volume (Configurações gerais).
     Quiz(bool, u8),
+    /// Começo suave da música e do vídeo, em ms.
+    Fade(u16),
     Test,
     Devices(Sender<Vec<AudioDevice>>),
 }
@@ -54,6 +56,7 @@ pub fn start(app: &AppHandle) {
     let general = crate::load_general(&app.state::<AppState>().engine.db());
     let device = general.audio_device;
     let quiz = (general.quiz_sound, general.quiz_volume);
+    let fade = general.sound_fade_ms;
     let (tx, rx) = mpsc::channel();
     let sound = app.state::<Sound>();
     sound.available.store(true, Ordering::Relaxed);
@@ -61,7 +64,7 @@ pub fn start(app: &AppHandle) {
         *t = Some(tx.clone());
     }
     let app2 = app.clone();
-    let spawned = std::thread::Builder::new().name("som".into()).spawn(move || run(app2, api, device, quiz, rx));
+    let spawned = std::thread::Builder::new().name("som".into()).spawn(move || run(app2, api, device, quiz, fade, rx));
     if let Err(e) = spawned {
         tracing::warn!("som: {e}");
         sound.available.store(false, Ordering::Relaxed);
@@ -80,6 +83,11 @@ pub fn start(app: &AppHandle) {
 
 pub fn set_device(app: &AppHandle, device: Option<String>) {
     app.state::<Sound>().send(Msg::Device(device));
+}
+
+/// Começo suave, em ms (0 = na hora).
+pub fn set_fade(app: &AppHandle, ms: u16) {
+    app.state::<Sound>().send(Msg::Fade(ms));
 }
 
 /// Sons do quiz ligados ou não, e o volume.
@@ -115,7 +123,7 @@ fn quiz_files(app: &AppHandle) -> Option<Vec<(Cue, String)>> {
     Some(out)
 }
 
-fn run(app: AppHandle, api: Arc<Api>, mut device: Option<String>, mut quiz: (bool, u8), rx: Receiver<Msg>) {
+fn run(app: AppHandle, api: Arc<Api>, mut device: Option<String>, mut quiz: (bool, u8), fade: u16, rx: Receiver<Msg>) {
     let tracks = Track::new(api.clone(), device.as_deref()).and_then(|m| Ok((m, Track::new(api.clone(), device.as_deref())?)));
     let (mut music, mut video) = match tracks {
         Ok(t) => t,
@@ -129,6 +137,9 @@ fn run(app: AppHandle, api: Arc<Api>, mut device: Option<String>, mut quiz: (boo
             return;
         }
     };
+    let mut fade = fade as u64;
+    music.set_fade(fade);
+    video.set_fade(fade);
     if tracing::enabled!(target: "lumen::som", tracing::Level::DEBUG) {
         let list: Vec<String> = music.devices().into_iter().map(|d| d.description).collect();
         tracing::debug!(
@@ -150,10 +161,24 @@ fn run(app: AppHandle, api: Arc<Api>, mut device: Option<String>, mut quiz: (boo
     let mut here_was = false;
     loop {
         // Com o quiz no ar, olha mais vezes (o tique-taque bate a cada segundo, na hora).
-        let wait = if st.interactive.showing == Some(Showing::Quiz) { 100 } else { 400 };
+        // No começo suave, 30 vezes por segundo: o som sobe sem degraus.
+        let now = lumen_core::engine::now_ms();
+        let rising = |on: bool, pb: &Playback| on && pb.playing && pb.position_at(now) < fade;
+        let wait = if rising(st.live_audio.is_some(), &st.audio_playback) || rising(st.live_media.is_some(), &st.playback) {
+            33
+        } else if st.interactive.showing == Some(Showing::Quiz) {
+            100
+        } else {
+            400
+        };
         match rx.recv_timeout(Duration::from_millis(wait)) {
             Ok(Msg::State(s)) => st = *s,
             Ok(Msg::Quiz(on, volume)) => quiz = (on, volume),
+            Ok(Msg::Fade(ms)) => {
+                fade = ms as u64;
+                music.set_fade(fade);
+                video.set_fade(fade);
+            }
             Ok(Msg::Device(d)) => {
                 if d != device {
                     tracing::debug!(target: "lumen::som", "aparelho de som: {}", d.as_deref().unwrap_or("padrão do sistema"));

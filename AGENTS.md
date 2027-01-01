@@ -273,8 +273,8 @@ scripts/versao.sh       Muda a versão em todos os arquivos (`correcao`, `novida
   | `LiveView` | Ao vivo (a primeira tela): cabeçalho, centro conforme o que está por cima no telão (`src/lib/onair.ts`; um componente por tipo em `components/live/`; imagem, câmera e cena sem a imagem repetida, que já está no monitor da direita) e a faixa "Continuar projeção" (`src/lib/recent.svelte.ts` guarda onde cada item parou). O painel da direita (`OutputsPanel`) fica ao lado, como nas outras telas | 16a a 16d |
   | `SongsView` | música: abas Slides, Letra, Acordes (tom do culto) e Configurar; biblioteca embaixo (um clique abre a música, duplo clique projeta). Também mostra o item do culto escolhido; foto, vídeo e áudio abrem na Mídia (`openPicked` em `Operator.svelte`, `isMediaItem`) | 01 |
   | `SongEditor` | editar letra e cifra (prévia do que vai ao telão) | — |
-  | `BibleView` | Bíblia: livros, capítulos e versículos lado a lado (lista em `src/lib/bibleBooks.ts`); clicar no livro ou no capítulo abre como se tivesse digitado; Enter ou clique projeta o versículo (`show_bible`); marca o versículo e o capítulo no ar | 02 |
-  | `MediaView` | Mídia: abas Vídeos, Imagens, Áudios e Apresentações ("Usar como fundo da Bíblia" no menu de uma imagem) | — |
+  | `BibleView` | Bíblia: livros, capítulos e versículos lado a lado (lista em `src/lib/bibleBooks.ts`); clicar no livro ou no capítulo abre como se tivesse digitado; Enter ou clique projeta o versículo (`show_bible`); marca o versículo e o capítulo no ar. Volta onde a pessoa parou (a não ser que um capítulo novo tenha ido ao ar) e mostra "Abertos antes" (`src/lib/bibleHistory.svelte.ts`, no localStorage) | 02 |
+  | `MediaView` | Mídia: abas Vídeos, Imagens, Áudios e Apresentações ("Usar como fundo da Bíblia" no menu de uma imagem); o olho abre o Visualizar (`MediaPreview`) | — |
   | `QuickSearch` | busca geral do Ctrl+K: Bíblia, músicas, mídia, apresentações, cenas, ações, configurações, telas | — |
   | `PresentationsView`, `ImportView` | Mídia › Apresentações: lista e painel de importar | 09 |
   | `ScenesView`, `SceneEditor` | cenas; "Adicionar fonte" abre os tipos e a janela de configurar (`AddSource`); `AudioMixer` embaixo (vídeo, música e páginas) | 14, 15 |
@@ -493,7 +493,8 @@ scripts/versao.sh       Muda a versão em todos os arquivos (`correcao`, `novida
     sino, e as guardadas são procuradas a cada 2 s (5 s fora do Linux). O `device` é só a chave da
     fonte (o id nas cenas vem dele): quem ela é está em `Saved::hw` (USB: fabricante, modelo e
     série), porque o número muda ao religar. `keys` diz qual aparelho é cada chave; nunca abra pelo
-    `device` direto. O motivo de cada uma estar fora sai no `note` de `waiting_sources`;
+    `device` direto. O motivo de cada uma estar fora sai no `note` de `waiting_sources`. A que trava
+    3 vezes em 10 min tem defeito (`Freezes`): um aviso só e espera de 15, 30 e 60 s para reabrir;
   - `screencap.rs`: tela inteira ou janela como fonte (`pc-tela-<n>`, `pc-janela-<programa>`), sem
     programa de fora: X11 (MIT-SHM e Composite) no Linux, GDI no Windows; Wayland ainda não. O quadro
     vai sem compressão ao telão pelo `raw.rs` (como o do navegador embutido); o JPEG é só a cópia
@@ -529,8 +530,16 @@ scripts/versao.sh       Muda a versão em todos os arquivos (`correcao`, `novida
     o quiz à mostra): os WAV vão dentro do programa (`include_bytes!`) e são gravados em
     `<cache>/sons-quiz/`; `lumen_render::sound::Effects` tem um player por som, aberto quando o
     quiz aparece pela primeira vez e que fica aberto.
+    **Começo suave** (`general.sound_fade_ms`): `Playback::level_at` calcula o volume pela posição,
+    sem guardar nada; vale aqui e no telão nativo. **Volume próprio** de uma mídia
+    (`MediaItem.volume` → `MediaRef.volume`): entra no lugar do volume do controle ao ir ao ar.
     Liga e volume em `general.quiz_sound`/`quiz_volume` (`sound::set_quiz`). Sem libmpv, toca o
     `QuizSound.svelte` da interface;
+  - `preview.rs`: **Visualizar** da Mídia: um player da libmpv que mostra só na janela
+    (`MediaPreview.svelte` busca os quadros com `preview_frame`) e toca só na **saída do técnico**
+    (`general.tech_device`). Na dúvida, mudo (`ear`): sem saída escolhida, desligada ou igual à da
+    igreja, não abre som nenhum, porque o sistema o mandaria para a saída padrão. Não use a WebView
+    para isso: ela não abre HEVC e só toca na padrão;
   - `hardware.rs`: detecção de placa de vídeo;
   - `status.rs`: o retrato da barra de status (`status_info`): estatísticas do sistema
     (`screens::stats`, as mesmas do retorno técnico), telões, celulares conectados (contados
@@ -902,6 +911,8 @@ dependências, HTTP na rede local, um recurso sem uso). Não crie avisos novos.
   Quem tem a função `musician` vê a cifra do slide no ar (`Slide.chords`, `ChordCard` em `LiveTab`).
   A aba Bíblia projeta com `show_bible`; a Mídia manda PowerPoint/PDF por `uploadPresentation`
   (`Uploads.sendPresentation`) e projeta com `show_presentation`.
+- **Android, Mídia:** "Só enviar" é `Uploads.Then.Keep`. "Manter a tela acesa" (`AwakePref`, no Mais,
+  ligada por padrão) vale em `ControlScreen`; o modo tela tem a própria opção (`ScreenPrefs`).
 - **Android lint:** use `onKeyDown`/`onKeyUp` e não `dispatchKeyEvent` (RestrictedApi). Coloque
   `modifier` como primeiro parâmetro opcional dos composables.
 

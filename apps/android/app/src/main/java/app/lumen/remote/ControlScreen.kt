@@ -24,6 +24,7 @@ import androidx.compose.material3.SnackbarHostState
 import androidx.compose.material3.Text
 import androidx.compose.material3.TextButton
 import androidx.compose.runtime.Composable
+import androidx.compose.runtime.DisposableEffect
 import androidx.compose.runtime.LaunchedEffect
 import androidx.compose.runtime.getValue
 import androidx.compose.runtime.key
@@ -34,6 +35,8 @@ import androidx.compose.runtime.setValue
 import androidx.compose.ui.Alignment
 import androidx.compose.ui.Modifier
 import androidx.compose.ui.graphics.vector.ImageVector
+import androidx.compose.ui.platform.LocalContext
+import androidx.compose.ui.platform.LocalView
 import androidx.compose.ui.text.font.FontWeight
 import androidx.compose.ui.text.style.TextAlign
 import androidx.compose.ui.unit.dp
@@ -76,6 +79,13 @@ fun ControlScreen(client: LumenClient, access: Access, onDisconnect: () -> Unit,
     // O que a aba Bíblia mostrava: trocar de aba e voltar não sai de onde estava.
     val bible = remember { BibleUi() }
     val snack = remember { SnackbarHostState() }
+    // O celular não bloqueia no meio da reunião (Mais › Manter a tela acesa).
+    val view = LocalView.current
+    val awake = AwakePref.on(LocalContext.current)
+    DisposableEffect(view, awake) {
+        view.keepScreenOn = awake
+        onDispose { view.keepScreenOn = false }
+    }
 
     LaunchedEffect(error) {
         error?.let {

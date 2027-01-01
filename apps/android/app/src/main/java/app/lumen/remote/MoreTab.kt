@@ -18,6 +18,7 @@ import androidx.compose.foundation.layout.width
 import androidx.compose.foundation.rememberScrollState
 import androidx.compose.foundation.shape.CircleShape
 import androidx.compose.foundation.shape.RoundedCornerShape
+import androidx.compose.foundation.text.KeyboardOptions
 import androidx.compose.foundation.verticalScroll
 import androidx.compose.material.icons.Icons
 import androidx.compose.material.icons.automirrored.filled.List
@@ -50,7 +51,6 @@ import androidx.compose.ui.graphics.vector.ImageVector
 import androidx.compose.ui.platform.LocalContext
 import androidx.compose.ui.text.font.FontWeight
 import androidx.compose.ui.text.input.KeyboardType
-import androidx.compose.foundation.text.KeyboardOptions
 import androidx.compose.ui.unit.dp
 import androidx.compose.ui.unit.sp
 import androidx.lifecycle.compose.collectAsStateWithLifecycle
@@ -86,6 +86,14 @@ fun MoreTab(
                 MenuRow(Icons.Outlined.Sensors, C.live, "Câmera do celular", "Mostrar a imagem do celular no telão") { onUse(Mode.Camera) }
             } else if (access == Access.Preacher) {
                 MenuRow(Icons.Outlined.DesktopWindows, C.warn, "Retorno do pregador", "Usar este celular como retorno") { page = "screen" }
+            }
+            val ctx = LocalContext.current
+            Column(Modifier.fillMaxWidth().clip(RoundedCornerShape(20.dp)).background(C.s1).padding(18.dp, 8.dp)) {
+                Toggle("Manter a tela acesa", AwakePref.on(ctx)) { AwakePref.set(ctx, it) }
+                Text(
+                    "Com o Lumen aberto, o celular não escurece nem bloqueia sozinho. Gasta mais bateria.",
+                    color = C.mu, fontSize = 13.sp, modifier = Modifier.padding(bottom = 8.dp),
+                )
             }
             MenuRow(Icons.Filled.LinkOff, C.mu, "Trocar de computador",
                 listOfNotNull("Conectado a ${client.computer.name}", roleLabel(role)?.let { "função: $it" }).joinToString(" · ")) { onDisconnect() }
@@ -196,6 +204,17 @@ fun PreachTimer(client: LumenClient, s: LiveState) {
             },
             dismissButton = { TextButton(onClick = { goal = false }) { Text("Cancelar") } },
         )
+    }
+}
+
+/** "Manter a tela acesa" ao controlar (guardada no celular): o aparelho não escurece nem bloqueia sozinho. */
+object AwakePref {
+    private fun p(c: Context) = c.getSharedPreferences("lumen", Context.MODE_PRIVATE)
+    private var value by mutableStateOf<Boolean?>(null)
+    fun on(c: Context): Boolean = value ?: p(c).getBoolean("control_keep_on", true)
+    fun set(c: Context, v: Boolean) {
+        value = v
+        p(c).edit().putBoolean("control_keep_on", v).apply()
     }
 }
 

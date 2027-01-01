@@ -216,7 +216,7 @@ function mediaItem(id: number): ServiceItem {
     subtitle: m.kind === "video" ? `Vídeo · ${fmt(m.duration_ms)}` : m.kind === "audio" ? `Áudio · ${fmt(m.duration_ms)}` : m.width ? `Imagem · ${m.width}×${m.height}` : "Imagem",
     source: String(m.id),
     slides: [{ label: m.kind === "video" ? "Vídeo" : m.kind === "audio" ? "Música" : "Imagem", text: "" }],
-    media: { id: m.id, kind: m.kind, file: m.file, thumb: m.thumb, looped: m.looped, duration_ms: m.duration_ms },
+    media: { id: m.id, kind: m.kind, file: m.file, thumb: m.thumb, looped: m.looped, duration_ms: m.duration_ms, volume: m.volume },
   };
 }
 
@@ -335,14 +335,14 @@ function goLive(item: ServiceItem, slide: number) {
     state.live_media = item.media;
     state.live_media_item = item.id;
     state.live_camera = null;
-    state.playback = { ...state.playback, playing: item.kind === "video", position_ms: 0, at_ms: Date.now(), muted: false };
+    state.playback = { ...state.playback, playing: item.kind === "video", position_ms: 0, at_ms: Date.now(), muted: false, volume: item.media.volume ?? state.playback.volume };
     // O texto que estava no ar fica embaixo, esperando (volta quando o vídeo acaba ou a foto sai).
     if (!state.live) state.preview = nextCursor;
   } else if (item.media && item.kind === "audio") {
     silenceVideo();
     state.live_audio = item.media;
     state.live_audio_item = item.id;
-    state.audio_playback = { ...state.audio_playback, playing: true, position_ms: 0, at_ms: Date.now() };
+    state.audio_playback = { ...state.audio_playback, playing: true, position_ms: 0, at_ms: Date.now(), volume: item.media.volume ?? state.audio_playback.volume };
     state.preview = nextCursor;
     return;
   } else {
@@ -498,10 +498,10 @@ function applyOther(cmd: Command) {
       if (m.kind === "audio") {
         silenceVideo();
         state.live_audio = m; state.live_audio_item = null;
-        state.audio_playback = { ...state.audio_playback, playing: true, position_ms: 0, at_ms: Date.now() };
+        state.audio_playback = { ...state.audio_playback, playing: true, position_ms: 0, at_ms: Date.now(), volume: m.volume ?? state.audio_playback.volume };
       } else {
         state.live_media = m; state.live_media_item = null; state.live_camera = null;
-        state.playback = { ...state.playback, playing: m.kind === "video", position_ms: 0, at_ms: Date.now(), muted: !cmd.sound };
+        state.playback = { ...state.playback, playing: m.kind === "video", position_ms: 0, at_ms: Date.now(), muted: !cmd.sound, volume: m.volume ?? state.playback.volume };
         if (state.mode === "background") state.mode = "normal";
       }
       break;
@@ -563,6 +563,11 @@ function applyOther(cmd: Command) {
     case "approve_pending": case "reject_pending":
       state.pending = (state.pending ?? []).filter((p) => p.id !== cmd.id);
       break;
+    case "set_item_volume": {
+      const it = state.service.items.find((i) => i.id === cmd.item);
+      if (it?.media) it.media = { ...it.media, volume: cmd.volume };
+      break;
+    }
     case "set_item_loop": {
       const it = get(cmd.item);
       if (it.media) it.media.looped = cmd.looped;
@@ -716,6 +721,13 @@ export const mock = {
         // Quem já está no culto ou no ar acompanha.
         for (const it of [...state.service.items])
           if (it.media && it.media.id === args.id && it.media.looped !== args.looped) apply({ type: "set_item_loop", item: it.id, looped: !!args.looped });
+        mediaChanged();
+        return null;
+      }
+      case "set_media_volume": {
+        mediaLib.find((m) => m.id === args.id)!.volume = args.volume as number | null;
+        for (const it of [...state.service.items])
+          if (it.media && it.media.id === args.id) apply({ type: "set_item_volume", item: it.id, volume: args.volume as number | null });
         mediaChanged();
         return null;
       }

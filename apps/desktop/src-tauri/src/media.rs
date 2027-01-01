@@ -207,6 +207,21 @@ pub fn set_media_flags(app: AppHandle, id: i64, background: bool, looped: bool) 
     Ok(())
 }
 
+/// Volume com que entra no ar (`None` = o que estiver no controle). Vale também para quem já está
+/// no culto; o que está tocando não muda.
+#[tauri::command]
+pub fn set_media_volume(app: AppHandle, id: i64, volume: Option<u8>) -> CmdResult<()> {
+    let engine = &app.state::<AppState>().engine;
+    engine.db().set_media_volume(id, volume).map_err(err)?;
+    for item in &engine.snapshot().service.items {
+        if item.media.as_ref().is_some_and(|m| m.id == id && m.volume != volume) {
+            engine.apply(Command::SetItemVolume { item: item.id, volume }).map_err(err)?;
+        }
+    }
+    changed(&app);
+    Ok(())
+}
+
 /// Apaga da biblioteca e do disco. Itens do culto que usam a mídia continuam
 /// na lista, mas o telão mostra fundo preto no lugar.
 #[tauri::command]

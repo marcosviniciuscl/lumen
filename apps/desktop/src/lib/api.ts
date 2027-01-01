@@ -67,6 +67,10 @@ export type GeneralSettings = {
   debug_mode: boolean;
   /** Por onde sai o som (`name` de um `AudioDevice`); null = o padrão do sistema. */
   audio_device: string | null;
+  /** Saída do técnico: o som do Visualizar; null = sem som. */
+  tech_device: string | null;
+  /** Começo suave do vídeo e da música, em ms (0 = na hora). */
+  sound_fade_ms: number;
   /** Quiz pelo celular pela internet (link público ao começar). Desligado = só a rede local. */
   quiz_public: boolean;
   /** Sons do quiz no telão. */
@@ -185,7 +189,7 @@ export type ServiceItem = {
   adhoc?: boolean;
 };
 export type MediaKind = "image" | "video" | "audio";
-export type MediaRef = { id: number; kind: MediaKind; file: string; thumb: string | null; looped: boolean; duration_ms: number; name?: string };
+export type MediaRef = { id: number; kind: MediaKind; file: string; thumb: string | null; looped: boolean; duration_ms: number; name?: string; volume?: number | null };
 export type Playback = { playing: boolean; position_ms: number; at_ms: number; volume: number; muted: boolean };
 export type MediaItem = {
   id: number;
@@ -205,7 +209,12 @@ export type MediaItem = {
   heavy?: boolean;
   /** Convertido: o arquivo de antes, guardado. */
   original?: string | null;
+  /** Volume com que entra no ar (0–100); sem ele, o do controle. */
+  volume?: number | null;
 };
+/** O que a prévia da Mídia está fazendo (`preview.rs`). `ear`: por que tem ou não tem som. */
+export type PreviewState = { id: number; playing: boolean; position_ms: number; ended: boolean; ear: "ok" | "unset" | "missing" | "church" };
+export type PreviewControl = { type: "play" } | { type: "pause" } | { type: "seek"; ms: number } | { type: "volume"; volume: number };
 /** Vídeo sendo convertido: na fila, convertendo ou pronto (espera sair do telão). */
 export type Conversion = { id: number; percent: number; step: "waiting" | "running" | "ready" };
 export type MediaInfo = { width: number; height: number; duration_ms: number };
@@ -413,6 +422,7 @@ export type Command =
   | { type: "media_volume"; volume: number; audio?: boolean }
   | { type: "media_mute"; muted: boolean; audio?: boolean }
   | { type: "set_item_loop"; item: string; looped: boolean }
+  | { type: "set_item_volume"; item: string; volume: number | null }
   | { type: "stage_message"; text: string }
   | { type: "clear_stage_message" }
   | { type: "preach_start" }
@@ -436,6 +446,11 @@ export async function onMedia(cb: () => void) {
 export async function onConversions(cb: (l: Conversion[]) => void) {
   if (inTauri) await listen<Conversion[]>("conversions", (e) => cb(e.payload));
   else if (!inNet) mock.onConversions(cb);
+}
+
+/** O Visualizar da Mídia andou, parou ou ficou sem som. Devolve como parar de ouvir. */
+export async function onPreview(cb: (s: PreviewState) => void): Promise<() => void> {
+  return inTauri ? listen<PreviewState>("preview", (e) => cb(e.payload)) : () => {};
 }
 
 /** A lista de apresentações mudou (importou, apagou, chegou do celular). */
@@ -483,6 +498,13 @@ export const api = {
   renameMedia: (id: number, name: string) => invoke<void>("rename_media", { id, name }),
   setMediaFlags: (id: number, background: boolean, looped: boolean) =>
     invoke<void>("set_media_flags", { id, background, looped }),
+  /** Volume com que entra no ar (null = o do controle). */
+  setMediaVolume: (id: number, volume: number | null) => invoke<void>("set_media_volume", { id, volume }),
+  previewOpen: (id: number, volume: number) => invoke<void>("preview_open", { id, volume }),
+  previewControl: (control: PreviewControl) => invoke<void>("preview_control", { control }),
+  /** Quadro novo em JPEG (vazio = nenhum). */
+  previewFrame: () => invoke<ArrayBuffer>("preview_frame"),
+  previewClose: () => invoke<void>("preview_close"),
   deleteMedia: (id: number) => invoke<void>("delete_media", { id }),
   conversions: () => invoke<Conversion[]>("conversions"),
   /** Converte o vídeo para H.264 no lugar; o original fica guardado. */

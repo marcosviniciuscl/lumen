@@ -10,6 +10,7 @@
   import Icon from "./Icon.svelte";
   import { openMenu } from "../context.svelte";
   import Select from "./Select.svelte";
+  import { bibleHistory, placeRef, type Place } from "../bibleHistory.svelte";
 
   let versions = $state<BibleVersion[]>([]);
   // Versão: a última escolhida em qualquer lugar (aqui, Ctrl+K, Ao vivo, celular), guardada no
@@ -48,9 +49,19 @@
   onMount(() => {
     loadVersions()
       .then(() => {
-        // Aberta com a Bíblia no ar ("Abrir na Bíblia" da tela Ao vivo): mostra o capítulo no ar.
+        if (input) return;
+        // Capítulo novo no ar desde a última vez (pelo celular, pelo Próximo): mostra ele. Senão,
+        // continua de onde a pessoa parou.
         const a = liveAt;
-        if (!a || input) return;
+        if (!a || bibleHistory.followed === airKey(a)) {
+          const last = bibleHistory.last;
+          if (last) {
+            restoreScroll = bibleHistory.scroll;
+            input = placeRef(last);
+          } else if (a) input = `${a.book} ${a.chapter}`;
+          return;
+        }
+        bibleHistory.follow(airKey(a));
         const v = versions.find((x) => x.abbrev.toUpperCase() === a.version.toUpperCase());
         if (v) version = v.abbrev;
         input = `${a.book} ${a.chapter}`;
@@ -71,11 +82,18 @@
     const t = setTimeout(async () => {
       try {
         const r = await api.bibleLookup(q, v);
+        const other = result?.book !== r.book || result?.chapter !== r.chapter;
         result = r;
         pickedBook = r.book;
         lookupError = r.verses.length ? null : "Capítulo não encontrado nesta versão.";
         aim = r.verse_start ? { start: r.verse_start, end: r.verse_end ?? r.verse_start } : null;
-        if (aim) requestAnimationFrame(() => versesEl?.querySelector(".verse.aim")?.scrollIntoView({ block: "center" }));
+        if (r.verses.length) bibleHistory.at({ book: r.book_name, chapter: r.chapter, verse: aim?.start ?? null });
+        const back = restoreScroll;
+        restoreScroll = null;
+        if (back) requestAnimationFrame(() => versesEl?.scrollTo({ top: back }));
+        else if (aim) requestAnimationFrame(() => versesEl?.querySelector(".verse.aim")?.scrollIntoView({ block: "center" }));
+        // Capítulo novo começa do alto, não na altura em que estava o anterior.
+        else if (other) versesEl?.scrollTo({ top: 0 });
       } catch (e) {
         result = null;
         lookupError = demo ? String(e).replace(/^Error: /, "") : "Referência não reconhecida. Ex.: sl 23 1, jo 3:16, 1co 13";
@@ -86,10 +104,33 @@
 
   const demo = !inTauri && !inNet;
 
+  // ----- Onde parou e o que abriu antes -----
+  const airKey = (a: { book: string; chapter: number; version: string }) => `${a.book} ${a.chapter}|${a.version}`;
+  /** Voltando à tela: a rolagem de antes, uma vez só. */
+  let restoreScroll: number | null = null;
+  // Entra no histórico o capítulo que ficou aberto 3 s (passar pelos livros procurando não conta).
+  $effect(() => {
+    const r = result;
+    if (!r?.verses.length) return;
+    const p: Place = { book: r.book_name, chapter: r.chapter, verse: untrack(() => aim?.start ?? null) };
+    const t = setTimeout(() => bibleHistory.note(p), 3000);
+    return () => clearTimeout(t);
+  });
+  const opened = $derived(bibleHistory.list.filter((p) => !(result && p.book === result.book_name && p.chapter === result.chapter)));
+  let scrollTimer: ReturnType<typeof setTimeout> | undefined;
+  function onScroll() {
+    clearTimeout(scrollTimer);
+    const top = versesEl?.scrollTop ?? 0;
+    scrollTimer = setTimeout(() => bibleHistory.scrolled(top), 200);
+  }
+
   /** Projeta um versículo (ou só põe na prévia). O núcleo põe o capítulo no culto. */
   async function show(verse: number, preview = false) {
     if (!result) return;
     await live.send({ type: "show_bible", reference: `${result.book_name} ${result.chapter}:${verse}`, version, preview });
+    const p = { book: result.book_name, chapter: result.chapter, verse };
+    bibleHistory.at(p);
+    bibleHistory.note(p);
     aim = null;
   }
 
@@ -145,11 +186,13 @@
   let lastChapter: string | null = null;
   $effect(() => {
     const a = liveAt;
-    const key = a ? `${a.book} ${a.chapter}|${a.version}` : null;
+    const key = a ? airKey(a) : null;
     untrack(() => {
       const showing = result ? `${result.book_name} ${result.chapter}|${version.toUpperCase()}` : null;
       if (a && key !== lastChapter && lastChapter !== null && showing === lastChapter && !aim) input = `${a.book} ${a.chapter}`;
       lastChapter = key;
+      // A tela está aberta: a pessoa já viu o que foi ao ar.
+      if (key && versions.length) bibleHistory.follow(key);
     });
     requestAnimationFrame(() => versesEl?.querySelector(".verse.live")?.scrollIntoView({ block: "nearest", behavior: "smooth" }));
   });
@@ -233,6 +276,16 @@
     {/if}
   </div>
 
+  {#if versions.length && opened.length}
+    <div class="before" aria-label="Abertos antes">
+      <span class="muted before-t"><Icon name="clock" size={14} /> Abertos antes</span>
+      {#each opened as p (placeRef(p))}
+        <button class="before-b" title={`Voltar para ${placeRef(p)}`} onclick={(e) => { e.currentTarget.blur(); input = placeRef(p); }}>{placeRef(p)}</button>
+      {/each}
+      <button class="ghost before-x" title="Limpar a lista" aria-label="Limpar a lista" onclick={() => bibleHistory.clear()}><Icon name="x" size={14} /></button>
+    </div>
+  {/if}
+
   {#if !versions.length}
     <div class="import">
       <h2>Nenhuma Bíblia instalada</h2>
@@ -284,7 +337,7 @@
             <span class="vname"><b>{version}</b></span>
             <span class="muted">Clique no versículo para projetar · Ctrl + clique só deixa na prévia</span>
           </div>
-          <div class="verses scroll" bind:this={versesEl}>
+          <div class="verses scroll" bind:this={versesEl} onscroll={onScroll}>
             {#each result.verses as v (v.verse)}
               <button
                 class={["verse", { aim: inAim(v.verse), live: here(liveAt, v.verse), prev: here(prevAt, v.verse) }]}
@@ -341,6 +394,10 @@
   .ref.bad { border-color: var(--live); }
   .ref input { flex: 1; border: 0; background: transparent; height: 46px; font-size: 17px; font-weight: 600; color: var(--tx); }
   .resolved { padding-right: 14px; font-size: 13px; white-space: nowrap; }
+  .before { display: flex; align-items: center; gap: 8px; overflow-x: auto; flex: none; scrollbar-width: none; }
+  .before-t { display: inline-flex; align-items: center; gap: 6px; font-size: 12px; white-space: nowrap; }
+  .before-b { flex: none; height: 28px; padding: 0 11px; border-radius: 14px; font-size: 13px; font-weight: 500; }
+  .before-x { flex: none; width: 28px; height: 28px; padding: 0; }
   .version { display: flex; align-items: center; gap: 8px; color: var(--pr-l); }
   .version :global(.ui-select) { height: 44px; min-width: 260px; max-width: 360px; font-weight: 600; color: var(--tx); background: var(--s1); }
   .vname { color: var(--mu); }

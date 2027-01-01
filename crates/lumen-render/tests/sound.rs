@@ -185,4 +185,23 @@ fn system_never_keeps_lumen_muted() {
         drop(p);
         assert!(until(2000, || stream().is_none()));
     }
+
+    // 3. O Visualizar (`preview.rs`) nasce sem abrir saída nenhuma; o som entra e sai tocando.
+    let opts = PlayerOptions { audio: false, hwdec: false, video: true, device: Some("pipewire".into()) };
+    let mut p = Player::new(api.clone(), &opts).unwrap();
+    p.load("av://lavfi:testsrc=s=320x180:r=25[out0];sine=f=440[out1]", false).unwrap();
+    let mut drawn = false;
+    let heard = until(1500, || {
+        drawn |= p.render((320, 180));
+        stream().is_some()
+    });
+    assert!(drawn && !heard, "a prévia sem saída do técnico não pode tocar");
+    for on in [true, false] {
+        p.set("aid", if on { "auto" } else { "no" });
+        let ok = until(3000, || {
+            p.render((320, 180));
+            stream().is_some() == on
+        });
+        assert!(ok, "som do técnico: {on}");
+    }
 }

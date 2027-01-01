@@ -153,6 +153,9 @@ pub struct MediaRef {
     /// Nome na biblioteca (para quem controla saber o que está tocando).
     #[serde(default)]
     pub name: String,
+    /// Volume com que entra no ar (0–100). `None`: o que estiver no controle.
+    #[serde(default, skip_serializing_if = "Option::is_none")]
+    pub volume: Option<u8>,
 }
 
 /// Reprodução do vídeo no ar. Quem toca calcula a posição atual como
@@ -183,6 +186,16 @@ impl Playback {
         } else {
             self.position_ms
         }
+    }
+
+    /// Volume agora, com o começo suave: no início do arquivo sobe do silêncio até `volume` em
+    /// `fade_ms`. Só no começo: voltar da pausa ou repetir não abaixa o som de novo.
+    pub fn level_at(&self, now_ms: u64, fade_ms: u64) -> u8 {
+        let pos = self.position_at(now_ms);
+        if pos >= fade_ms {
+            return self.volume;
+        }
+        (self.volume as u64 * pos / fade_ms) as u8
     }
 }
 

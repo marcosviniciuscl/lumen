@@ -39,10 +39,10 @@ import androidx.compose.material.icons.filled.Videocam
 import androidx.compose.material3.Button
 import androidx.compose.material3.ButtonDefaults
 import androidx.compose.material3.CircularProgressIndicator
-import androidx.compose.material3.LinearProgressIndicator
 import androidx.compose.material3.FilterChip
 import androidx.compose.material3.FilterChipDefaults
 import androidx.compose.material3.Icon
+import androidx.compose.material3.LinearProgressIndicator
 import androidx.compose.material3.Text
 import androidx.compose.material3.TextButton
 import androidx.compose.runtime.Composable
@@ -58,14 +58,14 @@ import androidx.compose.ui.Alignment
 import androidx.compose.ui.Modifier
 import androidx.compose.ui.draw.clip
 import androidx.compose.ui.graphics.Color
-import androidx.compose.ui.platform.LocalContext
-import androidx.lifecycle.compose.LocalLifecycleOwner
 import androidx.compose.ui.layout.ContentScale
+import androidx.compose.ui.platform.LocalContext
 import androidx.compose.ui.text.font.FontWeight
 import androidx.compose.ui.text.style.TextOverflow
 import androidx.compose.ui.unit.dp
 import androidx.compose.ui.unit.sp
 import androidx.lifecycle.Lifecycle
+import androidx.lifecycle.compose.LocalLifecycleOwner
 import androidx.lifecycle.compose.collectAsStateWithLifecycle
 import androidx.lifecycle.repeatOnLifecycle
 import kotlinx.coroutines.delay
@@ -226,7 +226,7 @@ private fun PhoneGallery(client: LumenClient, onPlaying: () -> Unit) {
                         }
                     }
                     item(span = { GridItemSpan(maxLineSpan) }) {
-                        Text("Toque para pôr no telão. Segure para escolher vários.", color = C.dim, fontSize = 12.sp)
+                        Text("Toque para pôr no telão. Segure para escolher vários ou só enviar.", color = C.dim, fontSize = 12.sp)
                     }
                 }
             }
@@ -254,7 +254,25 @@ private fun PhoneGallery(client: LumenClient, onPlaying: () -> Unit) {
                     }
                     TextButton(onClick = { selected = emptyList() }) { Text("Cancelar") }
                 }
-                Row(horizontalArrangement = Arrangement.spacedBy(10.dp)) {
+                Row(horizontalArrangement = Arrangement.spacedBy(8.dp)) {
+                    // Fica na Mídia do computador; o telão não muda.
+                    Button(
+                        onClick = {
+                            val n = selected.count { !known.containsKey(it.key) }
+                            client.uploads.add(resolver, selected, Uploads.Then.Keep)
+                            client.reportError(
+                                when (n) {
+                                    0 -> "Já está na Mídia do computador"
+                                    1 -> "Enviando para a Mídia do computador, sem projetar"
+                                    else -> "Enviando $n arquivos para a Mídia do computador, sem projetar"
+                                },
+                            )
+                            selected = emptyList()
+                        },
+                        modifier = Modifier.weight(1f).height(42.dp),
+                        contentPadding = PaddingValues(horizontal = 6.dp),
+                        colors = ButtonDefaults.buttonColors(containerColor = C.s3, contentColor = C.tx),
+                    ) { Text("Só enviar", maxLines = 1) }
                     Button(
                         onClick = {
                             client.uploads.add(resolver, selected, Uploads.Then.AddToService)
@@ -262,18 +280,20 @@ private fun PhoneGallery(client: LumenClient, onPlaying: () -> Unit) {
                             selected = emptyList()
                         },
                         modifier = Modifier.weight(1f).height(42.dp),
+                        contentPadding = PaddingValues(horizontal = 6.dp),
                         colors = ButtonDefaults.buttonColors(containerColor = C.s3, contentColor = C.tx),
-                    ) { Text("+ Ao culto") }
+                    ) { Text("+ Ao culto", maxLines = 1) }
                     Button(
                         onClick = {
                             client.uploads.add(resolver, selected, if (selected.size == 1) Uploads.Then.Project else Uploads.Then.AddAndProject)
                             selected = emptyList()
                             onPlaying()
                         },
-                        modifier = Modifier.weight(1.4f).height(42.dp),
+                        modifier = Modifier.weight(1.15f).height(42.dp),
+                        contentPadding = PaddingValues(horizontal = 6.dp),
                     ) {
                         Icon(Icons.Filled.PlayArrow, null, Modifier.size(20.dp))
-                        Text(" Projetar agora")
+                        Text(" Projetar", maxLines = 1)
                     }
                 }
             }

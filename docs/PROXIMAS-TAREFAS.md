@@ -2,6 +2,28 @@
 
 Leia antes o `AGENTS.md` (regras, estrutura, comandos).
 
+## Etapa 1 do som e do dia a dia (01/01/2027)
+
+Lista do usuário depois da virada, aprovada em 4 etapas. Feita a primeira:
+
+- **Visualizar** na Mídia: só na janela, com som só pela saída do técnico.
+- **Volume próprio** de cada mídia e **começo suave** (1,5 s).
+- **Bíblia** volta onde estava e mostra os capítulos abertos antes.
+- **Webcam que trava muito:** um aviso e espera maior (na virada, uma reabriu 40 vezes em 38 min).
+- **App 0.9.11:** "Só enviar" e "Manter a tela acesa".
+- `npx tauri dev` abria a janela sem estilo às vezes: corrigido em `vite.config.ts`.
+
+Sem prancha no Penpot: Visualizar e "Abertos antes". Falta conferir no programa: a prévia com um
+vídeo de celular em HEVC, o som numa segunda placa, o começo suave na mesa e o app num celular.
+
+**Próximas etapas (mostrar o roteiro e, na 2, o desenho antes de programar):**
+
+2. **Tela de Som:** várias saídas (Igreja, Lado de fora, Técnico), mixer com medidor como no OBS,
+   medidor nas cenas e cena que pode mudar o som.
+3. **Som do computador inteiro:** o Lumen como saída padrão do Linux (PipeWire), um canal por
+   programa; fechou ou caiu, o som volta ao normal. Windows depois.
+4. **Celulares:** projetar sem copiar o arquivo, receber por DLNA e controle web para iPhone.
+
 ## Captura leve, automações, Bíblia em partes e Parar no app (31/12/2026)
 
 Pedido do usuário, no dia da virada (na reunião ele usa a 0.2.5 instalada):

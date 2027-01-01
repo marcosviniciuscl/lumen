@@ -534,6 +534,35 @@ const RETRY: Duration = Duration::from_secs(5);
 /// Cabo com mau contato: um aviso por câmera neste intervalo.
 const QUIET: Duration = Duration::from_secs(30);
 
+/// Travadas de uma webcam nos últimos minutos. Com defeito (cabo, porta USB, a própria câmera), ela
+/// trava sem parar, e reabrir toda hora pesa no computador e pisca no telão: espera cada vez mais.
+#[derive(Default)]
+struct Freezes(Vec<Instant>);
+
+impl Freezes {
+    const WINDOW: Duration = Duration::from_secs(600);
+    /// A partir daqui é defeito, não um tropeço.
+    const FAULTY: usize = 3;
+
+    /// Travou agora: quanto esperar para reabrir.
+    fn froze(&mut self, now: Instant) -> Duration {
+        self.0.retain(|t| now.duration_since(*t) < Self::WINDOW);
+        self.0.push(now);
+        match self.0.len().checked_sub(Self::FAULTY) {
+            None => Duration::ZERO,
+            Some(extra) => Duration::from_secs((15 << extra.min(2)).min(60)),
+        }
+    }
+
+    fn count(&self) -> usize {
+        self.0.len()
+    }
+
+    fn faulty(&self) -> bool {
+        self.count() >= Self::FAULTY
+    }
+}
+
 /// Por que cada fonte guardada não está no ar (mostrado em Cenas › Fontes).
 static TROUBLE: Mutex<BTreeMap<String, String>> = Mutex::new(BTreeMap::new());
 /// O programa está fechando: não religa mais nada.
@@ -626,6 +655,7 @@ fn watch_cameras(app: &AppHandle) {
         let mut on: HashMap<String, Watch> = HashMap::new();
         let mut told: HashMap<String, Instant> = HashMap::new();
         let mut retry: HashMap<String, Instant> = HashMap::new();
+        let mut freezes: HashMap<String, Freezes> = HashMap::new();
         let mut scan = Instant::now();
         while !CLOSING.load(Ordering::Relaxed) {
             let now = Instant::now();
@@ -643,11 +673,32 @@ fn watch_cameras(app: &AppHandle) {
                     Pulse::Frozen => "a imagem travou; reabrindo",
                 };
                 on.remove(&device);
-                set_trouble(&device, Some(why));
+                let mut wait = Duration::ZERO;
+                let mut times = 0;
+                if why != "desconectada" {
+                    let f = freezes.entry(device.clone()).or_default();
+                    wait = f.froze(now);
+                    times = f.count();
+                }
+                if wait.is_zero() {
+                    set_trouble(&device, Some(why));
+                } else {
+                    set_trouble(&device, Some(&format!("travando muito; tenta de novo em {} s", wait.as_secs())));
+                    retry.insert(device.clone(), now + wait);
+                }
                 remove(&app, &device);
                 scan = now;
                 let name = saved(&app).into_iter().find(|s| s.device == device).map_or_else(|| "Câmera".into(), |s| s.name);
-                tracing::debug!(target: "lumen::camera", "“{name}” ({device}) saiu: {why}");
+                tracing::debug!(target: "lumen::camera", "“{name}” ({device}) saiu: {why} (travadas: {times}, espera: {} s)", wait.as_secs());
+                if times >= Freezes::FAULTY {
+                    // Um aviso só, que diz o que fazer; depois a fonte mostra a situação em Cenas.
+                    if times == Freezes::FAULTY {
+                        notices::add(&app, Level::Error, "camera", &format!("“{name}” está travando muito"),
+                            "Troque o cabo ou a porta USB, ou use outra câmera. O Lumen vai esperar mais antes de abrir de novo.", true);
+                    }
+                    told.insert(device, now);
+                    continue;
+                }
                 if told.get(&device).is_none_or(|t| now.duration_since(*t) > QUIET) {
                     told.insert(device, now);
                     if why == "desconectada" {
@@ -667,7 +718,9 @@ fn watch_cameras(app: &AppHandle) {
                     let keys = keys(&found, &list);
                     for s in out {
                         let Some(i) = keys.iter().position(|k| *k == s.device) else {
+                            // Tirada do computador: ao voltar (outro cabo, outra porta), começa do zero.
                             retry.remove(&s.device);
+                            freezes.remove(&s.device);
                             set_trouble(&s.device, Some("desconectada"));
                             continue;
                         };
@@ -678,7 +731,7 @@ fn watch_cameras(app: &AppHandle) {
                             Ok(true) => {
                                 retry.remove(&s.device);
                                 tracing::debug!(target: "lumen::camera", "“{}” religou em {}", s.name, found[i].path);
-                                if told.contains_key(&s.device) {
+                                if told.contains_key(&s.device) && !freezes.get(&s.device).is_some_and(Freezes::faulty) {
                                     notices::add(&app, Level::Ok, "camera", &format!("“{}” voltou", s.name), "", true);
                                 }
                             }
@@ -782,6 +835,18 @@ pub fn stop_all(app: &AppHandle) {
 #[cfg(test)]
 mod tests {
     use super::*;
+
+    #[test]
+    fn a_webcam_that_keeps_freezing_waits_longer() {
+        let t = Instant::now();
+        let mut f = Freezes::default();
+        let waits: Vec<u64> = (0..6).map(|i| f.froze(t + Duration::from_secs(i * 60)).as_secs()).collect();
+        assert_eq!(waits, [0, 0, 15, 30, 60, 60]);
+        assert!(f.faulty());
+        // Dez minutos sem travar: foi um tropeço, reabre na hora.
+        assert_eq!(f.froze(t + Duration::from_secs(1000)).as_secs(), 0);
+        assert!(!f.faulty());
+    }
 
     #[test]
     fn mjpeg_without_huffman_table_gets_the_standard_one() {

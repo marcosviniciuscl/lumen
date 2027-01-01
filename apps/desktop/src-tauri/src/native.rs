@@ -199,6 +199,7 @@ fn settings_for(app: &AppHandle, cfg: &OutputConfig) -> Settings {
         // Só o telão principal toca o som (senão sairia dobrado).
         audible: cfg.id == "main",
         audio_device: general.audio_device,
+        sound_fade_ms: general.sound_fade_ms,
         quiz_url,
         quiz_preparing: crate::tunnel::preparing(app),
         dpi: 1.0,
