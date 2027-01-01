@@ -27,13 +27,13 @@ get() { # endereço arquivo
 
 mkdir -p "$OUT"
 get "$FFMPEG_URL" "$TMP/ffmpeg.zip"
-unzip -q "$TMP/ffmpeg.zip" -d "$TMP/ffmpeg"
+7z x -y -o"$TMP/ffmpeg" "$TMP/ffmpeg.zip" >/dev/null
 cp "$(find "$TMP/ffmpeg" -name ffmpeg.exe | head -1)" "$OUT/ffmpeg.exe"
 cp "$(find "$TMP/ffmpeg" -name 'LICENSE*' | head -1)" "$OUT/LICENSE-ffmpeg.txt"
 
 # O poppler fica numa pasta só dele: as DLLs que ele traz não se misturam com as do Lumen.
 get "$POPPLER_URL" "$TMP/poppler.zip"
-unzip -q "$TMP/poppler.zip" -d "$TMP/poppler"
+7z x -y -o"$TMP/poppler" "$TMP/poppler.zip" >/dev/null
 BIN=$(dirname "$(find "$TMP/poppler" -name pdftoppm.exe | head -1)")
 rm -rf "$OUT/poppler"
 mkdir -p "$OUT/poppler"
