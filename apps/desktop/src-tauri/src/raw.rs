@@ -58,14 +58,23 @@ impl Feed {
     /// `camera`: id da câmera no estado ao vivo. O canal devolvido traz as cópias em JPEG.
     pub fn new(camera: &str, preview: Preview) -> (Self, watch::Receiver<Bytes>) {
         let (tx, rx) = watch::channel(Bytes::new());
+        (Self::start(camera, tx, preview, KEEPERS), rx)
+    }
+
+    /// As cópias vão por um canal que já existe (câmera do celular: só o servidor o segura).
+    pub fn on(camera: &str, tx: watch::Sender<Bytes>, preview: Preview) -> Self {
+        Self::start(camera, tx, preview, 1)
+    }
+
+    fn start(camera: &str, tx: watch::Sender<Bytes>, preview: Preview, keepers: usize) -> Self {
         let slot = Arc::new(Slot::default());
         if let Ok(mut m) = SLOTS.lock() {
             m.retain(|_, s| s.strong_count() > 0);
             m.insert(camera.into(), Arc::downgrade(&slot));
         }
         let s = slot.clone();
-        let _ = std::thread::Builder::new().name("previa-fonte".into()).spawn(move || copies(&s, &tx, preview));
-        (Self { slot }, rx)
+        let _ = std::thread::Builder::new().name("previa-fonte".into()).spawn(move || copies(&s, &tx, preview, keepers));
+        Self { slot }
     }
 
     pub fn push(&self, frame: Arc<Raw>) {
@@ -87,7 +96,7 @@ impl Drop for Feed {
 }
 
 /// Comprime o quadro mais novo para as prévias. O último de todos sempre sai.
-fn copies(slot: &Slot, tx: &watch::Sender<Bytes>, p: Preview) {
+fn copies(slot: &Slot, tx: &watch::Sender<Bytes>, p: Preview, keepers: usize) {
     let mut done = 0;
     let mut sent: Option<Instant> = None;
     loop {
@@ -97,7 +106,7 @@ fn copies(slot: &Slot, tx: &watch::Sender<Bytes>, p: Preview) {
                 if l.closed {
                     return;
                 }
-                let gap = if tx.receiver_count() > KEEPERS { p.every } else { UNWATCHED };
+                let gap = if tx.receiver_count() > keepers { p.every } else { UNWATCHED };
                 let left = sent.map_or(Duration::ZERO, |t| gap.saturating_sub(t.elapsed()));
                 // Alguém pode chegar durante a espera longa: confere de tempo em tempo.
                 let nap = if l.seq == done { UNWATCHED } else { left.min(p.every) };
@@ -121,6 +130,7 @@ fn copies(slot: &Slot, tx: &watch::Sender<Bytes>, p: Preview) {
 
 /// O lado do telão.
 pub struct Reader {
+    camera: String,
     slot: Arc<Slot>,
     seen: u64,
 }
@@ -128,7 +138,15 @@ pub struct Reader {
 /// A fonte `camera`, se ela tem imagem sem compressão.
 pub fn open(camera: &str) -> Option<Reader> {
     let slot = SLOTS.lock().ok()?.get(camera)?.upgrade()?;
-    Some(Reader { slot, seen: 0 })
+    Some(Reader { camera: camera.into(), slot, seen: 0 })
+}
+
+impl Reader {
+    /// A fonte acabou, ou outra entrou no lugar (o celular reconectou).
+    pub fn stale(&self) -> bool {
+        self.slot.last.lock().is_ok_and(|l| l.closed)
+            || SLOTS.lock().is_ok_and(|m| m.get(&self.camera).is_some_and(|s| !std::ptr::eq(s.as_ptr(), Arc::as_ptr(&self.slot))))
+    }
 }
 
 impl lumen_render::FrameSource for Reader {

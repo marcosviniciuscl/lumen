@@ -233,7 +233,9 @@ scripts/versao.sh       Muda a versão em todos os arquivos (`correcao`, `novida
 
 - WebSocket de estado e comandos para o app Android e as telas pela rede.
 - Câmeras:
-  - `/camera/...`: o celular envia JPEG;
+  - `/camera/publish`: o celular manda a câmera. O computador diz `{"h264":true}` ao conectar; o app
+    responde com o formato (`VideoFormat`) e um quadro H.264 por mensagem. Quem abre é o programa
+    (`Config::decoder`). `{"h264":false}`, app antigo ou Lumen antigo: um JPEG por mensagem;
   - `/camera/watch?id=&fps=`: as janelas assistem; `fps` limita os quadros (as prévias).
 - Cópia do telão: `/screen/watch?id=<saída>` manda o que o telão nativo está mostrando (JPEG
   640×360), só para este computador (`ServerHandle::set_mirror`).
@@ -611,6 +613,10 @@ scripts/versao.sh       Muda a versão em todos os arquivos (`correcao`, `novida
     alguns movimentos rápidos na diagonal perto do topo e do pé da tela: o telão que recebe o mouse o
     devolve (`send_back`). Em tela cheia o telão nunca mostra o cursor nem a dica "Fechar telão" (só
     numa janela comum). Windows e Wayland: só esconde. Retornos (versão web) não são cercados;
+  - `phone_cam.rs`: **câmera do celular em H.264** (pedido do usuário: em JPEG travava, no Iriun não). Um
+    ffmpeg por câmera entrega a imagem sem compressão ao `raw.rs`. Para não atrasar: marca de fim de
+    quadro (`NEXT_FRAME`), sem threads por quadro e, se a fila encher, pula até um quadro inteiro. O
+    celular pode voltar ao JPEG no meio: a fonte do telão (`camera_opener`) troca sozinha;
   - `place.rs`: em que monitor a janela de um telão nativo está de verdade (`monitor_of`: pela
     posição, não pelo que o winit lembra) e como levá-la ao lugar (`put_on`: o winit ignora o pedido
     de tela cheia no monitor em que ele acha que a janela já está, então sai da tela cheia antes).
@@ -656,6 +662,8 @@ scripts/versao.sh       Muda a versão em todos os arquivos (`correcao`, `novida
   - `Stop.kt`: a faixa "No telão: … Parar" no alto de Ao vivo (o que está por cima), Bíblia
     (versículo) e Mídia (foto, vídeo, música), só para administrador e operador. O que estava
     embaixo volta;
+  - `CameraStream.kt` e `CameraEncoder.kt`: o envio da câmera (H.264 pelo chip, JPEG de reserva). Rede
+    lenta: pula o quadro **antes** de comprimir, senão a imagem quebra até o próximo quadro inteiro;
   - `CameraMode.kt`: o celular como câmera. Tela deitada e sem botão de projetar (quem filma não
     mexe no telão); no ar (`LiveState.cameraOnAir`), borda vermelha. Não tem a seta de voltar da
     prancha 11k: "Sair da câmera" (confirma) ou, na função "Só câmera", só trocar de computador;

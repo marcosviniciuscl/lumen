@@ -13,17 +13,22 @@ import kotlinx.coroutines.flow.MutableStateFlow
 import kotlinx.coroutines.flow.StateFlow
 import kotlinx.coroutines.flow.asStateFlow
 import kotlinx.coroutines.launch
+import kotlinx.serialization.json.booleanOrNull
+import kotlinx.serialization.json.jsonObject
+import kotlinx.serialization.json.jsonPrimitive
 import okhttp3.Request
 import okhttp3.Response
 import okhttp3.WebSocket
 import okhttp3.WebSocketListener
 import okio.ByteString.Companion.toByteString
 import java.io.ByteArrayOutputStream
+import java.util.concurrent.atomic.AtomicInteger
 
 /**
- * Transmite a câmera para o Lumen: cada quadro vira um JPEG e vai pelo
- * WebSocket `/camera/publish`. Se a rede estiver lenta, pula quadros em vez de
- * acumular atraso (o telão mostra sempre o mais novo).
+ * Transmite a câmera para o Lumen pelo WebSocket `/camera/publish`. Em H.264, comprimido pelo chip
+ * ([CameraEncoder]), quando o computador diz que abre; senão (Lumen antigo, celular que não consegue),
+ * cada quadro vira um JPEG. Se a rede estiver lenta, pula quadros em vez de acumular atraso (o telão
+ * mostra sempre o mais novo).
  */
 class CameraStream(private val client: LumenClient, private val id: String, private val name: String) : ImageAnalysis.Analyzer {
     enum class Status { Connecting, Live, Offline, Denied }
@@ -37,10 +42,17 @@ class CameraStream(private val client: LumenClient, private val id: String, priv
 
     @Volatile private var ws: WebSocket? = null
     @Volatile private var closed = false
-    @Volatile var maxFps = 15
-    @Volatile var quality = 70
-    private var last = 0L
-    private var sent = 0
+    @Volatile var quality = Quality.Mid
+    /** O computador abre H.264 (ele diz ao conectar). */
+    @Volatile private var h264 = false
+    /** O chip deste celular não conseguiu: fica no JPEG. */
+    private var noChip = false
+    /** Conexão nova: começa de novo com um quadro inteiro. */
+    @Volatile private var restart = false
+    private var encoder: CameraEncoder? = null
+    private val lock = Any()
+    private var due = 0L
+    private val sent = AtomicInteger()
     private var windowStart = 0L
     private val out = ByteArrayOutputStream(256 * 1024)
 
@@ -52,8 +64,15 @@ class CameraStream(private val client: LumenClient, private val id: String, priv
     private fun open() {
         _status.value = Status.Connecting
         val req = Request.Builder().url(client.cameraUrl(id, name)).build()
+        h264 = false
         ws = client.httpClient.newWebSocket(req, object : WebSocketListener() {
+            override fun onMessage(webSocket: WebSocket, text: String) {
+                val m = runCatching { LumenJson.parseToJsonElement(text).jsonObject }.getOrNull() ?: return
+                m["h264"]?.jsonPrimitive?.booleanOrNull?.let { h264 = it }
+            }
+
             override fun onOpen(webSocket: WebSocket, response: Response) {
+                restart = true
                 _status.value = Status.Live
             }
 
@@ -79,34 +98,74 @@ class CameraStream(private val client: LumenClient, private val id: String, priv
         ws?.close(1000, null)
         ws = null
         scope.cancel()
+        synchronized(lock) { closeEncoder() }
     }
 
     override fun analyze(image: ImageProxy) {
         image.use { img ->
             val socket = ws ?: return
             val now = System.currentTimeMillis()
-            if (now - last < 1000L / maxFps) return
-            // Rede não deu conta do quadro anterior: pula este.
-            if (socket.queueSize() > 400_000) return
-            last = now
-            var bmp = img.toBitmap()
-            val rot = img.imageInfo.rotationDegrees
-            if (rot != 0) {
-                val m = Matrix().apply { postRotate(rot.toFloat()) }
-                val r = Bitmap.createBitmap(bmp, 0, 0, bmp.width, bmp.height, m, true)
-                bmp.recycle()
-                bmp = r
+            synchronized(lock) {
+                if (closed) return
+                val chip = h264 && !noChip
+                val step = 1000L / (if (chip) quality.fps else quality.jpegFps)
+                // Folga de 5 ms: a câmera não entrega os quadros em intervalos exatos.
+                if (now < due - 5) return
+                // Rede não deu conta dos quadros anteriores: pula este, antes de comprimir.
+                val limit = if (chip) quality.bitrate / 8 / 4 else 400_000
+                if (socket.queueSize() > limit) return
+                due = maxOf(due + step, now)
+                if (chip) video(socket, img) else {
+                    closeEncoder()
+                    photo(socket, img)
+                }
             }
-            out.reset()
-            bmp.compress(Bitmap.CompressFormat.JPEG, quality, out)
-            bmp.recycle()
-            socket.send(out.toByteArray().toByteString())
-            sent++
             if (now - windowStart >= 1000) {
-                _fps.value = sent
-                sent = 0
+                _fps.value = sent.getAndSet(0)
                 windowStart = now
             }
         }
+    }
+
+    private fun video(socket: WebSocket, img: ImageProxy) {
+        val w = img.width and 1.inv()
+        val h = img.height and 1.inv()
+        val turn = img.imageInfo.rotationDegrees
+        try {
+            val now = encoder
+            if (now == null || restart || now.width != w || now.height != h || now.rotation != turn || now.bitrate != quality.bitrate) {
+                restart = false
+                closeEncoder()
+                socket.send("""{"width":$w,"height":$h,"rotation":$turn}""")
+                encoder = CameraEncoder(w, h, turn, quality.bitrate, quality.fps) { frame ->
+                    if (socket.send(frame.toByteString())) sent.incrementAndGet()
+                }
+            }
+            encoder?.encode(img)
+            if (encoder?.failed == true) error("sem imagem")
+        } catch (_: Exception) {
+            noChip = true
+            closeEncoder()
+        }
+    }
+
+    private fun closeEncoder() {
+        encoder?.close()
+        encoder = null
+    }
+
+    private fun photo(socket: WebSocket, img: ImageProxy) {
+        var bmp = img.toBitmap()
+        val rot = img.imageInfo.rotationDegrees
+        if (rot != 0) {
+            val m = Matrix().apply { postRotate(rot.toFloat()) }
+            val r = Bitmap.createBitmap(bmp, 0, 0, bmp.width, bmp.height, m, true)
+            bmp.recycle()
+            bmp = r
+        }
+        out.reset()
+        bmp.compress(Bitmap.CompressFormat.JPEG, quality.jpeg, out)
+        bmp.recycle()
+        if (socket.send(out.toByteArray().toByteString())) sent.incrementAndGet()
     }
 }

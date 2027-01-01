@@ -21,6 +21,7 @@ mod monitors;
 mod mouse;
 mod native;
 mod notices;
+mod phone_cam;
 mod place;
 mod present;
 mod raw;
@@ -401,6 +402,7 @@ async fn restart_server(app: AppHandle) {
             })
         }),
         // Celulares e telas que conectam: central de notificações.
+        decoder: Some(phone_cam::decoder()),
         on_event: Some({
             let app = app.clone();
             let engine = st.engine.clone();

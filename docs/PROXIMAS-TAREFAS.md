@@ -4,6 +4,17 @@ O que falta no Windows está em [WINDOWS.md](WINDOWS.md), para fazer tudo de uma
 
 Leia antes o `AGENTS.md` (regras, estrutura, comandos).
 
+## Câmera do celular em H.264 (01/01/2027)
+
+Pedido do usuário: a câmera do app travava e a do Iriun não. O Iriun (fechado) também recebe H.264.
+
+- **App 0.9.14:** o chip do celular comprime (meta: 30 quadros por segundo em 720p); antes era uma foto
+  JPEG por quadro, no máximo 15. Não conseguiu, ou Lumen antigo: volta ao JPEG sozinho.
+- No computador, cada quadro sai em poucos ms (vídeo de teste).
+
+Falta conferir no celular: cores, imagem em pé, quadros por segundo na tela da câmera ("qps"), trocar a
+qualidade e a câmera da frente com ela no telão, e sair e voltar ao Wi-Fi.
+
 ## Etapa 4, primeira parte: projetar direto do celular (01/01/2027)
 
 - **App 0.9.13:** na Mídia, segure um vídeo e toque em "Projetar direto do celular". O computador lê

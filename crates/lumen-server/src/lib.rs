@@ -200,6 +200,35 @@ pub type UploadFn = Arc<dyn Fn(&MediaItem) + Send + Sync>;
 pub type PresentationFn = Arc<dyn Fn(&lumen_core::present::Presentation) + Send + Sync>;
 /// As telas mudaram por um aparelho (celular entrou no modo tela).
 pub type OutputsFn = Arc<dyn Fn(&[OutputConfig]) + Send + Sync>;
+/// Câmera do celular em H.264 (quem abre o vídeo é o programa, com o ffmpeg).
+pub trait VideoSink: Send {
+    /// Começa (ou recomeça, se o celular girou ou mudou a qualidade). `false`: não abriu.
+    fn start(&mut self, format: VideoFormat) -> bool;
+    /// Um quadro (Annex B, com SPS e PPS antes de cada quadro inteiro). Não pode demorar.
+    fn push(&mut self, frame: Bytes);
+    /// Não está conseguindo abrir o vídeo.
+    fn failed(&self) -> bool;
+}
+
+/// O que o celular avisa antes do primeiro quadro.
+#[derive(Clone, Copy, Debug, PartialEq, Eq, Deserialize)]
+pub struct VideoFormat {
+    pub width: u32,
+    pub height: u32,
+    /// Quanto girar para ficar em pé (graus, sentido horário).
+    #[serde(default)]
+    pub rotation: u32,
+}
+
+impl VideoFormat {
+    fn valid(&self) -> bool {
+        let side = |n: u32| (64..=3840).contains(&n) && n.is_multiple_of(2);
+        side(self.width) && side(self.height) && matches!(self.rotation, 0 | 90 | 180 | 270)
+    }
+}
+
+/// Recebe o id da câmera e o canal das cópias em JPEG (prévias, telas pela rede).
+pub type DecoderFn = Arc<dyn Fn(&str, watch::Sender<Bytes>) -> Box<dyn VideoSink> + Send + Sync>;
 /// Algo que o operador deve saber aconteceu na rede (central de notificações).
 pub type EventFn = Arc<dyn Fn(NetEvent) + Send + Sync>;
 
@@ -271,13 +300,15 @@ pub struct Config {
     pub on_presentation: Option<PresentationFn>,
     pub on_outputs: Option<OutputsFn>,
     pub on_event: Option<EventFn>,
+    /// Sem ele, o celular manda a câmera em JPEG.
+    pub decoder: Option<DecoderFn>,
     /// Pasta com o APK do app (veja [`android_release`]).
     pub android: Option<PathBuf>,
 }
 
 impl Config {
     pub fn new(name: &str, port: u16) -> Self {
-        Self { name: name.into(), port, bind: std::net::Ipv4Addr::UNSPECIFIED.into(), announce: false, media_dir: None, assets: None, on_upload: None, on_presentation: None, on_outputs: None, on_event: None, android: None }
+        Self { name: name.into(), port, bind: std::net::Ipv4Addr::UNSPECIFIED.into(), announce: false, media_dir: None, assets: None, on_upload: None, on_presentation: None, on_outputs: None, on_event: None, decoder: None, android: None }
     }
 }
 
@@ -402,6 +433,7 @@ struct AppState {
     on_presentation: Option<PresentationFn>,
     on_outputs: Option<OutputsFn>,
     on_event: Option<EventFn>,
+    decoder: Option<DecoderFn>,
     cameras: Cameras,
     /// Cópias dos telões abertos (JPEG), pelo id da saída.
     mirrors: Arc<Mutex<HashMap<String, watch::Receiver<Bytes>>>>,
@@ -792,6 +824,7 @@ pub async fn start(engine: Arc<Engine>, cfg: Config) -> anyhow::Result<ServerHan
         on_presentation: cfg.on_presentation,
         on_outputs: cfg.on_outputs,
         on_event: cfg.on_event,
+        decoder: cfg.decoder,
         cameras: Arc::default(),
         mirrors: Arc::default(),
         android: cfg.android,
@@ -1145,12 +1178,40 @@ async fn publish(mut socket: WebSocket, st: AppState, id: String, name: String, 
         frames
     };
     st.cameras_changed();
+    // O app começa em JPEG e passa a H.264 quando o computador diz que abre (o Lumen antigo não diz
+    // nada). Não abriu: volta ao JPEG.
+    const YES: &str = r#"{"h264":true}"#;
+    const NO: &str = r#"{"h264":false}"#;
+    let mut video: Option<Box<dyn VideoSink>> = None;
+    if st.decoder.is_some() && socket.send(Message::Text(YES.into())).await.is_err() {
+        return;
+    }
     let mut settings = st.settings.clone();
     let mut check = tokio::time::interval(std::time::Duration::from_secs(5));
     loop {
         tokio::select! {
             msg = socket.recv() => match msg {
-                Some(Ok(Message::Binary(b))) => { frames.send_replace(b); }
+                Some(Ok(Message::Binary(b))) if b.starts_with(&[0xFF, 0xD8]) => {
+                    video = None;
+                    frames.send_replace(b);
+                }
+                Some(Ok(Message::Binary(b))) => {
+                    let Some(v) = &mut video else { continue };
+                    v.push(b);
+                    if v.failed() {
+                        tracing::warn!("a câmera do celular não abriu em H.264: volta ao JPEG");
+                        video = None;
+                        if socket.send(Message::Text(NO.into())).await.is_err() { break; }
+                    }
+                }
+                Some(Ok(Message::Text(t))) => {
+                    let Some(f) = serde_json::from_str::<VideoFormat>(&t).ok().filter(VideoFormat::valid) else { continue };
+                    let Some(open) = &st.decoder else { continue };
+                    if !video.get_or_insert_with(|| open(&id, frames.clone())).start(f) {
+                        video = None;
+                        if socket.send(Message::Text(NO.into())).await.is_err() { break; }
+                    }
+                }
                 Some(Ok(Message::Close(_))) | None | Some(Err(_)) => break,
                 _ => {}
             },
@@ -1163,6 +1224,7 @@ async fn publish(mut socket: WebSocket, st: AppState, id: String, name: String, 
             }
         }
     }
+    drop(video);
     drop(frames);
     let removed = st.cameras.lock().map(|mut m| match m.get(&id) {
         Some(f) if f.conn == conn => m.remove(&id).is_some(),
@@ -2039,6 +2101,52 @@ mod tests {
             }
         }
         assert!(connect_async(format!("ws://{}/camera/publish?token={token}&id=cel1&name=Visita", server.addr)).await.is_err());
+    }
+
+    /// O computador diz que abre H.264, recebe o formato e os quadros; não abriu, pede JPEG.
+    #[tokio::test]
+    async fn phone_camera_in_h264_and_back_to_jpeg() {
+        struct Fake(Arc<Mutex<Vec<String>>>, bool);
+        impl VideoSink for Fake {
+            fn start(&mut self, f: VideoFormat) -> bool {
+                self.0.lock().unwrap().push(format!("{}x{} {}", f.width, f.height, f.rotation));
+                true
+            }
+            fn push(&mut self, b: Bytes) {
+                self.1 = b.ends_with(b"ruim");
+                self.0.lock().unwrap().push(format!("{} bytes", b.len()));
+            }
+            fn failed(&self) -> bool {
+                self.1
+            }
+        }
+        let log = Arc::new(Mutex::new(vec![]));
+        let l = log.clone();
+        let decoder: DecoderFn = Arc::new(move |_, _| Box::new(Fake(l.clone(), false)));
+        let engine = Engine::new(Db::open_in_memory().unwrap());
+        let server = start(engine.clone(), Config { decoder: Some(decoder), ..Config::new("T", 0) }).await.unwrap();
+        let token = {
+            let db = engine.db();
+            let mut p = Pairing::load(&db).unwrap();
+            let pin = p.pin.clone();
+            let t = p.pair(&pin, "Celular", 1).unwrap();
+            p.save(&db).unwrap();
+            t
+        };
+        let (mut cam, _) = connect_async(format!("ws://{}/camera/publish?token={token}&id=cel1&name=A", server.addr)).await.unwrap();
+        assert_eq!(cam.next().await.unwrap().unwrap(), TMsg::Text(r#"{"h264":true}"#.into()));
+        cam.send(TMsg::Binary(vec![0, 0, 0, 1, 0x65].into())).await.unwrap(); // antes do formato: ignorado
+        cam.send(TMsg::Text(r#"{"width":99999,"height":720}"#.into())).await.unwrap();
+        cam.send(TMsg::Text(r#"{"width":1280,"height":720,"rotation":90}"#.into())).await.unwrap();
+        cam.send(TMsg::Binary(vec![0, 0, 0, 1, 0x65, 1].into())).await.unwrap();
+        cam.send(TMsg::Binary(b"\0\0\0\x01ruim".to_vec().into())).await.unwrap();
+        assert_eq!(cam.next().await.unwrap().unwrap(), TMsg::Text(r#"{"h264":false}"#.into()));
+        assert_eq!(*log.lock().unwrap(), ["1280x720 90", "6 bytes", "8 bytes"]);
+        cam.send(TMsg::Binary(vec![0xFF, 0xD8, 7].into())).await.unwrap();
+        let mut rx = server.camera_frames("cel1").unwrap();
+        while rx.borrow_and_update().len() != 3 {
+            rx.changed().await.unwrap();
+        }
     }
 
     #[tokio::test]

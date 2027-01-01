@@ -68,11 +68,11 @@ import androidx.lifecycle.compose.collectAsStateWithLifecycle
 import kotlinx.coroutines.delay
 import java.util.concurrent.Executors
 
-/** Qualidade da transmissão: (rótulo, tamanho, quadros/s, JPEG). */
-private enum class Quality(val label: String, val size: Size, val fps: Int, val jpeg: Int) {
-    Low("Leve", Size(854, 480), 12, 60),
-    Mid("Normal", Size(1280, 720), 15, 70),
-    High("Alta", Size(1920, 1080), 15, 75),
+/** Qualidade da transmissão: em H.264 (quadros/s e bits por segundo) e no jeito antigo, em JPEG. */
+enum class Quality(val label: String, val size: Size, val fps: Int, val bitrate: Int, val jpegFps: Int, val jpeg: Int) {
+    Low("Leve", Size(854, 480), 24, 1_500_000, 12, 60),
+    Mid("Normal", Size(1280, 720), 30, 4_000_000, 15, 70),
+    High("Alta", Size(1920, 1080), 30, 8_000_000, 15, 75),
 }
 
 /**
@@ -169,8 +169,7 @@ private fun CameraLive(client: LumenClient, locked: Boolean, onLeave: () -> Unit
     }
 
     DisposableEffect(back, quality, orientation) {
-        stream.maxFps = quality.fps
-        stream.quality = quality.jpeg
+        stream.quality = quality
         val future = ProcessCameraProvider.getInstance(ctx)
         var provider: ProcessCameraProvider? = null
         future.addListener({
@@ -185,7 +184,7 @@ private fun CameraLive(client: LumenClient, locked: Boolean, onLeave: () -> Unit
                 .setResolutionSelector(selector)
                 .setTargetRotation(rotation)
                 .setBackpressureStrategy(ImageAnalysis.STRATEGY_KEEP_ONLY_LATEST)
-                .setOutputImageFormat(ImageAnalysis.OUTPUT_IMAGE_FORMAT_RGBA_8888)
+                .setOutputImageFormat(ImageAnalysis.OUTPUT_IMAGE_FORMAT_YUV_420_888)
                 .build()
                 .also { it.setAnalyzer(executor, stream) }
             val cam = if (back) CameraSelector.DEFAULT_BACK_CAMERA else CameraSelector.DEFAULT_FRONT_CAMERA

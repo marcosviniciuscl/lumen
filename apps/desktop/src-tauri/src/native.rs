@@ -559,26 +559,40 @@ fn open_gpu(app: &AppHandle, window: &Arc<Window>) -> Result<(Arc<Gpu>, wgpu::Su
 
 /// Câmeras pelo servidor local (celulares e as deste computador).
 fn camera_opener(app: AppHandle) -> lumen_render::CameraOpener {
-    struct Feed(lumen_server::watch::Receiver<lumen_server::Bytes>);
+    /// Sem compressão, se a fonte tem (`raw.rs`); senão o JPEG do servidor. O celular pode trocar de
+    /// um para o outro no meio.
+    struct Feed {
+        id: String,
+        raw: Option<crate::raw::Reader>,
+        jpeg: Option<lumen_server::watch::Receiver<lumen_server::Bytes>>,
+    }
     impl lumen_render::FrameSource for Feed {
         fn poll(&mut self) -> Option<lumen_render::Frame> {
-            if self.0.has_changed().unwrap_or(false) {
-                let b = self.0.borrow_and_update().clone();
+            if self.raw.as_ref().is_none_or(|r| r.stale()) {
+                self.raw = crate::raw::open(&self.id).filter(|r| !r.stale());
+            }
+            if let Some(r) = &mut self.raw {
+                return r.poll();
+            }
+            let rx = self.jpeg.as_mut()?;
+            if rx.has_changed().unwrap_or(false) {
+                let b = rx.borrow_and_update().clone();
                 return (!b.is_empty()).then(|| lumen_render::Frame::Jpeg(b.to_vec()));
             }
             None
         }
     }
     Box::new(move |id: &str| {
-        // Tela, janela e navegador: a imagem vem direto, sem JPEG.
-        if let Some(r) = crate::raw::open(id) {
-            return Some(Box::new(r) as Box<dyn lumen_render::FrameSource>);
-        }
+        let raw = crate::raw::open(id);
         let st = app.state::<AppState>();
-        let srv = st.server.lock().ok()?;
-        let mut rx = srv.as_ref()?.camera_frames(id)?;
-        rx.mark_changed();
-        Some(Box::new(Feed(rx)) as Box<dyn lumen_render::FrameSource>)
+        let mut jpeg = st.server.lock().ok().and_then(|s| s.as_ref()?.camera_frames(id));
+        if let Some(rx) = &mut jpeg {
+            rx.mark_changed();
+        }
+        if raw.is_none() && jpeg.is_none() {
+            return None;
+        }
+        Some(Box::new(Feed { id: id.into(), raw, jpeg }) as Box<dyn lumen_render::FrameSource>)
     })
 }
 
