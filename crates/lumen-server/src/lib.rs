@@ -1505,6 +1505,11 @@ async fn client(socket: WebSocket, st: AppState, screen: Option<String>, mut tok
 #[cfg(test)]
 mod tests {
     use super::*;
+
+    /// O servidor atende em `0.0.0.0`; o Windows não deixa conectar nesse endereço.
+    fn here(server: &ServerHandle) -> SocketAddr {
+        (std::net::Ipv4Addr::LOCALHOST, server.addr.port()).into()
+    }
     use lumen_core::{Db, Song};
     use tokio_tungstenite::{connect_async, tungstenite::Message as TMsg};
 
@@ -1525,7 +1530,7 @@ mod tests {
         let engine = Engine::new(db);
         let server = start(engine.clone(), Config::new("Teste", 0)).await.unwrap();
 
-        let (mut ws, _) = connect_async(format!("ws://{}/ws?screen=tv1", server.addr)).await.unwrap();
+        let (mut ws, _) = connect_async(format!("ws://{}/ws?screen=tv1", here(&server))).await.unwrap();
         assert!(matches!(next_msg(&mut ws).await, ServerMsg::Hello { .. }));
         assert!(matches!(next_msg(&mut ws).await, ServerMsg::Auth { required: true, paired: false, .. }));
         assert!(matches!(next_msg(&mut ws).await, ServerMsg::Settings { .. }));
@@ -1575,7 +1580,7 @@ mod tests {
         assert!(server.connected().is_empty(), "tela desconectada sai da lista");
 
         // Próxima conexão com o token: já entra pareado.
-        let (mut ws2, _) = connect_async(format!("ws://{}/ws?token={token}", server.addr)).await.unwrap();
+        let (mut ws2, _) = connect_async(format!("ws://{}/ws?token={token}", here(&server))).await.unwrap();
         assert!(matches!(next_msg(&mut ws2).await, ServerMsg::Hello { .. }));
         assert!(matches!(next_msg(&mut ws2).await, ServerMsg::Auth { paired: true, .. }));
 
@@ -1599,7 +1604,7 @@ mod tests {
         let mut ids = vec![];
         for name in ["Casa", "Igreja"] {
             let server = start(engine.clone(), Config::new(name, 0)).await.unwrap();
-            let (mut ws, _) = connect_async(format!("ws://{}/ws", server.addr)).await.unwrap();
+            let (mut ws, _) = connect_async(format!("ws://{}/ws", here(&server))).await.unwrap();
             let ServerMsg::Hello { name: n, id, .. } = next_msg(&mut ws).await else { panic!() };
             assert_eq!(n, name);
             ids.push(id);
@@ -1620,7 +1625,7 @@ mod tests {
         let settle = || tokio::time::sleep(std::time::Duration::from_millis(200));
 
         // Sem parear não é ninguém: nada a avisar.
-        let (mut ws, _) = connect_async(format!("ws://{}/ws", server.addr)).await.unwrap();
+        let (mut ws, _) = connect_async(format!("ws://{}/ws", here(&server))).await.unwrap();
         for _ in 0..4 {
             next_msg(&mut ws).await;
         }
@@ -1646,8 +1651,8 @@ mod tests {
         seen.lock().unwrap().clear();
 
         // Voltando com o token, e uma tela pela rede.
-        let (ws, _) = connect_async(format!("ws://{}/ws?token={token}", server.addr)).await.unwrap();
-        let (tv, _) = connect_async(format!("ws://{}/ws?screen=tv1", server.addr)).await.unwrap();
+        let (ws, _) = connect_async(format!("ws://{}/ws?token={token}", here(&server))).await.unwrap();
+        let (tv, _) = connect_async(format!("ws://{}/ws?screen=tv1", here(&server))).await.unwrap();
         settle().await;
         drop(tv);
         settle().await;
@@ -1671,7 +1676,7 @@ mod tests {
         let c = calls.clone();
         let cfg = Config { on_outputs: Some(Arc::new(move |_| *c.lock().unwrap() += 1)), ..Config::new("T", 0) };
         let server = start(engine.clone(), cfg).await.unwrap();
-        let (mut ws, _) = connect_async(format!("ws://{}/ws", server.addr)).await.unwrap();
+        let (mut ws, _) = connect_async(format!("ws://{}/ws", here(&server))).await.unwrap();
         for _ in 0..4 {
             next_msg(&mut ws).await; // hello, auth, settings, state
         }
@@ -1726,7 +1731,7 @@ mod tests {
         let server = start(engine.clone(), Config::new("T", 0)).await.unwrap();
         let pin = Pairing::load(&engine.db()).unwrap().pin;
         let wrong = if pin == "0000" { "1111" } else { "0000" };
-        let (mut ws, _) = connect_async(format!("ws://{}/ws", server.addr)).await.unwrap();
+        let (mut ws, _) = connect_async(format!("ws://{}/ws", here(&server))).await.unwrap();
         for _ in 0..3 {
             next_msg(&mut ws).await; // hello, auth, settings…
         }
@@ -1753,7 +1758,7 @@ mod tests {
         let server = start(Engine::new(Db::open_in_memory().unwrap()), cfg).await.unwrap();
 
         let get = |path: &str, range: Option<&str>| {
-            let addr = server.addr;
+            let addr = here(&server);
             let path = path.to_string();
             let range = range.map(str::to_string);
             async move {
@@ -1804,7 +1809,7 @@ mod tests {
         use lumen_core::interactive::{Question, QuizDef};
         let engine = Engine::new(Db::open_in_memory().unwrap());
         let server = start(engine.clone(), Config::new("T", 0)).await.unwrap();
-        let page = http(server.addr, "GET /quiz HTTP/1.1", b"").await;
+        let page = http(here(&server), "GET /quiz HTTP/1.1", b"").await;
         assert!(page.starts_with("HTTP/1.1 200") && page.contains("Quiz da igreja"));
         let quiz = QuizDef {
             title: "Heróis".into(),
@@ -1816,17 +1821,17 @@ mod tests {
         };
         engine.apply(Command::QuizLoad { quiz }).unwrap();
         // Sala de espera: quem abre a página com o nome conta como conectado.
-        let lobby = http(server.addr, "GET /quiz/state?voter=v1&name=Ana HTTP/1.1", b"").await;
+        let lobby = http(here(&server), "GET /quiz/state?voter=v1&name=Ana HTTP/1.1", b"").await;
         assert!(lobby.contains("\"lobby\":true") && lobby.contains("\"online\":1"), "{lobby}");
         engine.apply(Command::QuizGoto { index: 0 }).unwrap();
-        let st = http(server.addr, "GET /quiz/state HTTP/1.1", b"").await;
+        let st = http(here(&server), "GET /quiz/state HTTP/1.1", b"").await;
         assert!(st.contains("Cova dos le") && st.contains("\"correct\":null"), "{st}");
         assert!(st.contains("\"answered\":0"), "{st}");
         let body = br#"{"voter":"v1","name":"Ana","option":1}"#;
-        let ok = http(server.addr, "POST /quiz/vote HTTP/1.1\r\nContent-Type: application/json", body).await;
+        let ok = http(here(&server), "POST /quiz/vote HTTP/1.1\r\nContent-Type: application/json", body).await;
         assert!(ok.starts_with("HTTP/1.1 204"), "{ok}");
         engine.apply(Command::QuizReveal).unwrap();
-        let late = http(server.addr, "POST /quiz/vote HTTP/1.1\r\nContent-Type: application/json", body).await;
+        let late = http(here(&server), "POST /quiz/vote HTTP/1.1\r\nContent-Type: application/json", body).await;
         assert!(late.starts_with("HTTP/1.1 409"), "{late}");
         let q = engine.snapshot().interactive.quiz.unwrap();
         assert_eq!(q.ranking()[0].0, "Ana");
@@ -1847,10 +1852,10 @@ mod tests {
         assert!(engine.snapshot().interactive.quiz.unwrap().online.is_empty());
         // Link público sendo criado: as telas não mostram o QR da rede.
         server.set_quiz_preparing(true);
-        let link = http(server.addr, "GET /quiz/link HTTP/1.1", b"").await;
+        let link = http(here(&server), "GET /quiz/link HTTP/1.1", b"").await;
         assert!(link.contains(r#""preparing":true"#) && link.contains(r#""url":null"#), "{link}");
         server.set_quiz_public_url(Some("https://abc.trycloudflare.com/quiz".into()));
-        let link = http(server.addr, "GET /quiz/link HTTP/1.1", b"").await;
+        let link = http(here(&server), "GET /quiz/link HTTP/1.1", b"").await;
         assert!(link.contains("https://abc.trycloudflare.com/quiz"), "{link}");
     }
 
@@ -1866,13 +1871,13 @@ mod tests {
             ..Config::new("T", 0)
         };
         let server = start(engine.clone(), cfg).await.unwrap();
-        let no = http(server.addr, "POST /upload?name=foto.jpg HTTP/1.1", b"jpg").await;
+        let no = http(here(&server), "POST /upload?name=foto.jpg HTTP/1.1", b"jpg").await;
         assert!(no.starts_with("HTTP/1.1 401"), "{no}");
 
         let token = paired_token(&engine);
-        let bad = http(server.addr, &format!("POST /upload?token={token}&name=x.exe HTTP/1.1"), b"x").await;
+        let bad = http(here(&server), &format!("POST /upload?token={token}&name=x.exe HTTP/1.1"), b"x").await;
         assert!(bad.starts_with("HTTP/1.1 415"), "{bad}");
-        let ok = http(server.addr, &format!("POST /upload?token={token}&name=Culto%20domingo.MP4&duration_ms=42000 HTTP/1.1"), b"0123456789").await;
+        let ok = http(here(&server), &format!("POST /upload?token={token}&name=Culto%20domingo.MP4&duration_ms=42000 HTTP/1.1"), b"0123456789").await;
         assert!(ok.starts_with("HTTP/1.1 200"), "{ok}");
         let items = engine.db().list_media(Default::default(), "").unwrap();
         assert_eq!(items.len(), 1);
@@ -1904,16 +1909,16 @@ mod tests {
             ..Config::new("T", 0)
         };
         let server = start(engine.clone(), cfg).await.unwrap();
-        let no = http(server.addr, "POST /upload/presentation?name=a.pdf HTTP/1.1", b"pdf").await;
+        let no = http(here(&server), "POST /upload/presentation?name=a.pdf HTTP/1.1", b"pdf").await;
         assert!(no.starts_with("HTTP/1.1 401"), "{no}");
         let token = paired_token(&engine);
-        let bad = http(server.addr, &format!("POST /upload/presentation?token={token}&name=foto.jpg HTTP/1.1"), b"x").await;
+        let bad = http(here(&server), &format!("POST /upload/presentation?token={token}&name=foto.jpg HTTP/1.1"), b"x").await;
         assert!(bad.starts_with("HTTP/1.1 415"), "{bad}");
         // PowerPoint ou PDF pelo envio de fotos: avisa que é pelo outro caminho.
-        let old = http(server.addr, &format!("POST /upload?token={token}&name=a.pdf HTTP/1.1"), b"x").await;
+        let old = http(here(&server), &format!("POST /upload?token={token}&name=a.pdf HTTP/1.1"), b"x").await;
         assert!(old.starts_with("HTTP/1.1 415") && old.contains("Apresenta"), "{old}");
         // Arquivo quebrado: não guarda nada e não deixa sobra na pasta.
-        let broken = http(server.addr, &format!("POST /upload/presentation?token={token}&name=a.pdf HTTP/1.1"), b"nada").await;
+        let broken = http(here(&server), &format!("POST /upload/presentation?token={token}&name=a.pdf HTTP/1.1"), b"nada").await;
         assert!(broken.starts_with("HTTP/1.1 422"), "{broken}");
         assert!(std::fs::read_dir(dir.path()).unwrap().all(|e| !e.unwrap().file_name().to_string_lossy().starts_with(".recebendo")));
         assert!(engine.db().list_presentations("").unwrap().is_empty());
@@ -1924,7 +1929,7 @@ mod tests {
         }
         let pdf = b"%PDF-1.4\n1 0 obj<</Type/Catalog/Pages 2 0 R>>endobj\n2 0 obj<</Type/Pages/Kids[3 0 R]/Count 1>>endobj\n\
 3 0 obj<</Type/Page/Parent 2 0 R/MediaBox[0 0 320 180]>>endobj\ntrailer<</Root 1 0 R>>\n%%EOF\n";
-        let ok = http(server.addr, &format!("POST /upload/presentation?token={token}&name=Prega%C3%A7%C3%A3o.pdf HTTP/1.1"), pdf).await;
+        let ok = http(here(&server), &format!("POST /upload/presentation?token={token}&name=Prega%C3%A7%C3%A3o.pdf HTTP/1.1"), pdf).await;
         assert!(ok.starts_with("HTTP/1.1 200"), "{ok}");
         let list = engine.db().list_presentations("").unwrap();
         assert_eq!((list[0].title.as_str(), list[0].slides.len(), list[0].from_phone), ("Pregação", 1, true));
@@ -1938,7 +1943,7 @@ mod tests {
     async fn phone_camera_streams_frames_to_screens() {
         let engine = Engine::new(Db::open_in_memory().unwrap());
         let server = start(engine.clone(), Config::new("T", 0)).await.unwrap();
-        let url = |q: &str| format!("ws://{}/camera/{q}", server.addr);
+        let url = |q: &str| format!("ws://{}/camera/{q}", here(&server));
         assert!(connect_async(url("publish?id=cel1&name=Galaxy")).await.is_err(), "sem parear não transmite");
 
         let token = paired_token(&engine);
@@ -1983,12 +1988,12 @@ mod tests {
 
         let cfg = Config { android: Some(dir.path().into()), ..Config::new("T", 0) };
         let server = start(Engine::new(Db::open_in_memory().unwrap()), cfg).await.unwrap();
-        let info = http(server.addr, "GET /app/android.json HTTP/1.1", b"").await;
+        let info = http(here(&server), "GET /app/android.json HTTP/1.1", b"").await;
         assert!(info.contains(r#""version_code":42"#), "{info}");
-        let apk = http(server.addr, "GET /app/lumen.apk HTTP/1.1", b"").await;
+        let apk = http(here(&server), "GET /app/lumen.apk HTTP/1.1", b"").await;
         assert!(apk.starts_with("HTTP/1.1 200") && apk.ends_with("APK!"), "{apk}");
         assert!(apk.contains("application/vnd.android.package-archive"));
-        assert!(http(server.addr, "GET /app HTTP/1.1", b"").await.contains("Versão 0.2.0"));
+        assert!(http(here(&server), "GET /app HTTP/1.1", b"").await.contains("Versão 0.2.0"));
 
         let none = start(Engine::new(Db::open_in_memory().unwrap()), Config::new("T", 0)).await.unwrap();
         assert!(http(none.addr, "GET /app/android.json HTTP/1.1", b"").await.starts_with("HTTP/1.1 404"));
@@ -2001,7 +2006,7 @@ mod tests {
         let (tx, rx) = watch::channel(Bytes::new());
         server.add_camera("pc-video0", "Webcam", rx);
         assert_eq!(engine.snapshot().cameras[0].name, "Webcam");
-        let (mut tv, _) = connect_async(format!("ws://{}/camera/watch?id=pc-video0", server.addr)).await.unwrap();
+        let (mut tv, _) = connect_async(format!("ws://{}/camera/watch?id=pc-video0", here(&server))).await.unwrap();
         tx.send_replace(Bytes::from_static(b"jpg"));
         loop {
             if let TMsg::Binary(b) = tv.next().await.unwrap().unwrap() {
@@ -2021,7 +2026,7 @@ mod tests {
         let server = start(Engine::new(Db::open_in_memory().unwrap()), Config::new("T", 0)).await.unwrap();
         let (tx, rx) = watch::channel(Bytes::new());
         server.add_camera("cam", "Webcam", rx);
-        let (mut slow, _) = connect_async(format!("ws://{}/camera/watch?id=cam&fps=10", server.addr)).await.unwrap();
+        let (mut slow, _) = connect_async(format!("ws://{}/camera/watch?id=cam&fps=10", here(&server))).await.unwrap();
         // 1 s de câmera a uns 100 quadros por segundo; a prévia recebe perto de 10.
         let feeder = tokio::spawn(async move {
             for i in 0..100u8 {
@@ -2041,7 +2046,7 @@ mod tests {
         assert!((6..=14).contains(&got.len()), "{} quadros", got.len());
         assert_eq!(got.last().unwrap(), b"ultimo", "o último quadro sempre chega");
 
-        let url = format!("ws://{}/screen/watch?id=main", server.addr);
+        let url = format!("ws://{}/screen/watch?id=main", here(&server));
         assert!(connect_async(url.clone()).await.is_err(), "telão fechado");
         let (_keep, rx) = watch::channel(Bytes::from_static(b"copia"));
         server.set_mirror("main", Some(rx));
@@ -2058,7 +2063,7 @@ mod tests {
         let engine = Engine::new(Db::open_in_memory().unwrap());
         let server = start(engine.clone(), Config::new("T", 0)).await.unwrap();
         let pin = Pairing::load(&engine.db()).unwrap().pin;
-        let (mut ws, _) = connect_async(format!("ws://{}/ws", server.addr)).await.unwrap();
+        let (mut ws, _) = connect_async(format!("ws://{}/ws", here(&server))).await.unwrap();
         for _ in 0..4 {
             next_msg(&mut ws).await;
         }
@@ -2077,7 +2082,7 @@ mod tests {
             assert!(matches!(&m, ServerMsg::Reply { error: Some(e), .. } if e.contains("Só câmera")), "{method}: {m:?}");
         }
 
-        let (mut cam, _) = connect_async(format!("ws://{}/camera/publish?token={token}&id=cel1&name=Visita", server.addr)).await.unwrap();
+        let (mut cam, _) = connect_async(format!("ws://{}/camera/publish?token={token}&id=cel1&name=Visita", here(&server))).await.unwrap();
         let mut state = engine.subscribe();
         while state.borrow_and_update().cameras.is_empty() {
             state.changed().await.unwrap();
@@ -2100,7 +2105,7 @@ mod tests {
                 break;
             }
         }
-        assert!(connect_async(format!("ws://{}/camera/publish?token={token}&id=cel1&name=Visita", server.addr)).await.is_err());
+        assert!(connect_async(format!("ws://{}/camera/publish?token={token}&id=cel1&name=Visita", here(&server))).await.is_err());
     }
 
     /// O computador diz que abre H.264, recebe o formato e os quadros; não abriu, pede JPEG.
@@ -2133,7 +2138,7 @@ mod tests {
             p.save(&db).unwrap();
             t
         };
-        let (mut cam, _) = connect_async(format!("ws://{}/camera/publish?token={token}&id=cel1&name=A", server.addr)).await.unwrap();
+        let (mut cam, _) = connect_async(format!("ws://{}/camera/publish?token={token}&id=cel1&name=A", here(&server))).await.unwrap();
         assert_eq!(cam.next().await.unwrap().unwrap(), TMsg::Text(r#"{"h264":true}"#.into()));
         cam.send(TMsg::Binary(vec![0, 0, 0, 1, 0x65].into())).await.unwrap(); // antes do formato: ignorado
         cam.send(TMsg::Text(r#"{"width":99999,"height":720}"#.into())).await.unwrap();
@@ -2160,7 +2165,7 @@ mod tests {
         let server = start(engine.clone(), Config::new("Teste", 0)).await.unwrap();
         let pin = Pairing::load(&engine.db()).unwrap().pin;
 
-        let (mut ws, _) = connect_async(format!("ws://{}/ws", server.addr)).await.unwrap();
+        let (mut ws, _) = connect_async(format!("ws://{}/ws", here(&server))).await.unwrap();
         for _ in 0..4 {
             next_msg(&mut ws).await;
         }

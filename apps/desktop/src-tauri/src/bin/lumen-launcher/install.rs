@@ -778,6 +778,7 @@ pub fn take_lock(data: &Path) -> Option<fs::File> {
 pub mod tests {
     use super::*;
 
+    #[cfg(unix)]
     pub fn installer(root: &Path, appimage: &Path, version: &str) -> Installer {
         Installer::new(Some(appimage.to_path_buf()), None, Some(root.join("share")), Some(root.join("data")), version)
     }
@@ -860,6 +861,7 @@ pub mod tests {
         assert!(left.iter().all(|n| n == "programa" || n == "lumen.png"), "nada pela metade: {left:?}");
     }
 
+    #[cfg(unix)]
     #[test]
     fn declined_file_is_not_offered_again() {
         let root = tempfile::tempdir().unwrap();

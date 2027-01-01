@@ -639,13 +639,13 @@ mod tests {
 
     #[test]
     fn browser_goes_to_every_marked_output() {
-        let found = ["pipewire/p2".to_string(), "pipewire/usb".into()];
+        let found = ["p2", "usb"].map(|n| format!("{WIRE}/{n}"));
         let mut g = GeneralSettings::default();
         // Sem nada escolhido, só a padrão do sistema, como antes.
         assert_eq!(Plan::new(&g, &[], None).browser, [(None, 100)]);
         assert!(!many(&g));
-        g.audio_device = Some("pulse/p2".into());
-        g.tech_device = Some("pipewire/usb".into());
+        g.audio_device = Some(if cfg!(windows) { found[0].clone() } else { "pulse/p2".into() });
+        g.tech_device = Some(found[1].clone());
         g.sound.routes.browser.push("tecnico".into());
         assert!(many(&g));
         let p = Plan::new(&g, &found, None);
@@ -659,10 +659,12 @@ mod tests {
     fn lumen_plays_straight_in_the_church_box() {
         let outs = ["p2".to_string(), "usb".into()];
         let now = |chosen| church_now(chosen, &outs, Some("p2".into()));
-        assert_eq!(now(None).as_deref(), Some("pipewire/p2"));
+        let p2 = &*format!("{WIRE}/p2");
+        assert_eq!(now(None).as_deref(), Some(p2));
         assert_eq!(now(Some("pulse/usb")).as_deref(), Some("pulse/usb"));
         // Tirou a placa escolhida: a igreja continua na padrão, não na saída muda.
-        assert_eq!(now(Some("pipewire/sumiu")).as_deref(), Some("pipewire/p2"));
+        let gone = format!("{WIRE}/sumiu");
+        assert_eq!(now(Some(&gone)).as_deref(), Some(p2));
         assert_eq!(now(Some("alsa/hw:0")).as_deref(), Some("alsa/hw:0"));
     }
 

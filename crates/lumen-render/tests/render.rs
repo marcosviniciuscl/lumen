@@ -999,10 +999,11 @@ fn mirror_copies_the_screen() {
         o.set_state(st);
         o.render(target.view(), lumen_render::wgpu::TextureFormat::Rgba8Unorm);
     };
-    let settle = |o: &mut Output| {
+    // Até a cópia chegar na cor esperada (o desenho pelo processador demora mais).
+    let settle = |o: &mut Output, want: [u8; 3]| {
         let start = std::time::Instant::now();
-        let mut last = None;
-        while start.elapsed() < std::time::Duration::from_millis(400) {
+        let mut last: Option<Vec<u8>> = None;
+        while start.elapsed() < std::time::Duration::from_secs(5) && !last.as_ref().is_some_and(|c| near(px(c, 640, 320, 180), want, 16)) {
             last = o.take_mirror().or(last);
             if o.idle().is_none() {
                 o.render(target.view(), lumen_render::wgpu::TextureFormat::Rgba8Unorm);
@@ -1012,13 +1013,13 @@ fn mirror_copies_the_screen() {
         last.expect("cópia pronta")
     };
     show(&mut o, "#dc1e1e");
-    let copy = settle(&mut o);
+    let copy = settle(&mut o, [220, 30, 30]);
     assert_eq!(copy.len(), (lumen_render::mirror::MIRROR_W * lumen_render::mirror::MIRROR_H * 4) as usize);
     is(px(&copy, 640, 320, 180), [220, 30, 30], "vermelho");
     // Duas mudanças coladas: a segunda cai dentro do intervalo e mesmo assim chega.
     show(&mut o, "#1edc1e");
     show(&mut o, "#1e28dc");
-    is(px(&settle(&mut o), 640, 320, 180), [30, 40, 220], "a última mudança");
+    is(px(&settle(&mut o, [30, 40, 220]), 640, 320, 180), [30, 40, 220], "a última mudança");
     o.set_settings(Settings::default());
     assert!(o.take_mirror().is_none());
 }
