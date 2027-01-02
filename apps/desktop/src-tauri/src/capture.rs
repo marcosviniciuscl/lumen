@@ -472,6 +472,12 @@ pub fn saved(app: &AppHandle) -> Vec<Saved> {
     raw.and_then(|j| serde_json::from_str(&j).ok()).unwrap_or_default()
 }
 
+/// As janelas e telas guardadas, para o som delas (`sound.rs`).
+pub fn captured(app: &AppHandle) -> Vec<lumen_core::mixer::Captured> {
+    let is = |d: &str| d.starts_with("janela:") || d.starts_with("tela:");
+    saved(app).into_iter().filter(|s| is(&s.device)).map(|s| lumen_core::mixer::Captured { id: camera_id(&s.device), app: s.app }).collect()
+}
+
 fn edit_saved(app: &AppHandle, f: impl FnOnce(&mut Vec<Saved>)) {
     let _g = SAVED_LOCK.lock().unwrap_or_else(|e| e.into_inner());
     let mut list = saved(app);

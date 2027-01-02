@@ -170,6 +170,32 @@ fn two_outputs_play_together(api: &Arc<Api>, room: &Room) {
     assert!(apart.abs() < 0.03, "as saídas não tocam juntas: {apart}");
     assert!(near(inside, 16_384.0) && near(outside, 2_048.0), "volume de cada saída: {inside} {outside}");
     assert!((0.85..0.95).contains(&level), "o medidor devia marcar -6 dB: {level}");
+
+    // O limitador entra com a música tocando: o tom de -6 dB não passa de -12 dB.
+    mpv::set_limit(12);
+    let mut level = 0.0f32;
+    let mut go = |ms, level: &mut f32| {
+        *level = 0.0;
+        let t = std::time::Instant::now();
+        until(ms, || {
+            a.follow(&file, false, &pb, 30_000, now_ms());
+            let l = meter::levels()[meter::MUSIC];
+            if t.elapsed() > Duration::from_millis(700) {
+                *level = level.max(l);
+            }
+            false
+        });
+    };
+    go(1500, &mut level);
+    let held = std::thread::scope(|s| {
+        let h = s.spawn(|| heard_at("mesa"));
+        go(3000, &mut level);
+        h.join().unwrap()
+    });
+    mpv::set_limit(0);
+    eprintln!("com o limitador: pico {held}; medidor {level:.2}");
+    assert!(near(held, 8_231.0), "o limitador não segurou: {held}");
+    assert!((0.77..0.83).contains(&level), "o medidor devia marcar -12 dB: {level}");
 }
 
 /// O som do navegador: uma saída de mentira que chega às escolhidas, cada uma no volume dela.

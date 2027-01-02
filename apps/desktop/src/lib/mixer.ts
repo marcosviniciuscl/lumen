@@ -17,12 +17,21 @@ export type SoundSettings = {
   preview_muted: boolean;
   /** O som do computador inteiro passa pelo Lumen (Linux e Windows). */
   computer: boolean;
+  /** Quantos dB abaixo do máximo os picos do vídeo, da música e do quiz podem chegar (0 = livre). */
+  limit: number;
   /** Programas já ajustados; um novo começa só no técnico. */
   programs: ProgramSound[];
+  /** Quando sai o som de cada janela capturada; sem ajuste, só com ela no telão. */
+  sources: SourceSound[];
 };
+export type When = "on_air" | "always" | "never";
+/** `program`: de quem é o som (`null`: o da janela, achado pelo nome). */
+export type SourceSound = { id: string; when: When; program: string | null };
 export type ProgramSound = { name: string; volume: number; muted: boolean; routes: string[] };
 /** O que o programa conta: `programs` são os abertos no som agora. */
-export type ComputerInfo = { supported: boolean; on: boolean; programs: { name: string; level: number }[] };
+export type ComputerInfo = { supported: boolean; on: boolean; programs: { name: string; level: number }[];
+  /** Programas cujo som segue uma fonte capturada (`id`); `on`: saindo nas caixas agora. */
+  follows: { program: string; id: string; when: When; on: boolean }[] };
 
 export const defaultSound = (): SoundSettings => ({
   outs: [
@@ -35,7 +44,9 @@ export const defaultSound = (): SoundSettings => ({
   preview_volume: 100,
   preview_muted: false,
   computer: false,
+  limit: 3,
   programs: [],
+  sources: [],
 });
 
 /** As saídas com o aparelho de cada uma: o da igreja e o do técnico são os das configurações gerais. */
@@ -84,6 +95,12 @@ export function withRoute(g: GeneralSettings, c: ChannelId, id: string): Partial
 /** O ajuste de um programa (igual ao `program` do Rust). */
 export const programOf = (g: GeneralSettings, name: string): ProgramSound =>
   g.sound.programs.find((p) => p.name === name) ?? { name, volume: 100, muted: false, routes: [TECH] };
+
+export const sourceOf = (g: GeneralSettings, id: string): SourceSound =>
+  g.sound.sources.find((s) => s.id === id) ?? { id, when: "on_air", program: null };
+
+export const withSource = (g: GeneralSettings, s: SourceSound): Partial<GeneralSettings> =>
+  ({ sound: { ...g.sound, sources: [...g.sound.sources.filter((x) => x.id !== s.id), s] } });
 
 export function withProgram(g: GeneralSettings, p: ProgramSound): Partial<GeneralSettings> {
   const has = g.sound.programs.some((x) => x.name === p.name);

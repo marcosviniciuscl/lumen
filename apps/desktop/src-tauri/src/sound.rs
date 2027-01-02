@@ -12,6 +12,8 @@
 //! marcada) e mais um player por saída marcada, que anda junto com o principal (`Track::chase`). O
 //! do navegador passa pelo PipeWire (`lumen_render::route`).
 
+use std::cell::RefCell;
+use std::collections::HashMap;
 use std::path::{Path, PathBuf};
 use std::sync::atomic::{AtomicBool, Ordering};
 use std::sync::mpsc::{self, Receiver, RecvTimeoutError, Sender};
@@ -19,7 +21,7 @@ use std::sync::{Arc, Mutex};
 use std::time::{Duration, Instant};
 
 use lumen_core::interactive::{Cue, QuizCues, Showing};
-use lumen_core::mixer::{sink, Channel, Play};
+use lumen_core::mixer::{sink, Captured, Channel, Play, When};
 use lumen_core::model::{FooterKind, Layer, LiveState, MediaRef, OutputMode, Playback};
 use lumen_core::settings::GeneralSettings;
 use lumen_core::MediaKind;
@@ -69,6 +71,7 @@ pub fn start(app: &AppHandle) {
         return;
     };
     let general = crate::load_general(&app.state::<AppState>().engine.db());
+    lumen_render::mpv::set_limit(general.sound.limit);
     let (tx, rx) = mpsc::channel();
     let sound = app.state::<Sound>();
     sound.available.store(true, Ordering::Relaxed);
@@ -120,6 +123,7 @@ static PROGRAMS: Mutex<(bool, Vec<Program>)> = Mutex::new((false, vec![]));
 
 /// As configurações gerais mudaram.
 pub fn settings_changed(app: &AppHandle, g: &GeneralSettings) {
+    lumen_render::mpv::set_limit(g.sound.limit);
     app.state::<Sound>().send(Msg::General(Box::new(g.clone())));
 }
 
@@ -332,6 +336,13 @@ fn run(app: AppHandle, api: Arc<Api>, mut g: GeneralSettings, rx: Receiver<Msg>)
     let mut saved = g.clone();
     let mut pc: Option<ComputerSound> = None;
     let mut pc_tried: Option<Instant> = None;
+    // Janelas capturadas: o som do programa delas segue a fonte no telão.
+    let mut captured: Vec<Captured> = vec![];
+    let mut scene_outs: Vec<String> = vec![];
+    let mut linked_at: Option<Instant> = None;
+    let gains: RefCell<HashMap<String, (f32, Instant)>> = RefCell::default();
+    let mut faded = Instant::now();
+    let mut fading;
     // Uma queda com a chave ligada deixou programas em outra saída: devolve conforme eles abrem.
     #[cfg(windows)]
     let mut mending = Some(Instant::now() - LOOK);
@@ -381,8 +392,41 @@ fn run(app: AppHandle, api: Arc<Api>, mut g: GeneralSettings, rx: Receiver<Msg>)
                 tracing::debug!(target: "lumen::som", "som do computador: passando pelo Lumen");
             }
             let found: Vec<String> = p.outputs().iter().flat_map(|o| [format!("{WIRE}/{o}"), format!("pulse/{o}")]).collect();
-            p.apply(|name| program_legs(&g, name, &found));
+            if linked_at.is_none_or(|t| t.elapsed() > Duration::from_secs(1)) {
+                linked_at = Some(Instant::now());
+                captured = crate::capture::captured(&app);
+                scene_outs = crate::screens::outputs(&app.state::<AppState>()).into_iter().filter(|o| o.scenes).map(|o| o.id).collect();
+            }
+            // O som da janela capturada entra e sai suave com ela (cerca de meio segundo).
+            let air = lumen_core::scenes::cameras_on_air(&st, if st.scene_set.on { &scene_outs } else { &[] });
+            let step = faded.elapsed().as_secs_f32() / 0.5;
+            faded = Instant::now();
+            p.apply(|name| {
+                let gain = g.let_out(name, &captured, &air).map(|on| {
+                    let want = f32::from(u8::from(on));
+                    let mut all = gains.borrow_mut();
+                    let now = all.entry(name.to_string()).or_insert((want, Instant::now()));
+                    // Um programa com vários sons pergunta várias vezes na mesma volta.
+                    if now.1 != faded {
+                        *now = (now.0 + (want - now.0).clamp(-step, step), faded);
+                    }
+                    now.0
+                });
+                program_legs(&g, name, &found, gain)
+            });
+            gains.borrow_mut().retain(|_, (_, at)| *at == faded);
+            fading = gains.borrow().values().any(|(v, _)| *v > 0.0 && *v < 1.0);
             p.listen();
+            if let Ok(mut f) = FOLLOWS.lock() {
+                let names = p.programs(|_| 0);
+                let list = |n: &str| g.sources_of(n, &captured).into_iter().map(|(id, when)| Follow { program: n.to_string(), on: when == When::Always || (when == When::OnAir && air.contains(&id)), id, when }).collect::<Vec<_>>();
+                *f = names.iter().flat_map(|n| list(&n.name)).collect();
+            }
+        } else {
+            fading = false;
+            if let Ok(mut f) = FOLLOWS.lock() {
+                f.clear();
+            }
         }
         if let Ok(mut l) = PROGRAMS.lock() {
             let volume = |n: &str| Some(g.program(n)).filter(|p| !p.muted).map_or(0, |p| p.volume);
@@ -401,6 +445,8 @@ fn run(app: AppHandle, api: Arc<Api>, mut g: GeneralSettings, rx: Receiver<Msg>)
         let wanted = scene_music(&st, follows);
         let wait = if rising(st.live_audio.is_some(), &st.audio_playback) || rising(st.live_media.is_some(), &st.playback) || scene != wanted {
             33
+        } else if fading {
+            50
         } else if meter::watched() && (playing || route.is_some() || pc.is_some()) {
             60
         } else if st.interactive.showing == Some(Showing::Quiz)
@@ -541,8 +587,8 @@ fn run(app: AppHandle, api: Arc<Api>, mut g: GeneralSettings, rx: Receiver<Msg>)
 }
 
 /// Para onde vai um programa do computador: nome da caixa no PipeWire e volume.
-fn program_legs(g: &GeneralSettings, name: &str, found: &[String]) -> Vec<Leg> {
-    let plays = g.program_plays(name, found);
+fn program_legs(g: &GeneralSettings, name: &str, found: &[String], follow: Option<f32>) -> Vec<Leg> {
+    let plays = g.program_plays(name, found, follow);
     plays.into_iter().filter_map(|p| Some((Some(sink(p.device.as_deref().filter(|d| wired(d))?).to_string()), p.volume))).collect()
 }
 
@@ -610,12 +656,26 @@ pub fn sound_test(app: AppHandle, out: Option<String>) -> Result<(), String> {
     }
 }
 
+/// O som de um programa que segue uma fonte capturada.
+#[derive(Debug, Clone, Serialize)]
+pub struct Follow {
+    program: String,
+    /// Id da fonte no estado ao vivo.
+    id: String,
+    when: When,
+    /// Saindo nas caixas agora.
+    on: bool,
+}
+
+static FOLLOWS: Mutex<Vec<Follow>> = Mutex::new(Vec::new());
+
 #[derive(Serialize)]
 pub struct ComputerInfo {
     /// Dá para passar o som do computador por aqui? (Linux com PipeWire, ou Windows)
     supported: bool,
     on: bool,
     programs: Vec<Program>,
+    follows: Vec<Follow>,
 }
 
 /// O som do computador na tela de Som: os programas abertos e o medidor de cada um.
@@ -624,7 +684,7 @@ pub fn sound_programs(app: AppHandle) -> ComputerInfo {
     static TOOLS: std::sync::OnceLock<bool> = std::sync::OnceLock::new();
     let tools = *TOOLS.get_or_init(supported);
     let (on, programs) = PROGRAMS.lock().map(|p| p.clone()).unwrap_or_default();
-    ComputerInfo { supported: tools && app.state::<Sound>().available.load(Ordering::Relaxed), on, programs }
+    ComputerInfo { supported: tools && app.state::<Sound>().available.load(Ordering::Relaxed), on, programs, follows: FOLLOWS.lock().map(|f| f.clone()).unwrap_or_default() }
 }
 
 /// Os medidores: vídeo, música, quiz, navegador e Visualizar, de 0 a 1. Chamar é o que os liga.

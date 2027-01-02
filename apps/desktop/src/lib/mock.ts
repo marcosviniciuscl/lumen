@@ -671,7 +671,8 @@ export const mock = {
       }
       case "sound_programs": {
         const on = (JSON.parse(localStorage.getItem(GENERAL_KEY) ?? "{}") as Partial<GeneralSettings>).sound?.computer ?? false;
-        return { supported: true, on, programs: on ? [{ name: "Google Chrome", level: 0.5 + Math.random() * 0.3 }, { name: "VLC media player", level: 0 }] : [] };
+        return { supported: true, on, programs: on ? [{ name: "Google Chrome", level: 0.5 + Math.random() * 0.3 }, { name: "VLC media player", level: 0 }] : [],
+          follows: on ? state.cameras.filter((c) => c.id === "pc-janela-1").map((c) => ({ program: "Google Chrome", id: c.id, when: "on_air", on: false })) : [] };
       }
       case "sound_test": throw new Error("O teste de som só existe no programa instalado.");
       case "bug_report":

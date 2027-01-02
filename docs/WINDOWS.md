@@ -54,3 +54,4 @@ funciona no Linux? Anote aqui no mesmo commit.**
   › Executar assim mesmo). Um certificado é pago.
 - PowerPoint precisa do LibreOffice instalado, como no Linux.
 - Com o som do computador passando pelo Lumen, a cópia para a segunda saída atrasa um pouco.
+- Som da janela capturada (Cenas › Fontes): entrar e sair do telão sem estalo, com o técnico ouvindo.

@@ -10,6 +10,7 @@
   import AddSource, { ADD_KINDS, type AddKind } from "./AddSource.svelte";
   import AudioMixer from "./AudioMixer.svelte";
   import Meter from "./Meter.svelte";
+  import SourceSound from "./SourceSound.svelte";
   import { levels } from "../levels.svelte";
   import { screens } from "../screens.svelte";
   import { busOf, layer, slotLabel, usesCamera, type SceneDef } from "../scenes";
@@ -357,6 +358,7 @@
               if (v !== "") send({ type: "set_camera_slot", slot: Number(v), camera: c.id });
             }}
             options={[{ value: "", label: "Sem vaga" }, ...s.scene_set.slots.map((_, i) => ({ value: String(i), label: slotLabel(i) }))]} />
+          {#if !inNet && (sourceKind(c.id) === "window" || sourceKind(c.id) === "screen")}<SourceSound id={c.id} screen={sourceKind(c.id) === "screen"} />{/if}
           <span class="muted small">{inScenes(c.id) ? usedIn(usesCam(c.id)) : "Em nenhuma cena: escolha uma vaga ou ponha numa cena (Editar cena › Adicionar)"}</span>
         </div>
       {/each}

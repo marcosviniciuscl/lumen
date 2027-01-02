@@ -568,7 +568,9 @@ scripts/versao.sh       Muda a versão em todos os arquivos (`correcao`, `novida
     Liga e volume em `general.quiz_sound`/`quiz_volume` (`sound::settings_changed`). Sem libmpv, toca o
     `QuizSound.svelte` da interface.
     **Tela de Som** (`SoundView.svelte`, uma mesa de som: `Fader.svelte` é o volume em pé e `Meter` com
-    `tall` são as luzes; cada saída tem a sua cor, `outColor`; regras em `lumen-core/mixer.rs`, espelho em `mixer.ts`):
+    `tall` são as luzes, com a régua em dB e o pico em `PeakMeter.svelte`; "Segurar som alto" é o
+    `alimiter` nos filtros de todo player da libmpv, `mpv::set_limit`, antes do medidor: não pega o
+    navegador nem os outros programas; cada saída tem a sua cor, `outColor`; regras em `lumen-core/mixer.rs`, espelho em `mixer.ts`):
     saídas (`general.sound.outs`; o aparelho da igreja continua em `audio_device` e o do técnico em
     `tech_device`) e para onde vai cada canal (`sound.routes`). Cada canal tem um som principal, na
     saída da igreja (volume 0 se ela não estiver marcada: é ele que mede), e um player por saída a
@@ -577,6 +579,10 @@ scripts/versao.sh       Muda a versão em todos os arquivos (`correcao`, `novida
     duração, senão a saída pula a cada volta. Aparelho desligado, repetido ou igual ao da igreja não
     abre player (`extra_plays`). **Medidor:** filtro `astats` da libmpv, lido só com alguma tela
     olhando (`meter::watched`, comando `sound_levels`, `levels.svelte.ts`, `Meter.svelte`).
+    **Som da janela capturada** (`mixer::SourceSound`, `SourceSound.svelte` em Cenas › Fontes): como no
+    OBS, o som do programa segue a fonte (só quando aparece, sempre ou nunca), com entrada e saída de
+    meio segundo. O programa é achado pelo nome da janela (`same_program`) ou escolhido; numa tela
+    inteira, só escolhido. Sai o som do programa inteiro, não de uma aba. O técnico ouve sempre.
     **Som na cena** (`SceneDef.sound`): a cena no ar do telão principal abaixa ou cala a música;
   - **som do navegador** (`lumen_render::route`, Linux): o Electron toca numa saída de mentira do
     PipeWire (`lumen_navegador`), e um `pw-loopback` leva a cada saída marcada. Quem abre é a thread

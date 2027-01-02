@@ -13,7 +13,7 @@
   import type { GeneralSettings } from "../api";
   import Fader from "./Fader.svelte";
   import Icon from "./Icon.svelte";
-  import Meter from "./Meter.svelte";
+  import PeakMeter from "./PeakMeter.svelte";
   import Select from "./Select.svelte";
   import Seg from "./settings/Seg.svelte";
 
@@ -47,6 +47,10 @@
   type Row = { id: string; icon: string; name: string; note: string; volume: number; muted: boolean; level: number;
     /** Por onde sai. `route` liga ou desliga uma saída; sem ela, as saídas são fixas. */
     routes: string[]; route?: (out: string) => void;
+    /** O som segue uma janela capturada: sai na igreja mesmo sem marcar. */
+    follows?: boolean;
+    /** A janela está fora do telão: agora só o técnico ouve. */
+    held?: boolean;
     set: (v: number) => void; mute: () => void; forget?: () => void };
   const rows = $derived.by<Row[]>(() => {
     if (!g || !s) return [];
@@ -83,9 +87,12 @@
     return [...open, ...rest].map((name) => {
       const p = programOf(g, name);
       const now = pc.programs.find((x) => x.name === name);
+      const links = pc.follows.filter((f) => f.program === name);
+      const plain = p.routes.every((r) => r === TECH);
       return {
-        id: `pc:${name}`, icon: "monitor", name, note: now ? "aberto" : "fechado", volume: p.volume, muted: p.muted, level: now?.level ?? 0,
-        routes: p.routes,
+        id: `pc:${name}`, icon: "monitor", name, follows: links.length > 0, held: links.length > 0 && !links.some((f) => f.on),
+        note: links.length ? (links.some((f) => f.on) ? "saindo agora" : links.every((f) => f.when === "never") ? "só o técnico" : "fora do telão") : now ? "aberto" : "fechado", volume: p.volume, muted: p.muted, level: now?.level ?? 0,
+        routes: links.length && plain ? [...p.routes, CHURCH] : p.routes,
         route: (o) => save(withProgram(g, { ...p, routes: p.routes.includes(o) ? p.routes.filter((x) => x !== o) : [...p.routes, o] })),
         set: (v) => save(withProgram(g, { ...p, volume: v })),
         mute: () => save(withProgram(g, { ...p, muted: !p.muted })),
@@ -95,12 +102,14 @@
   });
 
   const goes = (r: Row, o: SoundOut) => r.routes.includes(o.id);
+  // A igreja entra sozinha no som que segue uma janela.
+  const implied = (r: Row, o: SoundOut) => !!r.follows && !!g && o.id === CHURCH && programOf(g, r.name).routes.every((x) => x === TECH);
   // Não sai em lugar nenhum: nada marcado, ou só saídas que não tocam agora.
   const nowhere = (r: Row) => !!r.route && !outs.some((o) => goes(r, o) && !outProblem(o, outs, sound.devices));
   const at = (key: string, v: number) => dragging[key] ?? v;
   function outLevel(o: SoundOut) {
     if (outProblem(o, outs, sound.devices)) return 0;
-    return after(Math.max(0, ...[...rows, ...programs].filter((r) => goes(r, o)).map((r) => r.level)), o.volume);
+    return after(Math.max(0, ...[...rows, ...programs].filter((r) => goes(r, o) && !(r.held && o.id !== TECH)).map((r) => r.level)), o.volume);
   }
 
   function options(o: SoundOut) {
@@ -134,6 +143,9 @@
     testing = null;
   }
 
+  const LIMITS = [{ value: 0, label: "Não" }, { value: 3, label: "Leve" }, { value: 6, label: "Médio" }, { value: 12, label: "Forte" }];
+  const nearLimit = (db: number) => (db <= 0 ? 0 : db <= 4 ? 3 : db <= 8 ? 6 : 12);
+
   const SCENE: { value: SceneSound; label: string }[] = [
     { value: "keep", label: "Normal" },
     { value: "duck", label: "Abaixar" },
@@ -153,7 +165,7 @@
     <b title={r.name}>{r.name}</b>
     <small title={nowhere(r) ? "Marque embaixo uma saída que esteja tocando" : r.note}>{nowhere(r) ? "sem saída" : r.note}</small>
     <div class="snd-mid">
-      <Meter tall level={r.muted ? 0 : r.level} label={`Medidor: ${r.name}`} />
+      <PeakMeter level={r.muted ? 0 : r.level} label={`Medidor: ${r.name}`} />
       <Fader value={at(r.id, r.volume)} off={r.muted} label={`Volume: ${r.name}`} onslide={(v, done) => slide(r.id, v, r.set, done)} />
     </div>
     <span class="snd-pct">{at(r.id, r.volume)}<i>%</i></span>
@@ -162,8 +174,8 @@
     <div class="snd-to scroll" role="group" aria-label={`Saídas: ${r.name}`}>
       <span>{r.route ? "Sai em" : "Só sai em"}</span>
       {#each outs.filter((o) => r.route || goes(r, o)) as o (o.id)}
-        <button class="snd-chip" style:--c={outColor(outs, o.id)} aria-pressed={goes(r, o)} disabled={!r.route}
-          title={!r.route ? "O Visualizar só toca na saída do técnico" : goes(r, o) ? `Sai em ${o.name}` : `Não sai em ${o.name}`}
+        <button class="snd-chip" style:--c={outColor(outs, o.id)} aria-pressed={goes(r, o)} disabled={!r.route || implied(r, o)}
+          title={implied(r, o) ? "Segue a janela capturada. Mude em Cenas › Fontes" : !r.route ? "O Visualizar só toca na saída do técnico" : goes(r, o) ? `Sai em ${o.name}` : `Não sai em ${o.name}`}
           onclick={() => r.route?.(o.id)}><i></i><span>{o.name}</span></button>
       {/each}
     </div>
@@ -188,7 +200,10 @@
   {#if g && s}
     <div class="snd-desk">
       <section class="snd-card snd-chans">
-        <h2>Canais</h2>
+        <div class="snd-sec"><h2>Canais</h2>
+          <div class="snd-limit" title="Abaixa na hora o que vier alto demais, para não estourar na caixa. Vale para vídeo, música, quiz e Visualizar; navegador e outros programas não passam por aqui.">
+            <span>Segurar som alto</span><Seg options={LIMITS} value={nearLimit(g.sound.limit)} onchange={(v) => save({ sound: { ...g.sound, limit: v } })} /></div>
+        </div>
         <div class="snd-strips scroll">
           {#each rows as r (r.id)}{@render channel(r)}{/each}
           {#if pc.supported || g.sound.computer}
@@ -250,7 +265,7 @@
       <button class="snd-sm" aria-label={`Testar ${o.name}`} disabled={testing !== null || !sound.available} onclick={() => test(o)}><Icon name="play" size={12} /> Testar</button>
     </div>
     <div class="snd-omid">
-      <Meter tall {level} label={`Medidor: ${o.name}`} />
+      <PeakMeter {level} label={`Medidor: ${o.name}`} />
       <Fader value={at(`out:${o.id}`, o.volume)} color={outColor(outs, o.id)} label={`Volume: ${o.name}`}
         onslide={(v, done) => slide(`out:${o.id}`, v, (x) => g && save(withOut(g, { ...o, volume: x })), done)} />
       <div class="snd-big"><b>{at(`out:${o.id}`, o.volume)}<i>%</i></b>
@@ -273,6 +288,10 @@
   .snd-card { padding: 14px 16px; border-radius: 16px; background: var(--s1); border: 1px solid var(--bd); }
   .snd-sec { display: flex; align-items: center; gap: 10px; }
   .snd-sec .snd-sm { margin-left: auto; }
+  .snd-limit { margin-left: auto; display: flex; align-items: center; gap: 10px; font-size: 12px; color: var(--mu); }
+  .snd-limit :global(.seg) { padding: 3px; }
+  .snd-limit :global(.seg button) { height: 24px; padding: 0 10px; font-size: 12px; }
+  .snd-limit :global(.seg button.on) { background: var(--pr); color: #fff; }
   .snd-sm { height: 30px; padding: 0 10px; border-radius: 8px; font-size: 12px; gap: 6px; flex: none; }
 
   /* A mesa ocupa o que sobra da janela; cada parte rola sozinha. */
@@ -292,7 +311,7 @@
   .snd-st.lost .snd-ico { background: color-mix(in srgb, var(--warn) 22%, transparent); color: var(--warn); }
   .snd-st.lost > small { color: var(--warn); font-weight: 600; }
   .snd-forget { position: absolute; top: 6px; right: 6px; width: 26px; height: 26px; padding: 0; }
-  .snd-mid { flex: 1; min-height: 110px; display: flex; gap: 14px; margin: 14px 0 10px; }
+  .snd-mid { flex: 1; min-height: 110px; display: flex; gap: 10px; margin: 14px 0 10px; }
   .snd-pct { font-size: 19px; font-weight: 700; font-variant-numeric: tabular-nums; }
   .snd-pct i, .snd-big i { margin-left: 1px; font-size: 12px; font-style: normal; font-weight: 500; color: var(--mu); }
   .snd-st.off .snd-pct { color: var(--dim); }

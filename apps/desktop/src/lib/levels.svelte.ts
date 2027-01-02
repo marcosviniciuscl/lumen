@@ -9,7 +9,7 @@ class Levels {
   browser = $state(0);
   preview = $state(0);
   /** Os programas do computador; só com alguém em `watchComputer`. */
-  computer = $state<ComputerInfo>({ supported: false, on: false, programs: [] });
+  computer = $state<ComputerInfo>({ supported: false, on: false, programs: [], follows: [] });
   private computerViewers = 0;
   private viewers = 0;
   private timer: ReturnType<typeof setInterval> | undefined;

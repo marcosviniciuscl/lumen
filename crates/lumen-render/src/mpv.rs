@@ -19,6 +19,7 @@
 use std::ffi::{c_char, c_double, c_int, c_void, CStr, CString};
 use std::path::PathBuf;
 use std::ptr;
+use std::sync::atomic::{AtomicU8, Ordering};
 use std::sync::{Arc, OnceLock};
 use std::time::{Duration, Instant};
 
@@ -81,6 +82,21 @@ const WATCHED: [(&str, c_int); 6] = [
 
 /// Mede o som antes do volume (tela de Som): o pico de cada meio décimo de segundo, em dB.
 const METER: &str = "@medidor:lavfi=[astats=metadata=1:reset=3:measure_overall=Peak_level:measure_perchannel=none]";
+/// Quantos dB abaixo do máximo os picos podem chegar (0 = sem limite). Vale para todos os players.
+static LIMIT: AtomicU8 = AtomicU8::new(0);
+
+pub fn set_limit(db: u8) {
+    LIMIT.store(db.min(24), Ordering::Relaxed);
+}
+
+/// Os filtros de som: o limitador e, depois dele, o medidor.
+fn filters(limit: u8) -> String {
+    if limit == 0 {
+        return METER.into();
+    }
+    format!("lavfi=[alimiter=limit={:.4}:attack=5:release=80:level=false],{METER}", 10f32.powf(-f32::from(limit) / 20.0))
+}
+
 const METER_KEY: &CStr = c"af-metadata/medidor/by-key/lavfi.astats.Overall.Peak_level";
 
 const FORMAT_STRING: c_int = 1;
@@ -309,6 +325,8 @@ pub struct Player {
     /// Onde o som está e o pico dele (`ask_sound`).
     heard: Option<(f64, Instant)>,
     peak: Option<f32>,
+    /// O limite que está nos filtros (`set_limit`).
+    limit: u8,
     asked_sound: Option<Instant>,
     loaded: Option<String>,
     /// Últimos valores enviados (a thread de desenho repete a cada quadro;
@@ -328,9 +346,10 @@ impl Player {
             if handle.is_null() {
                 bail!("mpv_create falhou (LC_NUMERIC precisa ser \"C\")");
             }
-            let mut p = Self { api, handle, render: ptr::null_mut(), buf: vec![], frame_w: 0, frame_h: 0, stride: 0, seen: [None; WATCHED.len()], sys_mute: None, asked: None, heard: None, peak: None, asked_sound: None, loaded: None, props: Default::default() };
+            let mut p = Self { api, handle, render: ptr::null_mut(), buf: vec![], frame_w: 0, frame_h: 0, stride: 0, seen: [None; WATCHED.len()], sys_mute: None, asked: None, heard: None, peak: None, limit: LIMIT.load(Ordering::Relaxed), asked_sound: None, loaded: None, props: Default::default() };
             let hw = if opts.hwdec { "auto-copy-safe" } else { "no" };
             let device = opts.device.clone().unwrap_or_else(|| "auto".into());
+            let af = filters(p.limit);
             for (k, v) in [
                 ("vo", if opts.video { "libmpv" } else { "null" }),
                 ("vid", if opts.video { "auto" } else { "no" }),
@@ -350,7 +369,7 @@ impl Player {
                 ("image-display-duration", "inf"),
                 // Vídeo que está no celular: desiste do que não responde e abre de novo (`Follow`).
                 ("network-timeout", "8"),
-                ("af", METER),
+                ("af", af.as_str()),
                 ("audio", if opts.audio { "auto" } else { "no" }),
                 // Conversão de cor no processador (API "sw"): o caminho rápido do swscale, que
                 // só vale para os planos separados (a placa entrega NV12). Num projetor não muda
@@ -542,6 +561,11 @@ impl Player {
 
     /// Descarta os eventos (a fila da libmpv enche se ninguém ler).
     pub fn drain_events(&mut self) {
+        let limit = LIMIT.load(Ordering::Relaxed);
+        if limit != self.limit {
+            self.limit = limit;
+            self.put("af", &filters(limit));
+        }
         // SAFETY: wait_event com tempo 0 não bloqueia; o evento pertence à libmpv.
         unsafe {
             loop {

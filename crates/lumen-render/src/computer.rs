@@ -220,6 +220,8 @@ fn metadata(args: &[&str]) -> bool {
 
 /// Um som de um programa.
 struct Stream {
+    /// O número (`id`) volta a ser usado assim que um som acaba; este, nunca.
+    serial: u64,
     label: String,
     bridges: Vec<Bridge>,
     ear: Option<Child>,
@@ -400,7 +402,7 @@ impl ComputerSound {
         }
 
         self.streams.retain(|id, s| {
-            let keep = now.contains_key(id);
+            let keep = now.get(id).is_some_and(|(serial, _)| *serial == s.serial);
             if !keep {
                 s.close();
             }
@@ -408,7 +410,7 @@ impl ComputerSound {
         });
         for (id, (serial, label)) in now {
             let want = legs(&label);
-            let s = self.streams.entry(id).or_insert_with(|| Stream { label: label.clone(), bridges: vec![], ear: None });
+            let s = self.streams.entry(id).or_insert_with(|| Stream { serial, label: label.clone(), bridges: vec![], ear: None });
             s.label = label;
             s.bridges.retain_mut(|b| {
                 let keep = want.iter().any(|(s, _)| s.as_deref() == Some(&b.sink)) && matches!(b.child.try_wait(), Ok(None));

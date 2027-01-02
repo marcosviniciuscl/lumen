@@ -104,6 +104,28 @@ fn other_programs_go_through_lumen(api: &Arc<Api>, room: &Room) {
     assert!((0.85..0.95).contains(&list[1].level) && list[0].level < list[1].level);
     let _ = (video.kill(), video.wait());
 
+    // A janela capturada entrou no telão e saiu: na mesa o som sobe e desce; fora, nunca para.
+    let mut live = program("Live", &wav, None);
+    let follow = |pc: &mut ComputerSound, from: u8, to: u8| {
+        for i in 0..=10u8 {
+            let v = (i32::from(from) + (i32::from(to) - i32::from(from)) * i32::from(i) / 10) as u8;
+            pc.apply(|n| if n == "Live" { vec![(Some("fora".into()), 100), (Some("mesa".into()), v)] } else { legs(n) });
+            std::thread::sleep(Duration::from_millis(50));
+        }
+    };
+    follow(&mut pc, 0, 0);
+    follow(&mut pc, 0, 0);
+    let hidden = (heard_at("mesa"), heard_at("fora"));
+    follow(&mut pc, 0, 100);
+    let shown = heard_at("mesa");
+    follow(&mut pc, 100, 0);
+    std::thread::sleep(Duration::from_millis(200));
+    let gone = (heard_at("mesa"), heard_at("fora"));
+    eprintln!("janela capturada: {hidden:?} fora do telão, {shown} no telão, {gone:?} depois");
+    assert!(hidden.0 == 0 && gone.0 == 0, "vazou na mesa com a janela fora do telão");
+    assert!(near(shown, 16_384.0) && hidden.1 > 10_000 && gone.1 > 10_000);
+    let _ = (live.kill(), live.wait());
+
     let mut stuck = program("Preso", &wav, Some("mesa"));
     run(&mut pc, 1800);
     assert_eq!(heard_at("mesa"), 0, "o programa preso à mesa não passou pelo Lumen");

@@ -63,6 +63,49 @@ pub struct ProgramSound {
     pub routes: Vec<String>,
 }
 
+/// Quando o som de uma janela capturada sai nas caixas.
+#[derive(Debug, Clone, Copy, PartialEq, Eq, Default, Serialize, Deserialize)]
+#[serde(rename_all = "snake_case")]
+pub enum When {
+    /// Só com a fonte no telão, como no OBS.
+    #[default]
+    OnAir,
+    Always,
+    Never,
+}
+
+/// O som de uma fonte capturada (janela ou tela).
+#[derive(Debug, Clone, PartialEq, Serialize, Deserialize)]
+pub struct SourceSound {
+    /// Id da câmera (`pc-janela-…`).
+    pub id: String,
+    #[serde(default)]
+    pub when: When,
+    /// O programa de quem é o som. `None`: o da janela, achado pelo nome.
+    #[serde(default)]
+    pub program: Option<String>,
+}
+
+/// Uma janela ou tela capturada agora. `app`: o programa dela (vazio numa tela).
+#[derive(Debug, Clone, PartialEq)]
+pub struct Captured {
+    pub id: String,
+    pub app: String,
+}
+
+/// O programa da janela ("Google-chrome", "chrome.exe") é o do som ("Google Chrome")?
+fn same_program(app: &str, label: &str) -> bool {
+    let clean = |s: &str| s.to_lowercase().chars().filter(|c| c.is_alphanumeric()).collect::<String>();
+    let app = app.to_lowercase();
+    let app = app.strip_suffix(".exe").unwrap_or(&app);
+    let app = if app == "msedge" { "microsoftedge" } else { app };
+    // "firefox-esr" e "brave-browser": vale também a primeira palavra.
+    let first = clean(app.split(['-', '_', ' ', '.']).next().unwrap_or_default());
+    let (app, label) = (clean(app), clean(label));
+    let inside = |a: &str, b: &str| a.len() >= 3 && b.contains(a);
+    inside(&app, &label) || inside(&label, &app) || (first == label && !first.is_empty())
+}
+
 #[derive(Debug, Clone, PartialEq, Serialize, Deserialize)]
 #[serde(default)]
 pub struct SoundSettings {
@@ -75,8 +118,13 @@ pub struct SoundSettings {
     pub preview_muted: bool,
     /// O som do computador inteiro passa pelo Lumen (Linux com PipeWire e Windows).
     pub computer: bool,
+    /// Segura o som alto demais: quantos dB abaixo do máximo os picos do vídeo, da música e do quiz
+    /// podem chegar. 0 = não segura.
+    pub limit: u8,
     /// Os programas já ajustados. Um novo começa só no técnico (`program`).
     pub programs: Vec<ProgramSound>,
+    /// As fontes capturadas que a pessoa ajustou. Sem ajuste, uma janela é `OnAir`.
+    pub sources: Vec<SourceSound>,
 }
 
 impl Default for SoundSettings {
@@ -90,7 +138,9 @@ impl Default for SoundSettings {
             preview_volume: 100,
             preview_muted: false,
             computer: false,
+            limit: 3,
             programs: vec![],
+            sources: vec![],
         }
     }
 }
@@ -180,10 +230,36 @@ impl GeneralSettings {
         saved.unwrap_or_else(|| ProgramSound { name: name.into(), volume: 100, muted: false, routes: vec![TECH.into()] })
     }
 
+    /// As fontes capturadas que mandam no som de um programa, e quando cada uma o deixa sair.
+    pub fn sources_of(&self, program: &str, captured: &[Captured]) -> Vec<(String, When)> {
+        let rule = |c: &Captured| {
+            let s = self.sound.sources.iter().find(|s| s.id == c.id);
+            let mine = match s.and_then(|s| s.program.as_deref()) {
+                Some(p) => p == program,
+                None => !c.app.is_empty() && same_program(&c.app, program),
+            };
+            mine.then(|| (c.id.clone(), s.map(|s| s.when).unwrap_or_default()))
+        };
+        captured.iter().filter_map(rule).collect()
+    }
+
+    /// O programa pode sair nas caixas agora? `None`: nenhuma fonte manda nele. `air`: fontes no telão.
+    pub fn let_out(&self, program: &str, captured: &[Captured], air: &[String]) -> Option<bool> {
+        let l = self.sources_of(program, captured);
+        (!l.is_empty()).then(|| l.iter().any(|(id, w)| *w == When::Always || (*w == When::OnAir && air.contains(id))))
+    }
+
     /// Onde um programa toca agora, com o volume dele já na conta. Como no `extra_plays`, nunca dobra
     /// um aparelho nem deixa o técnico sair na caixa da igreja.
-    pub fn program_plays(&self, name: &str, found: &[String]) -> Vec<Play> {
-        let p = self.program(name);
+    ///
+    /// `follow`: o som segue uma fonte capturada, e este é o quanto ele sai (0 a 1, para entrar e sair
+    /// suave). Vai às saídas marcadas ou, sem nenhuma além do técnico, à da igreja. O técnico ouve
+    /// sempre. Com 0 a saída continua na lista, aberta e muda, para o som entrar na hora.
+    pub fn program_plays(&self, name: &str, found: &[String], follow: Option<f32>) -> Vec<Play> {
+        let mut p = self.program(name);
+        if follow.is_some() && p.routes.iter().all(|r| r == TECH) {
+            p.routes.push(CHURCH.into());
+        }
         if p.muted {
             return vec![];
         }
@@ -194,6 +270,13 @@ impl GeneralSettings {
         list.extend(self.plays(&p.routes, found, None));
         for l in &mut list {
             l.volume = (l.volume as u32 * p.volume.min(100) as u32 / 100) as u8;
+            if let Some(f) = follow.filter(|_| l.id != TECH) {
+                l.volume = (l.volume as f32 * f.clamp(0.0, 1.0)).round() as u8;
+            }
+        }
+        if follow.is_some() {
+            // A que não muda primeiro: no Windows, é ela que fica sendo a saída do programa.
+            list.sort_by_key(|l| l.id != TECH);
         }
         list
     }
@@ -222,7 +305,7 @@ mod tests {
     fn new_programs_stay_out_of_the_church() {
         let found: Vec<String> = ["pipewire/p2", "pipewire/usb"].map(String::from).to_vec();
         let mut g = GeneralSettings { audio_device: Some("pipewire/p2".into()), ..Default::default() };
-        let plays = |g: &GeneralSettings, n| g.program_plays(n, &found).into_iter().map(|p| (p.id, p.volume)).collect::<Vec<_>>();
+        let plays = |g: &GeneralSettings, n| g.program_plays(n, &found, None).into_iter().map(|p| (p.id, p.volume)).collect::<Vec<_>>();
         assert!(plays(&g, "Chrome").is_empty(), "sem técnico, um programa novo não toca");
         g.tech_device = Some("pipewire/p2".into());
         assert!(plays(&g, "Chrome").is_empty(), "técnico na caixa da igreja não toca");
@@ -253,5 +336,39 @@ mod tests {
         assert_eq!(ids(&g, None), ["fora"]);
         assert_eq!(g.church_volume(Channel::Video), 0);
         assert_eq!(g.extra_plays(Channel::Video, &found, None)[0].volume, 70);
+    }
+
+    #[test]
+    fn a_captured_window_brings_its_sound_along() {
+        let mut g = GeneralSettings { audio_device: Some("pipewire/p2".into()), tech_device: Some("pipewire/usb".into()), ..Default::default() };
+        let found = ["pipewire/p2".to_string(), "pipewire/usb".into()];
+        let cap = [Captured { id: "pc-janela-google-chrome".into(), app: "Google-chrome".into() }, Captured { id: "pc-tela-0".into(), app: String::new() }];
+        let air = ["pc-janela-google-chrome".to_string()];
+        assert_eq!(g.let_out("VLC media player", &cap, &air), None, "programa sem janela capturada não muda");
+        assert_eq!(g.let_out("Google Chrome", &cap, &[]), Some(false));
+        assert_eq!(g.let_out("Google Chrome", &cap, &air), Some(true));
+
+        // Fora do telão só o técnico ouve; no telão, a igreja também, sem marcar nada.
+        let vol = |g: &GeneralSettings, f| g.program_plays("Google Chrome", &found, f).iter().map(|p| (p.id.clone(), p.volume)).collect::<Vec<_>>();
+        assert_eq!(vol(&g, None), [(TECH.to_string(), 100)]);
+        assert_eq!(vol(&g, Some(0.0)), [(TECH.to_string(), 100), (CHURCH.to_string(), 0)]);
+        assert_eq!(vol(&g, Some(0.5)), [(TECH.to_string(), 100), (CHURCH.to_string(), 50)]);
+
+        let set = |g: &mut GeneralSettings, id: &str, when, program: Option<&str>| g.sound.sources = vec![SourceSound { id: id.into(), when, program: program.map(Into::into) }];
+        set(&mut g, "pc-janela-google-chrome", When::Always, None);
+        assert_eq!(g.let_out("Google Chrome", &cap, &[]), Some(true));
+        set(&mut g, "pc-janela-google-chrome", When::Never, None);
+        assert_eq!(g.let_out("Google Chrome", &cap, &air), Some(false));
+        // Tela inteira: só com o programa escolhido.
+        set(&mut g, "pc-tela-0", When::OnAir, Some("VLC media player"));
+        assert_eq!(g.let_out("VLC media player", &cap, &["pc-tela-0".into()]), Some(true));
+    }
+
+    #[test]
+    fn window_and_sound_names_match() {
+        for (app, label) in [("Google-chrome", "Google Chrome"), ("chrome.exe", "Google Chrome"), ("msedge.exe", "Microsoft Edge"), ("firefox-esr", "Firefox"), ("vlc", "VLC media player (LibVLC 3.0.21)"), ("Brave-browser", "Brave")] {
+            assert!(same_program(app, label), "{app} · {label}");
+        }
+        assert!(!same_program("Google-chrome", "Firefox") && !same_program("", "VLC") && !same_program("vlc", ""));
     }
 }
