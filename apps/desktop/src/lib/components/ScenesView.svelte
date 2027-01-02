@@ -1,6 +1,7 @@
 <script lang="ts">
   // Cenas (prancha 14): cada telão que segue as cenas tem a sua Prévia e o seu
   // Ar, como numa mesa de corte. Monta na prévia e manda ao ar.
+  import { confirmed } from "../confirm";
   import { onMount } from "svelte";
   import { live } from "../live.svelte";
   import { api, inNet, type OutputConfig, type WaitingSource } from "../api";
@@ -85,8 +86,8 @@
   }
 
   const edit = (sc: SceneDef) => (editing = { scene: $state.snapshot(sc) as SceneDef, isNew: false });
-  function removeScene(sc: SceneDef) {
-    if (confirm(`Apagar a cena “${sc.name}”?`)) send({ type: "delete_scene", id: sc.id });
+  async function removeScene(sc: SceneDef) {
+    if (await confirmed(`Apagar a cena “${sc.name}”?`)) send({ type: "delete_scene", id: sc.id });
   }
   const sceneOptions = (sc: SceneDef): MenuEntry[] => [
     { label: "Pôr no ar", icon: "play", run: () => toAir(sc.id) },

@@ -1,6 +1,7 @@
 <script lang="ts">
   // Desempenho e rede (prancha 13b): opções para técnicos, em formulário ou
   // no arquivo lumen.toml.
+  import { confirmed } from "../../confirm";
   import { onMount, untrack } from "svelte";
   import { api, inTauri, type NetworkInfo, type Pairing } from "../../api";
   import { live } from "../../live.svelte";
@@ -65,8 +66,8 @@
     g.network = { ...DEFAULT_NETWORK };
     if (pairing && !pairing.require) act(api.setPairingRequired(true));
   }
-  function restoreAll() {
-    if (!confirm("Voltar desempenho, rede e diagnóstico aos padrões de fábrica? Nome da igreja, músicas e aparelhos continuam.")) return;
+  async function restoreAll() {
+    if (!(await confirmed("Voltar desempenho, rede e diagnóstico aos padrões de fábrica? Nome da igreja, músicas e aparelhos continuam."))) return;
     live.perf = forProfile("balanced");
     restoreNetwork();
     g.log_level = "normal";
@@ -231,7 +232,7 @@
           <div class="dev">
             <Icon name="phone" size={18} />
             <div class="dn"><strong>{d.name}</strong><small>{ago(d.last_ms)}</small></div>
-            <button class="remove" onclick={() => confirm(`Tirar a autorização de “${d.name}”? Ele perde o controle na hora.`) && act(api.removeDevice(d.token))}>Remover</button>
+            <button class="remove" onclick={async () => (await confirmed(`Tirar a autorização de “${d.name}”? Ele perde o controle na hora.`)) && act(api.removeDevice(d.token))}>Remover</button>
           </div>
         {:else}
           <p class="muted small">Nenhum aparelho autorizado.</p>

@@ -1,5 +1,6 @@
 <script lang="ts">
   // Editor de música com prévia de como a letra vira slides.
+  import { confirmed } from "../confirm";
   import { onMount } from "svelte";
   import { live } from "../live.svelte";
   import { api, type Song } from "../api";
@@ -34,7 +35,7 @@
   }
 
   async function remove() {
-    if (!draft.id || !confirm(`Apagar “${draft.title}” da biblioteca?`)) return;
+    if (!draft.id || !(await confirmed(`Apagar “${draft.title}” da biblioteca?`))) return;
     try {
       await api.deleteSong(draft.id);
       dialog?.close();

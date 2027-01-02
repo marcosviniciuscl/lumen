@@ -1,6 +1,7 @@
 <script lang="ts">
   // Biblioteca de vídeos, imagens, áudios e apresentações. A grade só mostra miniaturas
   // (leve até em computador fraco); vídeo toca de verdade só no telão.
+  import { confirmed } from "../confirm";
   import { onMount } from "svelte";
   import { live } from "../live.svelte";
   import { api, inTauri, onMedia, type Background, type Conversion, type MediaFilter, type MediaItem } from "../api";
@@ -200,15 +201,15 @@
   const convert = (m: MediaItem) => attempt(() => api.convertMedia(m.id));
   const canConvert = (m: MediaItem) => m.kind === "video" && !!m.codec && m.codec !== "h264" && !conversions.of(m.id);
   const convLabel = { waiting: "Na fila", running: "Convertendo", ready: "Pronto: entra ao sair do telão" };
-  function deleteOriginal(m: MediaItem) {
-    if (!confirm(`Apagar o original de “${m.name}”? Fica só o convertido, e não dá para desfazer.`)) return;
+  async function deleteOriginal(m: MediaItem) {
+    if (!(await confirmed(`Apagar o original de “${m.name}”? Fica só o convertido, e não dá para desfazer.`))) return;
     void attempt(() => api.deleteOriginal(m.id));
   }
 
   async function remove(m: MediaItem) {
     const scenes = (live.state?.scene_set.scenes ?? []).filter((sc) => sc.layers.some((l) => l.type === "photo" && l.file === m.file));
     const used = scenes.length ? ` Ela sai também das cenas: ${scenes.map((sc) => sc.name).join(", ")}.` : "";
-    if (!confirm(`Apagar “${m.name}” da biblioteca? O arquivo copiado para o Lumen também é apagado.${used}`)) return;
+    if (!(await confirmed(`Apagar “${m.name}” da biblioteca? O arquivo copiado para o Lumen também é apagado.${used}`))) return;
     try {
       await api.deleteMedia(m.id);
       await load();

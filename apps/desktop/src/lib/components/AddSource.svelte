@@ -12,6 +12,7 @@
 </script>
 
 <script lang="ts">
+  import { confirmed } from "../confirm";
   import { onDestroy, untrack } from "svelte";
   import { api, type BrowserInfo, type LocalCamera, type ScreenSource } from "../api";
   import { live } from "../live.svelte";
@@ -154,7 +155,7 @@
     }
   }
   async function removeSaved(b: BrowserInfo) {
-    if (!confirm(`Remover a página “${b.name}”?`)) return;
+    if (!(await confirmed(`Remover a página “${b.name}”?`))) return;
     await api.browserRemove(b.id).catch((e) => live.showError(String(e)));
   }
 </script>

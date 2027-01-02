@@ -2,6 +2,7 @@
   // Backup e sincronização: cópia do banco (músicas, cultos, configurações)
   // e, se quiser, da mídia. Numa pasta do Google Drive, OneDrive ou Dropbox
   // a cópia vai junto para a nuvem.
+  import { confirmed } from "../../confirm";
   import { onMount } from "svelte";
   import { api, inTauri, type BackupInfo } from "../../api";
   import { live } from "../../live.svelte";
@@ -54,8 +55,8 @@
     const { open } = await import("@tauri-apps/plugin-dialog");
     const path = await open({ title: "Escolha a cópia do Lumen", filters: [{ name: "Cópia do Lumen", extensions: ["db"] }] });
     if (typeof path !== "string") return;
-    if (!confirm("Voltar tudo para esta cópia? Músicas, cultos e configurações de agora serão trocados pelos da cópia. " +
-      "O Lumen reinicia sozinho. (O banco de agora fica guardado como lumen.db.antes.)")) return;
+    if (!(await confirmed("Voltar tudo para esta cópia? Músicas, cultos e configurações de agora serão trocados pelos da cópia. " +
+      "O Lumen reinicia sozinho. (O banco de agora fica guardado como lumen.db.antes.)"))) return;
     try {
       await api.restoreBackup(path);
     } catch (e) {

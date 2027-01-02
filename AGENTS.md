@@ -1003,6 +1003,9 @@ dependências, HTTP na rede local, um recurso sem uso). Não crie avisos novos.
   notificação e a conexão fica aberta em segundo plano) e, se não der, é copiado. "Só enviar" é
   `Uploads.Then.Keep`. Não há "+ Ao culto" (pedido do usuário). "Manter a tela acesa" (`AwakePref`, no
   Mais, ligada por padrão) vale em `ControlScreen`; o modo tela tem a própria opção (`ScreenPrefs`).
+- **Perguntas de sim ou não na interface:** sempre `await confirmed(...)` (`src/lib/confirm.ts`), nunca
+  `confirm()` direto: no programa ele responde depois e o Lumen apagava antes da resposta. O teste
+  `every_question_waits_for_the_answer` (`ui_guard.rs`) cobra.
 - **Android lint:** use `onKeyDown`/`onKeyUp` e não `dispatchKeyEvent` (RestrictedApi). Coloque
   `modifier` como primeiro parâmetro opcional dos composables.
 

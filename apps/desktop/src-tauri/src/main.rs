@@ -8,6 +8,8 @@ mod browser;
 mod debug;
 mod preview;
 mod sound;
+#[cfg(test)]
+mod ui_guard;
 mod capture;
 mod config;
 mod convert;

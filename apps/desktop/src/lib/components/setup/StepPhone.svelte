@@ -1,5 +1,6 @@
 <script lang="ts">
   // Controle pelo celular e telas Wi-Fi.
+  import { confirmed } from "../../confirm";
   import { onMount } from "svelte";
   import { api, type AndroidApp, type GeneralSettings, type Pairing } from "../../api";
   import { live } from "../../live.svelte";
@@ -85,7 +86,7 @@
           {#each pairing.devices as d (d.token)}
             <div class="dev">
               <div><strong>{d.name}</strong><span class="muted small">visto {ago(d.last_ms)}</span></div>
-              <button class="ghost sm" onclick={() => confirm(`Tirar a autorização de “${d.name}”? Ele perde o controle na hora.`) && act(api.removeDevice(d.token))}>
+              <button class="ghost sm" onclick={async () => (await confirmed(`Tirar a autorização de “${d.name}”? Ele perde o controle na hora.`)) && act(api.removeDevice(d.token))}>
                 Remover
               </button>
             </div>

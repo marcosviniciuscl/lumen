@@ -1,6 +1,7 @@
 <script lang="ts">
   // Telas e saídas (tela 05): cada tela tem uma função (apresentação,
   // pregador, técnico), um monitor e ajustes próprios.
+  import { confirmed } from "../confirm";
   import { onMount } from "svelte";
   import { live } from "../live.svelte";
   import { api, type MonitorInfo, type NetworkInfo, type OutputConfig, type OutputRole } from "../api";
@@ -80,7 +81,7 @@
 
   async function remove(o: OutputConfig) {
     if (o.id === "main") return;
-    if (!confirm(`Remover a tela “${o.name}”?`)) return;
+    if (!(await confirmed(`Remover a tela “${o.name}”?`))) return;
     const id = o.id;
     selected = "main";
     await screens.save(screens.list.filter((o) => o.id !== id)).catch((e) => live.showError(String(e)));

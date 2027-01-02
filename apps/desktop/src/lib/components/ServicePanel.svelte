@@ -1,5 +1,6 @@
 <script lang="ts">
   // Ordem do culto: clique seleciona, arraste reordena.
+  import { confirmed } from "../confirm";
   import { live } from "../live.svelte";
   import { KIND_COLOR as colors, KIND_LABEL as kindLabel } from "../kinds";
   import Icon from "./Icon.svelte";
@@ -31,8 +32,8 @@
 
   const remove = (id: string) => live.send({ type: "remove_item", item: id });
 
-  function clearAll() {
-    if (confirm("Remover todos os itens da ordem do culto?")) live.send({ type: "clear_service" });
+  async function clearAll() {
+    if (await confirmed("Remover todos os itens da ordem do culto?")) live.send({ type: "clear_service" });
   }
 </script>
 

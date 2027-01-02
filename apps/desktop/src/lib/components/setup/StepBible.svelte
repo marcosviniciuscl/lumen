@@ -1,6 +1,7 @@
 <script lang="ts">
   // Versões da Bíblia: as livres já vêm instaladas; outras se importam de
   // arquivo .sql (várias versões de uma vez) ou .json (uma versão).
+  import { confirmed } from "../../confirm";
   import { onMount } from "svelte";
   import { api, onBibles, type BibleVersion } from "../../api";
   import { live } from "../../live.svelte";
@@ -40,7 +41,7 @@
   }
 
   async function remove(v: BibleVersion) {
-    if (!confirm(`Remover ${v.abbrev} — ${v.name}?`)) return;
+    if (!(await confirmed(`Remover ${v.abbrev} — ${v.name}?`))) return;
     try {
       await api.deleteBible(v.abbrev);
       await load();

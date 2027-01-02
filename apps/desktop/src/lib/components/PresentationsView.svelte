@@ -1,6 +1,7 @@
 <script lang="ts">
   // Mídia › Apresentações: PowerPoint e PDF guardados (importados aqui ou enviados pelo
   // celular). Projetar põe no telão; Próximo (→, botão, celular) passa os slides.
+  import { confirmed } from "../confirm";
   import { onMount } from "svelte";
   import { live } from "../live.svelte";
   import { api, inTauri, onPresentations, type Presentation } from "../api";
@@ -95,7 +96,7 @@
   }
 
   async function remove(p: Presentation) {
-    if (!confirm(`Apagar “${p.title}” da Mídia? As imagens dos slides também são apagadas.`)) return;
+    if (!(await confirmed(`Apagar “${p.title}” da Mídia? As imagens dos slides também são apagadas.`))) return;
     try {
       await api.deletePresentation(p.id);
       await load();

@@ -1,6 +1,7 @@
 <script lang="ts">
   // Editor de cena (prancha 15): camadas arrastáveis num quadro 1920×1080,
   // layouts rápidos, som da cena e propriedades da camada.
+  import { confirmed } from "../confirm";
   import { api, inNet, type OutputConfig, type Slide, type WaitingSource } from "../api";
   import { live } from "../live.svelte";
   import { ownKeys } from "../controls.svelte";
@@ -86,13 +87,13 @@
     if (!template) return;
     change(() => (draft.layers = JSON.parse(JSON.stringify(template.layers))));
   }
-  function remove() {
-    if (!confirm(`Apagar a cena “${draft.name}”?`)) return;
+  async function remove() {
+    if (!(await confirmed(`Apagar a cena “${draft.name}”?`))) return;
     live.send({ type: "delete_scene", id: draft.id });
     onclose();
   }
-  function back() {
-    if (dirty && !confirm("Sair sem salvar as mudanças desta cena?")) return;
+  async function back() {
+    if (dirty && !(await confirmed("Sair sem salvar as mudanças desta cena?"))) return;
     onclose();
   }
 
