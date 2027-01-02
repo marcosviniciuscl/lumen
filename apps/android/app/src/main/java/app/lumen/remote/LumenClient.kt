@@ -41,6 +41,9 @@ import java.util.concurrent.atomic.AtomicLong
  * certo. Se a rede cair, tenta de novo sozinho; se o computador mudou de IP, quem o acha é o
  * [AppModel], que cria outra conexão.
  */
+/** A porta do cabo USB, a mesma de `PHONE_PORT` no Lumen. */
+private const val USB_PORT = 47811
+
 class LumenClient(
     val host: Host,
     /** Autorizações guardadas que podem valer neste computador, na ordem de tentar. */
@@ -369,8 +372,19 @@ class LumenClient(
     val httpClient: OkHttpClient get() = http
 
     /** Endereço para transmitir a câmera deste celular. */
-    fun cameraUrl(id: String, name: String): String =
-        "ws://${host.address}:${host.port}/camera/publish?token=${enc(token ?: "")}&id=${enc(id)}&name=${enc(name)}"
+    fun cameraUrl(id: String, name: String, cable: Boolean = false): String {
+        val to = if (cable) "127.0.0.1:$USB_PORT" else "${host.address}:${host.port}"
+        return "ws://$to/camera/publish?token=${enc(token ?: "")}&id=${enc(id)}&name=${enc(name)}"
+    }
+
+    private val quick = http.newBuilder().callTimeout(600, TimeUnit.MILLISECONDS).build()
+
+    /** O cabo USB leva a este mesmo computador? Ele faz a porta [USB_PORT] daqui cair lá. */
+    fun cableThere(): Boolean = computer.id.isNotEmpty() && runCatching {
+        quick.newCall(Request.Builder().url("http://127.0.0.1:$USB_PORT/info").build()).execute().use { r ->
+            LumenJson.parseToJsonElement(r.body!!.string()).jsonObject["id"]?.jsonPrimitive?.content == computer.id
+        }
+    }.getOrDefault(false)
 
     /**
      * Manda um arquivo do celular para a biblioteca do Lumen. Vai aos pedaços

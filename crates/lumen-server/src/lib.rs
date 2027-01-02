@@ -58,6 +58,8 @@ pub use tokio::sync::watch;
 
 mod keep;
 mod quiz;
+mod usb;
+pub use usb::PHONE_PORT as USB_PHONE_PORT;
 
 pub const DEFAULT_PORT: u16 = 7070;
 pub const SERVICE_TYPE: &str = "_lumen._tcp.local.";
@@ -309,11 +311,13 @@ pub struct Config {
     pub decoder: Option<DecoderFn>,
     /// Pasta com o APK do app (veja [`android_release`]).
     pub android: Option<PathBuf>,
+    /// O programa `adb`, para a câmera pelo cabo USB. Sem ele, não há cabo.
+    pub adb: Option<std::ffi::OsString>,
 }
 
 impl Config {
     pub fn new(name: &str, port: u16) -> Self {
-        Self { name: name.into(), port, bind: std::net::Ipv4Addr::UNSPECIFIED.into(), announce: false, media_dir: None, assets: None, on_upload: None, on_presentation: None, on_outputs: None, on_event: None, decoder: None, android: None }
+        Self { name: name.into(), port, bind: std::net::Ipv4Addr::UNSPECIFIED.into(), announce: false, media_dir: None, assets: None, on_upload: None, on_presentation: None, on_outputs: None, on_event: None, decoder: None, android: None, adb: None }
     }
 }
 
@@ -322,6 +326,9 @@ pub struct ServerHandle {
     pub addr: SocketAddr,
     /// Porta só do quiz, em 127.0.0.1: o túnel do link público aponta para cá.
     pub quiz_addr: SocketAddr,
+    /// Porta que o cabo USB alcança (só a câmera).
+    pub usb_addr: Option<SocketAddr>,
+    usb_tasks: Vec<tokio::task::JoinHandle<()>>,
     _mdns: Option<mdns_sd::ServiceDaemon>,
     task: tokio::task::JoinHandle<()>,
     /// Porta do quiz e a conferência de quem saiu da página.
@@ -390,7 +397,7 @@ impl ServerHandle {
 impl Drop for ServerHandle {
     fn drop(&mut self) {
         self.task.abort();
-        for t in &self.quiz_tasks {
+        for t in self.quiz_tasks.iter().chain(&self.usb_tasks) {
             t.abort();
         }
         // As câmeras deste servidor somem do estado ao vivo.
@@ -969,6 +976,13 @@ pub async fn start(engine: Arc<Engine>, cfg: Config) -> anyhow::Result<ServerHan
             })
         },
     ];
+    let (usb_addr, usb_tasks) = match cfg.adb {
+        Some(adb) => {
+            let (addr, tasks) = usb::start(st.clone(), adb).await?;
+            (Some(addr), Vec::from(tasks))
+        }
+        None => (None, vec![]),
+    };
     let app = router(st);
     let task = tokio::spawn(async move {
         if let Err(e) = axum::serve(listener, app.into_make_service_with_connect_info::<SocketAddr>()).await {
@@ -987,7 +1001,7 @@ pub async fn start(engine: Arc<Engine>, cfg: Config) -> anyhow::Result<ServerHan
         None
     };
     tracing::info!("servidor Lumen em {addr}");
-    Ok(ServerHandle { addr, quiz_addr, _mdns: mdns, task, quiz_tasks, settings, screens, hub })
+    Ok(ServerHandle { addr, quiz_addr, _mdns: mdns, task, quiz_tasks, usb_addr, usb_tasks, settings, screens, hub })
 }
 
 fn announce_mdns(name: &str, id: &str, port: u16) -> anyhow::Result<mdns_sd::ServiceDaemon> {

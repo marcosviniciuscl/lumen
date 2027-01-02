@@ -78,7 +78,7 @@ jobs:
             libayatana-appindicator3-dev libxdo-dev libssl-dev patchelf file \
             libsoup-3.0-dev libdbus-1-dev libmpv1 \
             gstreamer1.0-plugins-base gstreamer1.0-plugins-good gstreamer1.0-plugins-bad gstreamer1.0-libav \
-            ffmpeg poppler-utils
+            ffmpeg poppler-utils adb
 
       - uses: actions/setup-node@v4
         with:

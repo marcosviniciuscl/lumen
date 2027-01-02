@@ -40,6 +40,10 @@ class CameraStream(private val client: LumenClient, private val id: String, priv
     /** Quadros por segundo que estão saindo de verdade. */
     val fps: StateFlow<Int> = _fps.asStateFlow()
 
+    private val _cable = MutableStateFlow(false)
+    /** A imagem está indo pelo cabo USB. */
+    val cable: StateFlow<Boolean> = _cable.asStateFlow()
+
     @Volatile private var ws: WebSocket? = null
     @Volatile private var closed = false
     @Volatile var quality = Quality.Mid
@@ -59,11 +63,31 @@ class CameraStream(private val client: LumenClient, private val id: String, priv
     fun start() {
         closed = false
         open()
+        // No Wi-Fi, olha se o cabo apareceu, e passa para ele.
+        scope.launch {
+            while (true) {
+                delay(3000)
+                val wifi = ws
+                if (!_cable.value && wifi != null && _status.value == Status.Live && client.cableThere() && !closed) {
+                    ws = null
+                    wifi.close(1000, null)
+                    connect(true)
+                }
+            }
+        }
     }
 
     private fun open() {
         _status.value = Status.Connecting
-        val req = Request.Builder().url(client.cameraUrl(id, name)).build()
+        scope.launch {
+            val usb = client.cableThere()
+            if (!closed) connect(usb)
+        }
+    }
+
+    private fun connect(usb: Boolean) {
+        _cable.value = usb
+        val req = Request.Builder().url(client.cameraUrl(id, name, usb)).build()
         h264 = false
         ws = client.httpClient.newWebSocket(req, object : WebSocketListener() {
             override fun onMessage(webSocket: WebSocket, text: String) {
@@ -72,23 +96,26 @@ class CameraStream(private val client: LumenClient, private val id: String, priv
             }
 
             override fun onOpen(webSocket: WebSocket, response: Response) {
+                if (webSocket !== ws) return
                 restart = true
                 _status.value = Status.Live
             }
 
             override fun onFailure(webSocket: WebSocket, t: Throwable, response: Response?) =
-                dropped(response?.code == 401)
+                dropped(webSocket, response?.code == 401)
 
-            override fun onClosed(webSocket: WebSocket, code: Int, reason: String) = dropped(false)
+            override fun onClosed(webSocket: WebSocket, code: Int, reason: String) = dropped(webSocket, false)
         })
     }
 
-    private fun dropped(denied: Boolean) {
+    /** [from] antigo (trocado pelo cabo) não conta. */
+    private fun dropped(from: WebSocket, denied: Boolean) {
+        if (from !== ws) return
         ws = null
         if (closed) return
         _status.value = if (denied) Status.Denied else Status.Offline
         scope.launch {
-            delay(if (denied) 5000 else 1500)
+            delay(if (denied) 5000 else if (_cable.value) 200 else 1500)
             if (!closed) open()
         }
     }

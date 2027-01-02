@@ -26,7 +26,7 @@ android {
         minSdk = 26
         targetSdk = 34
         versionCode = autoVersionCode
-        versionName = "0.9.18"
+        versionName = "0.9.19"
     }
 
     signingConfigs {

@@ -152,6 +152,7 @@ private fun CameraLive(client: LumenClient, locked: Boolean, onLeave: () -> Unit
     val stream = remember { CameraStream(client, camId, Build.MODEL ?: "Celular") }
     val status by stream.status.collectAsStateWithLifecycle()
     val fps by stream.fps.collectAsStateWithLifecycle()
+    val cable by stream.cable.collectAsStateWithLifecycle()
     val preview = remember { PreviewView(ctx).apply { keepScreenOn = true } }
     val executor = remember { Executors.newSingleThreadExecutor() }
     // Girar o celular muda a orientação da imagem que sai.
@@ -218,7 +219,7 @@ private fun CameraLive(client: LumenClient, locked: Boolean, onLeave: () -> Unit
         ) {
             val (dot, label) = when {
                 onAir -> C.live to "NO TELÃO"
-                status == CameraStream.Status.Live -> C.ok to "Transmitindo · $fps qps"
+                status == CameraStream.Status.Live -> C.ok to "Transmitindo ${if (cable) "pelo cabo" else "pelo Wi-Fi"} · $fps qps"
                 status == CameraStream.Status.Denied -> C.live to "Celular não autorizado"
                 status == CameraStream.Status.Offline -> C.warn to "Sem conexão · tentando de novo"
                 else -> C.warn to "Conectando…"

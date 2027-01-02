@@ -6,6 +6,7 @@
         "files": {
           "/usr/lib/libmpv.so": "vendor/linux/libmpv.so",
           "/usr/bin/ffmpeg": "/usr/bin/ffmpeg",
+          "/usr/bin/adb": "/usr/lib/android-sdk/platform-tools/adb",
           "/usr/bin/pdftoppm": "/usr/bin/pdftoppm",
           "/usr/bin/pdftotext": "/usr/bin/pdftotext",
           "/usr/share/doc/lumen/COPYRIGHT-libmpv.txt": "vendor/linux/COPYRIGHT-libmpv.txt"

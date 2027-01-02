@@ -4,6 +4,16 @@ O Windows tem a sua lista do que falta conferir: [WINDOWS.md](WINDOWS.md).
 
 Leia antes o `AGENTS.md` (regras, estrutura, comandos).
 
+## Câmera do celular: cabo USB e o que vem depois (02/01/2027)
+
+Pedido do usuário, nesta ordem: 1) cabo USB (feito, app 0.9.19); 2) qualidade **Auto** (padrão, muda
+sozinha) e avisos de rede; 3) flash, zoom, foco e brilho travados; 4) decodificar na placa NVIDIA;
+5) SRT (`srtdroid`, download aprovado); 6) WebRTC (`webrtc-sdk` e `str0m`, aprovados). Nas
+configurações só SRT e WebRTC ("Atual" não aparece como opção); pelo cabo vai o canal direto.
+
+Falta conferir no celular: cabo com "Depuração USB"; puxar e ligar o cabo transmitindo; a imagem pelo
+cabo com o Wi-Fi do celular fraco. No próximo AppImage, conferir que o `adb` foi junto e roda.
+
 ## Projetar do celular, guardando a cópia (01/01/2027)
 
 App 0.9.18: "Projetar" usa o arquivo do computador se já estiver lá; senão entra no ar direto do

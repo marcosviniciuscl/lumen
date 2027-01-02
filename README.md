@@ -176,6 +176,12 @@ navegador, sem instalar nada:
   "Projetar" envia todos: o primeiro vai ao ar e os outros entram no culto.
 - **Vídeo ou música lidos do celular:** fique no Wi-Fi até acabar; se a rede cair, eles esperam e
   seguem de onde pararam. Para algo importante, prefira **Só enviar** antes.
+- **Câmera pelo cabo USB:** ligue o celular ao computador com um cabo de dados e a imagem vai por
+  ele, sem Wi-Fi e sem "Ancoragem USB" (aparece "Transmitindo pelo cabo"). Uma vez só, no celular:
+  ative as Opções do desenvolvedor (toque 7 vezes no número da versão, em "Sobre o telefone"), ligue a
+  **Depuração USB** e aceite o aviso ao ligar o cabo. Com ela, o computador autorizado consegue
+  controlar o aparelho: no celular de um voluntário, peça permissão e desligue depois. O controle do
+  app continua pelo Wi-Fi.
 - **Câmera ao vivo:** no app, ícone de câmera. O celular transmite o vídeo (H.264) pelo Wi-Fi
   (meta de 30 quadros por segundo em 720p, sem som) e aparece em **Mídia › Câmeras**; "Projetar" põe no nível 1. Se o
   celular desconectar, a câmera sai do telão sozinha. Serve para mostrar quem está falando, uma

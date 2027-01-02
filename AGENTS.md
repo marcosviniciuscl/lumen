@@ -222,6 +222,11 @@ scripts/versao.sh       Muda a versão em todos os arquivos (`correcao`, `novida
   avanço). Completo, entra na Mídia com o mesmo nome e tamanho, e o app passa a abrir de lá; incompleto
   é descartado. `LiveState::phone_load` leva aos players a barra cinza e o "carregando". O app põe o
   formato no fim do caminho e só fecha o servidor dele depois de 10 s sem pedidos e fora do ar.
+- `lumen-server/src/usb.rs`: **câmera pelo cabo USB** (pedido do usuário, sem ancoragem). `adb reverse`
+  leva a porta 47811 do celular a uma porta própria, em `127.0.0.1`, que **só** tem `/info` e
+  `/camera/publish`: o servidor principal confia em quem chega por `127.0.0.1`, e o celular chegaria
+  assim. Não ponha outras rotas lá. O app tenta o cabo antes do Wi-Fi e troca sozinho quando ele
+  aparece. O pacote leva o `adb` (`tauri.linux.conf.json`).
 - `present.rs`: apresentações (PowerPoint/PDF) guardadas na mídia (tabela `presentations`, imagens em
   `<mídia>/apresentacoes/<uuid>/`). `convert` chama LibreOffice e poppler; usado pelo app e pelo
   servidor. `ShowPresentation` projeta (item com `source` `"presentation:<id>"`, reaproveitado).

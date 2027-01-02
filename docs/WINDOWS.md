@@ -55,3 +55,8 @@ funciona no Linux? Anote aqui no mesmo commit.**
 - PowerPoint precisa do LibreOffice instalado, como no Linux.
 - Com o som do computador passando pelo Lumen, a cópia para a segunda saída atrasa um pouco.
 - Som marcado na cena (Editar cena › Som desta cena): entrar e sair sem estalo, com o técnico ouvindo.
+
+## Câmera pelo cabo USB
+
+No Windows falta levar o `adb.exe` (e as DLLs dele) no instalador, em `vendor/windows`, e conferir o
+driver USB do fabricante do celular, que alguns aparelhos exigem.
