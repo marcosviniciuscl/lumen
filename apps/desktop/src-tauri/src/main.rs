@@ -32,6 +32,7 @@ mod raw;
 mod screens;
 mod screencap;
 mod status;
+mod suggest;
 mod tray;
 mod tunnel;
 mod webview_guard;
@@ -796,6 +797,7 @@ fn main() {
             #[cfg(windows)]
             lumen_render::wasapi::set_memory(dir.join("som-dos-programas.json"));
             app.manage(notices::Notices::default());
+            app.manage(suggest::Suggestions::default());
             notices::init(app.handle(), &dir);
             app.manage(webview_guard::Guard::default());
             webview_guard::start(app.handle());
@@ -896,6 +898,7 @@ fn main() {
             config::start_housekeeping(app.handle());
             convert::start(app.handle());
             midi::start(app.handle());
+            suggest::start(app.handle());
 
             // Bíblias livres que vêm com o Lumen: instala na primeira vez, sem
             // atrasar a abertura da janela.
@@ -974,6 +977,8 @@ fn main() {
             notices::notices_read,
             notices::notices_clear,
             notices::notice_add,
+            suggest::suggestions_list,
+            suggest::suggestion_dismiss,
             launcher_link::launcher_info,
             launcher_link::launcher_install,
             launcher_link::launcher_switch,

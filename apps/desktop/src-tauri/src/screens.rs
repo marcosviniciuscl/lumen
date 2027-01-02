@@ -375,13 +375,23 @@ pub struct SystemStats {
     battery: Option<crate::battery::Battery>,
 }
 
+/// Espaço livre e total, em bytes, do disco onde o Lumen guarda os dados.
+pub fn disk_space(app: &AppHandle) -> Option<(u64, u64)> {
+    let dir = app.path().app_data_dir().ok();
+    let disks = sysinfo::Disks::new_with_refreshed_list();
+    dir.as_ref()
+        .and_then(|d| disks.list().iter().filter(|k| d.starts_with(k.mount_point())).max_by_key(|k| k.mount_point().as_os_str().len()))
+        .or_else(|| disks.list().first())
+        .map(|d| (d.available_space(), d.total_space()))
+}
+
 #[tauri::command]
 pub fn system_stats(app: AppHandle, sys: State<SysState>) -> SystemStats {
     stats(&app, &sys)
 }
 
 pub fn stats(app: &AppHandle, sys: &SysState) -> SystemStats {
-    use sysinfo::{Components, Disks, ProcessRefreshKind, ProcessesToUpdate};
+    use sysinfo::{Components, ProcessRefreshKind, ProcessesToUpdate};
     let mut s = sys.0.lock().unwrap_or_else(|e| e.into_inner());
     s.refresh_cpu_usage();
     s.refresh_memory();
@@ -396,13 +406,7 @@ pub fn stats(app: &AppHandle, sys: &SysState) -> SystemStats {
         .map(|p| p.memory())
         .sum();
 
-    let data_dir = app.path().app_data_dir().ok();
-    let disks = Disks::new_with_refreshed_list();
-    let disk = data_dir
-        .as_ref()
-        .and_then(|d| disks.list().iter().filter(|k| d.starts_with(k.mount_point())).max_by_key(|k| k.mount_point().as_os_str().len()))
-        .or_else(|| disks.list().first());
-    let (free, total) = disk.map(|d| (d.available_space(), d.total_space())).unwrap_or((0, 0));
+    let (free, total) = disk_space(app).unwrap_or((0, 0));
 
     let comps = Components::new_with_refreshed_list();
     let temp = comps

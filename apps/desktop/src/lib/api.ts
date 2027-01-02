@@ -699,6 +699,14 @@ export type Notice = {
 };
 
 /** Notificação nova (ou a mesma repetida, com o mesmo id). `toast`: mostrar o balão. */
+/** Sugestões automáticas (src-tauri/src/suggest.rs). */
+export type Suggestion = { id: string; title: string; body: string; action: "scenes" | "perf" | "media"; label: string };
+export const listSuggestions = () => (inTauri ? invoke<Suggestion[]>("suggestions_list") : Promise.resolve([]));
+export const dismissSuggestion = (id: string) => (inTauri ? invoke<void>("suggestion_dismiss", { id }) : Promise.resolve());
+export async function onSuggestions(cb: (list: Suggestion[]) => void) {
+  return inTauri ? await listen<Suggestion[]>("suggestions", (e) => cb(e.payload)) : () => {};
+}
+
 export async function onNotice(cb: (n: Notice, toast: boolean) => void) {
   if (inTauri) await listen<{ notice: Notice; toast: boolean }>("notice", (e) => cb(e.payload.notice, e.payload.toast));
 }

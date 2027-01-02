@@ -236,6 +236,10 @@ scripts/versao.sh       Muda a versão em todos os arquivos (`correcao`, `novida
   `lumen-server/src/rtc.rs` (str0m) junta os quadros (H.264, ou VP8 em IVF) e os entrega ao mesmo
   ffmpeg, com o tamanho fixado. Criptografia do sistema: OpenSSL no Linux, wincrypto no Windows
   (o `rust-crypto` do str0m arrastaria o aws-lc, compilado em C).
+- **Sugestões** (`src-tauri/src/suggest.rs`, `components/Suggestions.svelte`): problema com ação,
+  evento `suggestions`. Quem percebe chama `suggest::telao`/`webcam`; o disco é olhado de minuto em
+  minuto. Só sugere, nunca muda nada sozinho. Próximas: "Verificar tudo", mídia, envio, computador e
+  som.
 - `present.rs`: apresentações (PowerPoint/PDF) guardadas na mídia (tabela `presentations`, imagens em
   `<mídia>/apresentacoes/<uuid>/`). `convert` chama LibreOffice e poppler; usado pelo app e pelo
   servidor. `ShowPresentation` projeta (item com `source` `"presentation:<id>"`, reaproveitado).

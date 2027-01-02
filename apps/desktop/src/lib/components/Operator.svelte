@@ -34,6 +34,7 @@
   import { dlog } from "../debug";
   import { inTauri, onMediaUploaded } from "../api";
   import NotificationBell from "./NotificationBell.svelte";
+  import Suggestions from "./Suggestions.svelte";
   import UpdateButton from "./UpdateButton.svelte";
   import WindowControls from "./WindowControls.svelte";
   import { isMediaItem, processMedia, repairVideoThumbs } from "../media";
@@ -235,6 +236,13 @@
     {#if inTauri}<span class="winsep"></span><WindowControls />{/if}
   </header>
 
+  <!-- Faixa própria, que não cobre nada; sem sugestão não ocupa espaço. -->
+  <Suggestions onaction={(a) => {
+    if (a === "perf") openSettings("perf");
+    else if (a === "media") view = "media";
+    else view = modules.on("scenes") ? "scenes" : "screens";
+  }} />
+
   <nav class="rail">
     {#each nav.filter((n) => !n.id || !(MODULE_OF[n.id] && !modules.on(MODULE_OF[n.id]!))) as n}
       <button
@@ -333,12 +341,12 @@
     height: 100vh;
     display: grid;
     grid-template-columns: 76px 300px minmax(0, 1fr) minmax(420px, 32vw);
-    grid-template-rows: 56px minmax(0, 1fr) auto;
-    grid-template-areas: "top top top top" "rail service center outputs" "status status status status";
+    grid-template-rows: 56px auto minmax(0, 1fr) auto;
+    grid-template-areas: "top top top top" "sg sg sg sg" "rail service center outputs" "status status status status";
   }
   .shell.no-service {
     grid-template-columns: 76px minmax(0, 1fr) minmax(420px, 32vw);
-    grid-template-areas: "top top top" "rail center outputs" "status status status";
+    grid-template-areas: "top top top" "sg sg sg" "rail center outputs" "status status status";
   }
   /* Janela pequena (notebook, janela não maximizada): colunas mais estreitas. */
   @media (max-width: 1360px) {
@@ -389,7 +397,7 @@
   .nav.active :global(svg) { color: var(--pr-l); }
 
   .center { grid-area: center; min-width: 0; min-height: 0; }
-  .wide { grid-column: 2 / -1; grid-row: 2; min-width: 0; min-height: 0; }
+  .wide { grid-column: 2 / -1; grid-row: 3; min-width: 0; min-height: 0; }
   .grow { flex: 1; }
   .lite {
     height: 24px; padding: 0 10px; border-radius: 999px; font-size: 11px; font-weight: 700;

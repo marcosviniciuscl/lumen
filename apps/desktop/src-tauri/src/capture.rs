@@ -564,6 +564,11 @@ impl Freezes {
         self.0.len()
     }
 
+    /// Nenhuma travada há um bom tempo.
+    fn calm(&self, now: Instant) -> bool {
+        self.0.iter().all(|t| now.duration_since(*t) >= Self::WINDOW)
+    }
+
     fn faulty(&self) -> bool {
         self.count() >= Self::FAULTY
     }
@@ -697,6 +702,7 @@ fn watch_cameras(app: &AppHandle) {
                 let name = saved(&app).into_iter().find(|s| s.device == device).map_or_else(|| "Câmera".into(), |s| s.name);
                 tracing::debug!(target: "lumen::camera", "“{name}” ({device}) saiu: {why} (travadas: {times}, espera: {} s)", wait.as_secs());
                 if times >= Freezes::FAULTY {
+                    crate::suggest::webcam(&app, &device, &name, true);
                     // Um aviso só, que diz o que fazer; depois a fonte mostra a situação em Cenas.
                     if times == Freezes::FAULTY {
                         notices::add(&app, Level::Error, "camera", &format!("“{name}” está travando muito"),
@@ -714,6 +720,14 @@ fn watch_cameras(app: &AppHandle) {
                     }
                 }
             }
+            // Quem ficou dez minutos sem travar de novo sai das sugestões.
+            freezes.retain(|device, f| {
+                let calm = f.calm(now);
+                if calm {
+                    crate::suggest::webcam(&app, device, "", false);
+                }
+                !calm
+            });
             // Quem voltou.
             if now >= scan {
                 scan = now + SCAN;
@@ -727,6 +741,7 @@ fn watch_cameras(app: &AppHandle) {
                             // Tirada do computador: ao voltar (outro cabo, outra porta), começa do zero.
                             retry.remove(&s.device);
                             freezes.remove(&s.device);
+                            crate::suggest::webcam(&app, &s.device, &s.name, false);
                             set_trouble(&s.device, Some("desconectada"));
                             continue;
                         };

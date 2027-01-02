@@ -184,6 +184,9 @@ navegador, sem instalar nada:
   app continua pelo Wi-Fi.
 - **Na tela da câmera:** à direita ficam o **flash** (aceso enquanto transmite), o **zoom** e o
   **cadeado**, que trava foco, brilho e cor no que está no meio da imagem, para ela não "piscar".
+- **Sugestões automáticas:** uma faixa no alto da janela avisa quando o telão engasga, a webcam
+  trava várias vezes ou o disco está acabando, com um botão para a tela que resolve. O Lumen só
+  sugere; "Agora não" esconde até o problema passar.
 - **SRT ou WebRTC:** em Configurações › Controle remoto › **Transmissão da câmera** escolha como a
   câmera do celular vai pelo Wi-Fi. **SRT** (padrão) aguenta melhor rede ruim; **WebRTC** tem menos
   atraso e baixa a qualidade sozinho. A troca vale na hora. Se a rede não deixar passar (UDP

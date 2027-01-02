@@ -448,7 +448,10 @@ impl Handler {
         set_mirror(&self.app, &id, Some(frames));
         let thread = std::thread::Builder::new()
             .name(format!("lumen-telão-{id}"))
-            .spawn(move || draw_loop(win, surface, gpu, settings, cams, state, rx, mirror))
+            .spawn({
+                let (app, id) = (self.app.clone(), id.clone());
+                move || draw_loop(app, id, win, surface, gpu, settings, cams, state, rx, mirror)
+            })
             .map_err(|e| e.to_string())?;
         self.screens.insert(window.id(), Screen { id, window, tx, thread: Some(thread), last_click: None });
         self.sync_open();
@@ -598,6 +601,8 @@ fn camera_opener(app: AppHandle) -> lumen_render::CameraOpener {
 
 #[allow(clippy::too_many_arguments)]
 fn draw_loop(
+    app: AppHandle,
+    id: String,
     window: Arc<Window>,
     surface: wgpu::Surface<'static>,
     gpu: Arc<Gpu>,
@@ -647,6 +652,7 @@ fn draw_loop(
     );
     // Estatística a cada 10 s (só no modo de depuração): quadros, tempo de desenho, falhas.
     let (mut frames, mut lost, mut busy, mut since) = (0u32, 0u32, Duration::ZERO, std::time::Instant::now());
+    let mut pace = crate::suggest::Pace::default();
     let mut out = Output::new(gpu.clone(), settings, cams);
     out.resize(config.width, config.height);
     out.set_state(state);
@@ -680,6 +686,7 @@ fn draw_loop(
             match m {
                 Draw::Stop => {
                     tracing::debug!(target: "lumen::telao", "“{name}” nativo fechado");
+                    crate::suggest::telao(&app, &id, &name, false);
                     return;
                 }
                 Draw::State(st) => out.set_state(st),
@@ -723,18 +730,19 @@ fn draw_loop(
         wake = out.render(&view, format);
         window.pre_present_notify();
         gpu.queue.present(frame);
-        if tracing::enabled!(target: "lumen::telao", tracing::Level::DEBUG) {
-            frames += 1;
-            busy += drawing.elapsed();
-            if since.elapsed() >= Duration::from_secs(10) {
-                let ms = busy.as_secs_f64() * 1000.0 / frames.max(1) as f64;
-                tracing::debug!(
-                    target: "lumen::telao",
-                    "“{name}”: {frames} quadros em {:.0} s, desenho médio {ms:.1} ms, {lost} falhas de superfície",
-                    since.elapsed().as_secs_f64()
-                );
-                (frames, lost, busy, since) = (0, 0, Duration::ZERO, std::time::Instant::now());
+        frames += 1;
+        busy += drawing.elapsed();
+        if since.elapsed() >= Duration::from_secs(10) {
+            let ms = busy.as_secs_f64() * 1000.0 / frames.max(1) as f64;
+            tracing::debug!(
+                target: "lumen::telao",
+                "“{name}”: {frames} quadros em {:.0} s, desenho médio {ms:.1} ms, {lost} falhas de superfície",
+                since.elapsed().as_secs_f64()
+            );
+            if let Some(slow) = pace.window(frames, ms, fps.into()) {
+                crate::suggest::telao(&app, &id, &name, slow);
             }
+            (frames, lost, busy, since) = (0, 0, Duration::ZERO, std::time::Instant::now());
         }
         // Limite de quadros por segundo (Desempenho e rede › Taxa de quadros).
         if fps > 0 {
