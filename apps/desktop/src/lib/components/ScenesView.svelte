@@ -8,12 +8,14 @@
   import { browserIdOf, shortUrl, sourceKind, SOURCE_DETAIL } from "../sources";
   import BrowserControl from "./BrowserControl.svelte";
   import AddSource, { ADD_KINDS, type AddKind } from "./AddSource.svelte";
-  import AudioMixer from "./AudioMixer.svelte";
-  import Meter from "./Meter.svelte";
+  import SceneMixer from "./SceneMixer.svelte";
+  import SoundBar from "./SoundBar.svelte";
+  import { mediaChannel, sourceSound, type SourceLevel } from "../channels.svelte";
+  import { sound } from "../sound.svelte";
   import SourceSound from "./SourceSound.svelte";
   import { levels } from "../levels.svelte";
   import { screens } from "../screens.svelte";
-  import { busOf, layer, slotLabel, usesCamera, type SceneDef } from "../scenes";
+  import { busOf, cameraOf, layer, slotLabel, usesCamera, type SceneDef } from "../scenes";
   import Icon from "./Icon.svelte";
   import { openMenu, type MenuEntry } from "../context.svelte";
   import SceneRender from "./SceneRender.svelte";
@@ -25,6 +27,14 @@
 
   const s = $derived(live.state);
   $effect(() => screens.init());
+  $effect(() => levels.watch());
+  $effect(() => levels.watchComputer());
+  // Os aparelhos de som, para saber se cada canal tem por onde sair.
+  onMount(() => {
+    sound.init();
+    const t = setInterval(() => void sound.refresh(), 5000);
+    return () => clearInterval(t);
+  });
 
   // Telões: os de apresentação (os que seguem as cenas primeiro).
   const outputs = $derived(screens.list.filter((o) => o.role === "presentation"));
@@ -200,7 +210,22 @@
   const inScenes = (id: string) => !!s && s.scene_set.scenes.some(usesCam(id));
   const usesProjection = (sc: SceneDef) => sc.layers.some((l) => l.visible && l.type === "projection");
 
-  const sceneLevel = $derived(Math.max(levels.video, levels.music, levels.browser));
+  // O som que a cena traz. No ar: o que está saindo agora; fora dele: o que vai sair quando entrar.
+  function sceneSound(sc: SceneDef, onAir: boolean): SourceLevel {
+    const ids = s ? sc.layers.filter((l) => l.visible && l.type === "camera").map((l) => cameraOf(s.scene_set, l)) : [];
+    const own = ids.flatMap((id) => (id ? (sourceSound(id) ?? []) : []));
+    const media = [mediaChannel(false), mediaChannel(true)].flatMap((m) => m ?? []);
+    if (onAir) {
+      const out = [...media, ...own].filter((x) => !x.status.dim && x.level > 0.02).sort((a, b) => b.level - a.level)[0];
+      if (out) return { name: out.name, level: out.level, status: out.status };
+    }
+    if (own.length) return own.sort((a, b) => b.level - a.level)[0];
+    if (usesProjection(sc) && media.length) {
+      const ok = media.find((m) => m.status.tone === "ok") ?? media[0];
+      return { name: "Vídeo e música", level: 0, status: ok.status };
+    }
+    return { name: "", level: 0, status: { tone: "off", text: "Sem som", dim: true } };
+  }
 
   function onKey(e: KeyboardEvent) {
     if (editing || tab !== "scenes" || e.ctrlKey || e.metaKey) return;
@@ -218,6 +243,19 @@
 </script>
 
 <svelte:window onkeydown={onKey} />
+
+{#snippet sceneBar(sc: SceneDef, onAir: boolean)}
+  {#each [sceneSound(sc, onAir)] as x}
+    <div class="card-sound"><SoundBar level={x.level} status={x.status} name={x.name} /></div>
+  {/each}
+{/snippet}
+
+{#snippet sourceBar(id: string)}
+  {#each [sourceSound(id)] as x}
+    {#if x}<SoundBar level={x.level} status={x.status} name="Som" />
+    {:else}<SoundBar status={{ tone: "off", text: "Fonte sem som", dim: true }} />{/if}
+  {/each}
+{/snippet}
 
 {#if editing}
   <SceneEditor scene={editing.scene} isNew={editing.isNew} output={out} onclose={() => (editing = null)} />
@@ -277,138 +315,149 @@
       </div>
     </div>
 
-    <div class="row-head">
-      <span class="label">Cenas</span>
-      <span class="muted small">Atalhos 1–{Math.min(9, s.scene_set.scenes.length)} · Alt + número vai direto ao ar · arraste para reordenar · toque duplo manda ao ar</span>
-    </div>
-    <div class="scenes">
-      {#each s.scene_set.scenes as sc, i (sc.id)}
-        <div
-          class={["card", { pv: bus.preview === sc.id, air: bus.program === sc.id, over: over === i && dragging !== sc.id }]}
-          role="button"
-          tabindex="0"
-          draggable="true"
-          ondragstart={() => (dragging = sc.id)}
-          ondragover={(e) => { e.preventDefault(); over = i; }}
-          ondragleave={() => over === i && (over = null)}
-          ondrop={() => drop(i)}
-          ondragend={() => { dragging = null; over = null; }}
-          onclick={() => toPreview(sc.id)}
-          ondblclick={() => toAir(sc.id)}
-          oncontextmenu={(e) => openMenu(e, sceneOptions(sc))}
-          onkeydown={(e) => e.key === "Enter" && toPreview(sc.id)}>
-          <div class="thumb">
-            <SceneRender scene={sc} cfg={out} />
-            {#if bus.program === sc.id}<span class="badge air">No ar</span>
-            {:else if bus.preview === sc.id}<span class="badge pv">Prévia</span>{/if}
-            <button class="edit" title="Editar cena" onclick={(e) => { e.stopPropagation(); edit(sc); }}>
-              <Icon name="edit" size={14} />
-            </button>
-          </div>
-          {#if bus.program === sc.id}<Meter level={sceneLevel} label="Som no ar" />{/if}
-          <div class="nm"><span>{sc.name}</span>{#if i < 9}<span class="num">{i + 1}</span>{/if}</div>
-        </div>
-      {/each}
-      <button class="card new" onclick={newScene}><Icon name="plus" size={22} /> Nova cena</button>
-    </div>
-
-    <div class="row-head">
-      <span class="label">Fontes</span>
-      <span class="grow"></span>
-      <div class="addwrap">
-        <button class="sm" aria-haspopup="menu" aria-expanded={menuOpen} onclick={() => (menuOpen = !menuOpen)}>
-          <Icon name="plus" size={14} /> Adicionar fonte
-        </button>
-        {#if menuOpen}
-          <!-- svelte-ignore a11y_click_events_have_key_events, a11y_no_static_element_interactions -->
-          <div class="menu-veil" onclick={() => (menuOpen = false)}></div>
-          <div class="addmenu" role="menu">
-            {#each kinds as k (k.kind)}
-              <button role="menuitem" onclick={() => startAdd(k.kind)}>
-                <Icon name={k.icon} size={16} />
-                <span class="am-tx"><b>{k.label}</b><small>{k.hint}</small></span>
-              </button>
-            {/each}
-          </div>
-        {/if}
+    <div class="desk">
+    <section class="panel pn-scenes">
+      <div class="pn-head" title="Atalhos 1–{Math.min(9, s.scene_set.scenes.length)} · Alt + número vai direto ao ar · arraste para reordenar · toque duplo manda ao ar">
+        <span class="label">Cenas</span>
+        <span class="muted small">1–{Math.min(9, s.scene_set.scenes.length)} prévia · toque duplo: ao ar</span>
       </div>
-    </div>
-    <div class="sources">
-      {#each s.cameras.map((c) => ({ c, slot: s.scene_set.slots.indexOf(c.id) })) as { c, slot } (c.id)}
-        <div class="src" role="group" aria-label={c.name} oncontextmenu={(e) => openMenu(e, sourceOptions(c.id))}>
-          <div class="top">
-            <span class="feed"><CameraFeed id={c.id} live={live.perf.live_thumbnails} cover /></span>
-            <div class="info">
-              <b>{c.name}</b>
-              <span class="muted small">{SOURCE_DETAIL[sourceKind(c.id)]}{#if browsers.byCamera(c.id)} · {shortUrl(browsers.byCamera(c.id)!.state?.url || browsers.byCamera(c.id)!.url)}{/if}</span>
-              <span class="small"><span class="dot ok"></span> conectada</span>
+      <div class="scenes">
+        {#each s.scene_set.scenes as sc, i (sc.id)}
+          <div
+            class={["card", { pv: bus.preview === sc.id, air: bus.program === sc.id, over: over === i && dragging !== sc.id }]}
+            role="button"
+            tabindex="0"
+            draggable="true"
+            ondragstart={() => (dragging = sc.id)}
+            ondragover={(e) => { e.preventDefault(); over = i; }}
+            ondragleave={() => over === i && (over = null)}
+            ondrop={() => drop(i)}
+            ondragend={() => { dragging = null; over = null; }}
+            onclick={() => toPreview(sc.id)}
+            ondblclick={() => toAir(sc.id)}
+            oncontextmenu={(e) => openMenu(e, sceneOptions(sc))}
+            onkeydown={(e) => e.key === "Enter" && toPreview(sc.id)}>
+            <div class="thumb">
+              <SceneRender scene={sc} cfg={out} />
+              {#if bus.program === sc.id}<span class="badge air">No ar</span>
+              {:else if bus.preview === sc.id}<span class="badge pv">Prévia</span>{/if}
+              <button class="edit" title="Editar cena" onclick={(e) => { e.stopPropagation(); edit(sc); }}>
+                <Icon name="edit" size={14} />
+              </button>
             </div>
+            {@render sceneBar(sc, bus.program === sc.id)}
+            <div class="nm"><span>{sc.name}</span>{#if i < 9}<span class="num">{i + 1}</span>{/if}</div>
           </div>
-          {#if canTurnOff(c.id)}
-            <div class="src-act">
-              {#if browserIdOf(c.id)}
-                <button class="sm" onclick={() => (pageOpen = browserIdOf(c.id))}><Icon name="globe" size={13} /> Mexer na página</button>
-              {/if}
-              <button class="sm ghost" title="Desliga a fonte (ela não volta sozinha ao abrir o Lumen)" onclick={() => turnOff(c.id)}>Desligar</button>
+        {/each}
+        <button class="card new" onclick={newScene}><Icon name="plus" size={22} /> Nova cena</button>
+      </div>
+    </section>
+    <section class="panel pn-sources">
+      <div class="pn-head">
+        <span class="label">Fontes</span>
+        <span class="grow"></span>
+        <div class="addwrap">
+          <button class="sm" aria-haspopup="menu" aria-expanded={menuOpen} onclick={() => (menuOpen = !menuOpen)}>
+            <Icon name="plus" size={14} /> Adicionar fonte
+          </button>
+          {#if menuOpen}
+            <!-- svelte-ignore a11y_click_events_have_key_events, a11y_no_static_element_interactions -->
+            <div class="menu-veil" onclick={() => (menuOpen = false)}></div>
+            <div class="addmenu" role="menu">
+              {#each kinds as k (k.kind)}
+                <button role="menuitem" onclick={() => startAdd(k.kind)}>
+                  <Icon name={k.icon} size={16} />
+                  <span class="am-tx"><b>{k.label}</b><small>{k.hint}</small></span>
+                </button>
+              {/each}
             </div>
           {/if}
-          <Select value={slot >= 0 ? String(slot) : ""} label="Vaga da câmera"
-            onchange={(v) => {
-              if (slot >= 0) send({ type: "set_camera_slot", slot, camera: null });
-              if (v !== "") send({ type: "set_camera_slot", slot: Number(v), camera: c.id });
-            }}
-            options={[{ value: "", label: "Sem vaga" }, ...s.scene_set.slots.map((_, i) => ({ value: String(i), label: slotLabel(i) }))]} />
-          {#if !inNet && (sourceKind(c.id) === "window" || sourceKind(c.id) === "screen")}<SourceSound id={c.id} screen={sourceKind(c.id) === "screen"} />{/if}
-          <span class="muted small">{inScenes(c.id) ? usedIn(usesCam(c.id)) : "Em nenhuma cena: escolha uma vaga ou ponha numa cena (Editar cena › Adicionar)"}</span>
         </div>
-      {/each}
-      <div class="src">
-        <div class="top">
-          <span class="feed proj"><SceneRender scene={s.scene_set.scenes.find((x) => x.template === "projecao") ?? null} /></span>
-          <div class="info">
-            <b>Projeção</b>
-            <span class="muted small">Saída do Lumen (interna)</span>
-            <span class="small"><span class="dot ok"></span> 0 ms</span>
-          </div>
-        </div>
-        <span class="muted small">{usedIn(usesProjection)}</span>
       </div>
-      {#each waiting as w (w.device)}
-        <div class="src off" role="group" aria-label={w.name} oncontextmenu={(e) => openMenu(e, waitingOptions(w))}>
-          <div class="top">
-            <span class="feed empty"><Icon name={w.device.startsWith("web:") ? "globe" : w.device.startsWith("tela:") || w.device.startsWith("janela:") ? "monitor" : "camera"} size={22} /></span>
-            <div class="info">
-              <b>{w.name}</b>
-              <span class="muted small">{SOURCE_DETAIL[sourceKind(w.camera)]}</span>
-              <span class="small"><span class="dot"></span> {waitingText(w)}</span>
-            </div>
-          </div>
-          <div class="src-act">
-            {#if canRetry(w)}
-              <button class="sm" onclick={() => retry(w)}>Tentar de novo</button>
-            {/if}
-            <button class="sm ghost" title="Não volta mais sozinha" onclick={() => forgetSource(w)}>Esquecer</button>
-          </div>
-        </div>
-      {/each}
-      {#each s.scene_set.slots as id, i}
-        {#if id && !s.cameras.some((c) => c.id === id) && !waiting.some((w) => w.camera === id)}
-          <div class="src off">
+      <div class="sources">
+        {#each s.cameras.map((c) => ({ c, slot: s.scene_set.slots.indexOf(c.id) })) as { c, slot } (c.id)}
+          <div class="src" role="group" aria-label={c.name} oncontextmenu={(e) => openMenu(e, sourceOptions(c.id))}>
             <div class="top">
-              <span class="feed empty"><Icon name="camera" size={22} /></span>
+              <span class="feed"><CameraFeed id={c.id} live={live.perf.live_thumbnails} cover /></span>
               <div class="info">
-                <b>{slotLabel(i)}</b>
-                <span class="muted small">desconectada</span>
-                <span class="small"><span class="dot"></span> —</span>
+                <b>{c.name}</b>
+                <span class="muted small">{SOURCE_DETAIL[sourceKind(c.id)]}{#if browsers.byCamera(c.id)} · {shortUrl(browsers.byCamera(c.id)!.state?.url || browsers.byCamera(c.id)!.url)}{/if}</span>
+                <span class="small"><span class="dot ok"></span> conectada</span>
               </div>
             </div>
-            <span class="muted small">Volta sozinha quando reconectar</span>
+            {#if canTurnOff(c.id)}
+              <div class="src-act">
+                {#if browserIdOf(c.id)}
+                  <button class="sm" onclick={() => (pageOpen = browserIdOf(c.id))}><Icon name="globe" size={13} /> Mexer na página</button>
+                {/if}
+                <button class="sm ghost" title="Desliga a fonte (ela não volta sozinha ao abrir o Lumen)" onclick={() => turnOff(c.id)}>Desligar</button>
+              </div>
+            {/if}
+            <Select value={slot >= 0 ? String(slot) : ""} label="Vaga da câmera"
+              onchange={(v) => {
+                if (slot >= 0) send({ type: "set_camera_slot", slot, camera: null });
+                if (v !== "") send({ type: "set_camera_slot", slot: Number(v), camera: c.id });
+              }}
+              options={[{ value: "", label: "Sem vaga" }, ...s.scene_set.slots.map((_, i) => ({ value: String(i), label: slotLabel(i) }))]} />
+            {@render sourceBar(c.id)}
+            {#if !inNet && (sourceKind(c.id) === "window" || sourceKind(c.id) === "screen")}<SourceSound id={c.id} screen={sourceKind(c.id) === "screen"} />{/if}
+            <span class="muted small">{inScenes(c.id) ? usedIn(usesCam(c.id)) : "Em nenhuma cena: escolha uma vaga ou ponha numa cena (Editar cena › Adicionar)"}</span>
           </div>
-        {/if}
-      {/each}
+        {/each}
+        <div class="src">
+          <div class="top">
+            <span class="feed proj"><SceneRender scene={s.scene_set.scenes.find((x) => x.template === "projecao") ?? null} /></span>
+            <div class="info">
+              <b>Projeção</b>
+              <span class="muted small">Saída do Lumen (interna)</span>
+              <span class="small"><span class="dot ok"></span> 0 ms</span>
+            </div>
+          </div>
+          {#each [mediaChannel(false), mediaChannel(true)] as m (m?.id)}
+            {#if m}<SoundBar level={m.level} status={m.status} name={m.name} />{/if}
+          {/each}
+          <span class="muted small">{usedIn(usesProjection)}</span>
+        </div>
+        {#each waiting as w (w.device)}
+          <div class="src off" role="group" aria-label={w.name} oncontextmenu={(e) => openMenu(e, waitingOptions(w))}>
+            <div class="top">
+              <span class="feed empty"><Icon name={w.device.startsWith("web:") ? "globe" : w.device.startsWith("tela:") || w.device.startsWith("janela:") ? "monitor" : "camera"} size={22} /></span>
+              <div class="info">
+                <b>{w.name}</b>
+                <span class="muted small">{SOURCE_DETAIL[sourceKind(w.camera)]}</span>
+                <span class="small"><span class="dot"></span> {waitingText(w)}</span>
+              </div>
+            </div>
+            <div class="src-act">
+              {#if canRetry(w)}
+                <button class="sm" onclick={() => retry(w)}>Tentar de novo</button>
+              {/if}
+              <button class="sm ghost" title="Não volta mais sozinha" onclick={() => forgetSource(w)}>Esquecer</button>
+            </div>
+          </div>
+        {/each}
+        {#each s.scene_set.slots as id, i}
+          {#if id && !s.cameras.some((c) => c.id === id) && !waiting.some((w) => w.camera === id)}
+            <div class="src off">
+              <div class="top">
+                <span class="feed empty"><Icon name="camera" size={22} /></span>
+                <div class="info">
+                  <b>{slotLabel(i)}</b>
+                  <span class="muted small">desconectada</span>
+                  <span class="small"><span class="dot"></span> —</span>
+                </div>
+              </div>
+              <span class="muted small">Volta sozinha quando reconectar</span>
+            </div>
+          {/if}
+        {/each}
+      </div>
+    </section>
+    <section class="panel pn-sound">
+      <div class="pn-head"><span class="label">Som</span></div>
+      <SceneMixer />
+    </section>
     </div>
-    <div class="row-head"><span class="label">Mixer de áudio</span></div>
-    <AudioMixer onopen={(id) => (pageOpen = id)} />
     {/if}
   {:else if s}
     <p class="muted">Nenhum telão de apresentação. Crie um em Telas e saídas.</p>
@@ -432,6 +481,7 @@
 
 <style>
   .view { height: 100%; box-sizing: border-box; padding: 22px 40px 28px; display: flex; flex-direction: column; gap: 14px; }
+  .view { container-type: inline-size; }
   .view > * { flex-shrink: 0; }
   .head { display: flex; align-items: center; gap: 22px; flex-wrap: wrap; }
   h1 { margin: 0 18px 0 0; font-size: 28px; font-weight: 800; }
@@ -449,7 +499,9 @@
   .banner { display: flex; align-items: center; gap: 12px; padding: 12px 16px; border-radius: 12px; font-size: 13px;
     background: color-mix(in srgb, var(--pr) 14%, transparent); }
   .grow { flex: 1; }
-  .bus { display: grid; grid-template-columns: minmax(0, 1fr) 120px minmax(0, 1fr); gap: 16px; align-items: center; margin-top: 4px; }
+  /* As telas não passam de uns 30% da altura: os painéis de baixo ficam à vista. */
+  .bus { display: grid; grid-template-columns: minmax(0, 1fr) 120px minmax(0, 1fr); gap: 16px; align-items: center; margin-top: 4px;
+    width: 100%; max-width: calc(107vh + 152px); align-self: center; }
   .col { display: flex; flex-direction: column; gap: 10px; min-width: 0; }
   .cap { font-size: 13px; color: var(--mu); }
   .lbl { font-size: 12px; font-weight: 800; letter-spacing: 0.12em; text-transform: uppercase; margin-right: 10px; }
@@ -473,11 +525,26 @@
   .tbar input::-webkit-slider-thumb { -webkit-appearance: none; width: 20px; height: 20px; border-radius: 50%; background: #fff;
     box-shadow: 0 1px 4px rgba(0, 0, 0, 0.35); }
   .tbar input:focus-visible { outline: 2px solid var(--pr); outline-offset: 2px; border-radius: 11px; }
-  .row-head { display: flex; align-items: center; gap: 16px; margin-top: 10px; }
   .label { font-size: 12px; font-weight: 800; letter-spacing: 0.14em; color: var(--mu); text-transform: uppercase; }
   .small { font-size: 12px; }
-  .scenes { display: grid; grid-auto-flow: column; grid-auto-columns: minmax(190px, 238px); gap: 14px; overflow-x: auto; padding: 3px 3px 8px; }
-  .card { display: flex; flex-direction: column; gap: 0; padding: 6px; border-radius: 12px; background: var(--s1); cursor: pointer;
+  /* Cenas, fontes e som lado a lado; em janela estreita, empilham. */
+  .desk { display: grid; grid-template-columns: minmax(0, 1.25fr) minmax(0, 1fr) minmax(0, auto); gap: 14px; align-items: start; margin-top: 10px; }
+  .panel { display: flex; flex-direction: column; gap: 10px; min-width: 0; padding: 12px; border-radius: 14px; background: var(--s1); border: 1px solid var(--bd); }
+  .pn-head { display: flex; align-items: center; gap: 10px; min-height: 32px; }
+  .pn-head .muted { overflow: hidden; text-overflow: ellipsis; white-space: nowrap; }
+  .pn-sound { max-width: 380px; }
+  @container (max-width: 1040px) {
+    .desk { grid-template-columns: minmax(0, 1fr) minmax(0, auto); }
+    .pn-scenes { grid-column: 1 / -1; }
+    .pn-sound { max-width: 300px; }
+  }
+  @container (max-width: 640px) {
+    .desk { grid-template-columns: minmax(0, 1fr); }
+    .pn-sound { max-width: none; }
+  }
+  .card-sound { padding: 8px 4px 0; }
+  .scenes { display: grid; grid-template-columns: repeat(auto-fill, minmax(160px, 1fr)); gap: 10px; }
+  .card { display: flex; flex-direction: column; gap: 0; padding: 6px; border-radius: 12px; background: var(--s2); cursor: pointer; min-width: 0;
     border: 2px solid transparent; text-align: left; }
   .card.pv { border-color: var(--pr); }
   .card.air { border-color: var(--live); }
@@ -490,7 +557,7 @@
   .edit { position: absolute; right: 6px; top: 6px; width: 28px; height: 28px; padding: 0; display: grid; place-items: center;
     border-radius: 8px; background: rgba(0, 0, 0, 0.6); color: #fff; opacity: 0; }
   .card:hover .edit, .edit:focus-visible { opacity: 1; }
-  .nm { display: flex; justify-content: space-between; align-items: center; padding: 10px 6px 6px; font-size: 13px; font-weight: 600; }
+  .nm { display: flex; justify-content: space-between; align-items: center; padding: 6px 4px 2px; font-size: 13px; font-weight: 600; }
   .num { color: var(--dim); font-size: 12px; }
   .card.new { align-items: center; justify-content: center; gap: 8px; min-height: 150px; height: auto; color: var(--mu);
     border: 2px dashed var(--bd); background: transparent; flex-direction: row; }
@@ -512,11 +579,11 @@
   .pg h2 { margin: 0; flex: 1; font-size: 18px; }
   .pg-close { width: 36px; padding: 0; }
   .pg-body { flex: 1; min-height: 0; padding: 0 20px 20px; display: flex; flex-direction: column; }
-  .sources { display: grid; grid-template-columns: repeat(auto-fill, minmax(300px, 1fr)); gap: 14px; }
-  .src { display: flex; flex-direction: column; gap: 10px; padding: 8px 10px 12px 8px; border-radius: 12px; background: var(--s1); }
+  .sources { display: grid; grid-template-columns: repeat(auto-fill, minmax(240px, 1fr)); gap: 10px; }
+  .src { display: flex; flex-direction: column; gap: 10px; min-width: 0; padding: 8px 10px 12px 8px; border-radius: 12px; background: var(--s2); }
   .src.off { opacity: 0.7; }
   .top { display: flex; gap: 12px; }
-  .feed { display: block; width: 140px; flex: none; aspect-ratio: 16 / 9; border-radius: 6px; overflow: hidden; background: #000; }
+  .feed { display: block; width: 104px; flex: none; aspect-ratio: 16 / 9; border-radius: 6px; overflow: hidden; background: #000; }
   .feed.empty { display: grid; place-items: center; color: var(--dim); }
   .info { display: flex; flex-direction: column; gap: 4px; min-width: 0; }
   .info b { font-size: 14px; }

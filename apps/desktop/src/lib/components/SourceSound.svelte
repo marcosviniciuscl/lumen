@@ -36,11 +36,9 @@
     {#if ask}
       <Select value={mine.program ?? ""} label="De qual programa é o som" options={programs} onchange={(v) => live.patchGeneral(withSource(g, { ...mine, program: v || null }))} />
     {/if}
-    <span class="srs-now">{link ? `${link.program}: ${link.on ? "saindo nas caixas" : "só o técnico ouve agora"}` : screen && !mine.program ? "Escolha de qual programa é o som" : "O programa ainda não tocou nada"}</span>
   {/if}
 {/if}
 
 <style>
-  .srs-now { font-size: 12px; color: var(--mu); }
   .srs-on { align-self: flex-start; }
 </style>

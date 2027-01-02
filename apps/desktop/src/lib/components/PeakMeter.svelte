@@ -4,7 +4,7 @@
   import { untrack } from "svelte";
   import Meter from "./Meter.svelte";
 
-  let { level, label }: { level: number; label: string } = $props();
+  let { level, label, dim = false }: { level: number; label: string; dim?: boolean } = $props();
 
   const MARKS = [-6, -12, -24, -36, -48];
   const db = (l: number) => l * 60 - 60;
@@ -35,7 +35,7 @@
     title={over ? "O som chegou ao máximo e pode ter estourado. Clique para limpar." : "Pico do som, em dB (0 é o máximo)"}>{over ? "MÁX" : text}</button>
   <div class="pk-in">
     <div class="pk-bar">
-      <Meter tall {level} {label} />
+      <Meter tall {level} {label} {dim} />
       {#if peak > 0.005}<i class={{ hot: peak > 0.95 }} style:bottom={`calc(${peak * 100}% - 1px)`}></i>{/if}
     </div>
     <div class="pk-marks" aria-hidden="true">
