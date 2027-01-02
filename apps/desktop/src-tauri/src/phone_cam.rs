@@ -6,7 +6,7 @@ use std::io::{Read, Write};
 use std::process::{Child, Command, Stdio};
 use std::sync::atomic::{AtomicBool, Ordering::Relaxed};
 use std::sync::mpsc::{sync_channel, SyncSender, TrySendError};
-use std::sync::Arc;
+use std::sync::{Arc, OnceLock};
 use std::time::{Duration, Instant};
 
 use lumen_frames::Raw;
@@ -21,17 +21,36 @@ const PATIENCE: Duration = Duration::from_secs(5);
 /// Marca de "quadro novo" do H.264. Sem ela o ffmpeg só solta um quadro quando o seguinte chega.
 const NEXT_FRAME: [u8; 6] = [0, 0, 0, 1, 9, 0xF0];
 
+/// A placa NVIDIA decodifica? Perguntado uma vez: sem ela, o `-hwaccel cuda` derrubaria o ffmpeg.
+fn nvidia() -> bool {
+    static YES: OnceLock<bool> = OnceLock::new();
+    *YES.get_or_init(|| {
+        let yes = lumen_core::tools::command("ffmpeg")
+            .args(["-hide_banner", "-loglevel", "error", "-init_hw_device", "cuda", "-f", "lavfi", "-i", "nullsrc=s=64x64:d=0.1", "-f", "null", "-"])
+            .stdin(Stdio::null())
+            .output()
+            .is_ok_and(|o| o.status.success());
+        tracing::debug!(target: "lumen::camera", "placa NVIDIA para a câmera do celular: {}", if yes { "sim" } else { "não" });
+        yes
+    })
+}
+
 pub fn decoder() -> lumen_server::DecoderFn {
-    Arc::new(|camera, copies| Box::new(PhoneCam { feed: Arc::new(Feed::on(camera, copies, Preview::new(false))), run: None }))
+    Arc::new(|camera, copies| {
+        Box::new(PhoneCam { feed: Arc::new(Feed::on(camera, copies, Preview::new(false))), format: None, run: None })
+    })
 }
 
 struct PhoneCam {
     feed: Arc<Feed>,
+    format: Option<VideoFormat>,
     run: Option<Run>,
 }
 
 /// Um ffmpeg aberto.
 struct Run {
+    /// Decodifica na placa NVIDIA.
+    gpu: bool,
     child: Child,
     tx: SyncSender<Bytes>,
     /// Pulando até um quadro inteiro (o primeiro, ou depois de atrasar).
@@ -43,15 +62,16 @@ struct Run {
 
 impl VideoSink for PhoneCam {
     fn start(&mut self, f: VideoFormat) -> bool {
-        self.run = None;
-        match Run::open(f, self.feed.clone()) {
-            Ok(r) => self.run = Some(r),
-            Err(e) => tracing::warn!("câmera do celular: o ffmpeg não abriu: {e}"),
-        }
-        self.run.is_some()
+        self.format = Some(f);
+        self.open(nvidia())
     }
 
     fn push(&mut self, frame: Bytes) {
+        // A placa não deu conta deste vídeo: passa para o processador.
+        if self.run.as_ref().is_some_and(|r| r.gpu && r.ended.load(Relaxed) && !r.seen.load(Relaxed)) {
+            tracing::warn!("câmera do celular: a placa NVIDIA não abriu o vídeo, vai no processador");
+            self.open(false);
+        }
         if let Some(r) = &mut self.run {
             r.push(frame);
         }
@@ -59,13 +79,27 @@ impl VideoSink for PhoneCam {
 
     fn failed(&self) -> bool {
         self.run.as_ref().is_none_or(|r| {
-            r.ended.load(Relaxed) || (!r.seen.load(Relaxed) && r.since.is_some_and(|t| t.elapsed() > PATIENCE))
+            let quiet = !r.seen.load(Relaxed);
+            // O ffmpeg da placa que fechou sem imagem ainda vai ser trocado pelo do processador.
+            (r.ended.load(Relaxed) && !(r.gpu && quiet)) || (quiet && r.since.is_some_and(|t| t.elapsed() > PATIENCE))
         })
     }
 }
 
+impl PhoneCam {
+    fn open(&mut self, gpu: bool) -> bool {
+        self.run = None;
+        let Some(f) = self.format else { return false };
+        match Run::open(f, self.feed.clone(), gpu) {
+            Ok(r) => self.run = Some(r),
+            Err(e) => tracing::warn!("câmera do celular: o ffmpeg não abriu: {e}"),
+        }
+        self.run.is_some()
+    }
+}
+
 impl Run {
-    fn open(f: VideoFormat, feed: Arc<Feed>) -> std::io::Result<Self> {
+    fn open(f: VideoFormat, feed: Arc<Feed>, gpu: bool) -> std::io::Result<Self> {
         let (w, h) = if f.rotation % 180 == 90 { (f.height, f.width) } else { (f.width, f.height) };
         let turn = match f.rotation {
             90 => "transpose=1,",
@@ -74,9 +108,12 @@ impl Run {
             _ => "",
         };
         // As cores da câmera do Android: BT.601, de 0 a 255, diga o arquivo o que disser.
-        let filter = format!("{turn}scale=in_range=pc:in_color_matrix=bt601,format=bgr0");
+        // O que sai da placa é NV12, que converte devagar para BGR: passa antes por YUV420P.
+        let planar = if gpu { "format=nv12,format=yuv420p," } else { "" };
+        let filter = format!("{planar}{turn}scale=in_range=pc:in_color_matrix=bt601,format=bgr0");
         let mut cmd = Command::new(lumen_core::tools::program("ffmpeg"));
         cmd.args(["-hide_banner", "-loglevel", "error", "-fflags", "nobuffer", "-flags", "low_delay"])
+            .args(if gpu { &["-hwaccel", "cuda"][..] } else { &[] })
             // Sem threads por quadro: cada uma atrasa um quadro.
             .args(["-thread_type", "slice", "-probesize", "32", "-analyzeduration", "0", "-f", "h264", "-i", "pipe:0"])
             .args(["-an", "-vf", &filter, "-fps_mode", "passthrough", "-flush_packets", "1", "-f", "rawvideo", "pipe:1"])
@@ -115,7 +152,7 @@ impl Run {
             }
             e.store(true, Relaxed);
         })?;
-        Ok(Self { child, tx, skip: true, ended, seen, since: None })
+        Ok(Self { gpu, child, tx, skip: true, ended, seen, since: None })
     }
 
     fn push(&mut self, frame: Bytes) {
@@ -203,6 +240,31 @@ mod tests {
         }
     }
 
+    /// A placa que não abre o vídeo não derruba a câmera: o processador assume.
+    #[test]
+    fn a_gpu_that_gives_up_hands_over_to_the_processor() {
+        let Some(frames) = frames() else { return eprintln!("sem ffmpeg, pulando") };
+        let (tx, _rx) = watch::channel(Bytes::new());
+        let mut cam = PhoneCam {
+            feed: Arc::new(Feed::on("cel-placa", tx, Preview::new(false))),
+            format: Some(VideoFormat { width: 640, height: 360, rotation: 0 }),
+            run: None,
+        };
+        assert!(cam.open(true));
+        let r = cam.run.as_mut().unwrap();
+        // Como se a placa tivesse fechado o ffmpeg sem entregar imagem.
+        let _ = r.child.kill();
+        let t = Instant::now();
+        while !r.ended.load(Relaxed) {
+            assert!(t.elapsed() < Duration::from_secs(5));
+            std::thread::sleep(Duration::from_millis(5));
+        }
+        r.seen.store(false, Relaxed);
+        assert!(!cam.failed(), "ainda vai tentar no processador");
+        cam.push(frames[0].clone());
+        assert!(!cam.run.as_ref().unwrap().gpu && !cam.failed());
+    }
+
     #[test]
     fn garbage_is_reported_as_failed() {
         let (tx, _rx) = watch::channel(Bytes::new());
@@ -212,7 +274,8 @@ mod tests {
         }
         let t = Instant::now();
         while !cam.failed() {
-            assert!(t.elapsed() < Duration::from_secs(8));
+            // A placa e depois o processador: até duas esperas.
+            assert!(t.elapsed() < Duration::from_secs(14));
             cam.push(Bytes::from_static(&[0, 0, 0, 1, 0x65, 1, 2, 3]));
             std::thread::sleep(Duration::from_millis(33));
         }

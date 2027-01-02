@@ -7,7 +7,8 @@ Leia antes o `AGENTS.md` (regras, estrutura, comandos).
 ## Câmera do celular: cabo USB e o que vem depois (02/01/2027)
 
 Pedido do usuário, nesta ordem: 1) cabo USB (feito, app 0.9.19); 2) qualidade **Auto** (padrão, muda
-sozinha) e avisos de rede (feito; falta ver no celular com Wi-Fi fraco); 3) flash, zoom, foco e brilho travados (feito; falta ver no celular); 4) decodificar na placa NVIDIA;
+sozinha) e avisos de rede (feito; falta ver no celular com Wi-Fi fraco); 3) flash, zoom, foco e brilho travados (feito; falta ver no celular); 4) decodificar na placa NVIDIA (feito; medido com 1080p: cerca de um terço menos processador, porque
+a conversão de cores continua nele);
 5) SRT (`srtdroid`, download aprovado); 6) WebRTC (`webrtc-sdk` e `str0m`, aprovados). Nas
 configurações só SRT e WebRTC ("Atual" não aparece como opção); pelo cabo vai o canal direto.
 

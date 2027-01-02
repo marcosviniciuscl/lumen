@@ -184,6 +184,8 @@ navegador, sem instalar nada:
   app continua pelo Wi-Fi.
 - **Na tela da câmera:** à direita ficam o **flash** (aceso enquanto transmite), o **zoom** e o
   **cadeado**, que trava foco, brilho e cor no que está no meio da imagem, para ela não "piscar".
+- **Placa NVIDIA:** se o computador tiver uma, é ela que decodifica a câmera do celular; se não der,
+  o processador assume sozinho.
 - **Qualidade da câmera:** **Auto** (padrão) muda a taxa sozinha conforme a rede, sem piscar. Leve,
   Normal e Alta ficam fixas; com a rede fraca, o app avisa e oferece a Auto.
 - **Câmera ao vivo:** no app, ícone de câmera. O celular transmite o vídeo (H.264) pelo Wi-Fi
