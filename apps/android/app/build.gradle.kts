@@ -26,7 +26,7 @@ android {
         minSdk = 26
         targetSdk = 34
         versionCode = autoVersionCode
-        versionName = "0.9.19"
+        versionName = "0.9.20"
     }
 
     signingConfigs {
@@ -85,6 +85,7 @@ dependencies {
     implementation("androidx.camera:camera-lifecycle:$camerax")
     implementation("androidx.camera:camera-view:$camerax")
     implementation("io.github.thibaultbee.srtdroid:srtdroid-core:1.9.0")
+    implementation("io.github.webrtc-sdk:android:144.7559.15")
     implementation("org.jetbrains.kotlinx:kotlinx-serialization-json:1.7.1")
     implementation("org.jetbrains.kotlinx:kotlinx-coroutines-android:1.8.1")
 

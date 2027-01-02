@@ -10,7 +10,7 @@ use std::sync::{Arc, Mutex, OnceLock};
 use std::time::{Duration, Instant};
 
 use lumen_frames::Raw;
-use lumen_server::{Bytes, SrtOffer, VideoFormat, VideoSink};
+use lumen_server::{Bytes, SrtOffer, VideoCodec, VideoFormat, VideoSink};
 
 use crate::raw::{Feed, Preview};
 
@@ -54,6 +54,7 @@ struct Run {
     child: Arc<Mutex<Child>>,
     /// Os quadros que chegam pelo WebSocket. Por SRT o ffmpeg recebe direto, e não há.
     tx: Option<SyncSender<Bytes>>,
+    codec: VideoCodec,
     /// Pulando até um quadro inteiro (o primeiro, ou depois de atrasar).
     skip: bool,
     /// Desligado de propósito: não abre de novo.
@@ -66,7 +67,8 @@ struct Run {
 impl VideoSink for PhoneCam {
     fn start(&mut self, f: VideoFormat) -> bool {
         self.format = Some(f);
-        self.open(nvidia(), None)
+        // A placa só com H.264: o VP8 é pouco usado e vai no processador.
+        self.open(f.codec == VideoCodec::H264 && nvidia(), None)
     }
 
     fn listen(&mut self, f: VideoFormat) -> Option<SrtOffer> {
@@ -119,14 +121,17 @@ fn ffmpeg(f: VideoFormat, input: &str, gpu: bool) -> Command {
         _ => "",
     };
     // As cores da câmera do Android: BT.601, de 0 a 255, diga o arquivo o que disser.
+    // O tamanho é fixado: o WebRTC encolhe a imagem sozinho quando a rede piora.
     // O que sai da placa é NV12, que converte devagar para BGR: passa antes por YUV420P.
     let planar = if gpu { "format=nv12,format=yuv420p," } else { "" };
-    let filter = format!("{planar}{turn}scale=in_range=pc:in_color_matrix=bt601,format=bgr0");
+    let (w, h) = upright(f);
+    let filter = format!("{planar}{turn}scale={w}:{h}:in_range=pc:in_color_matrix=bt601,format=bgr0");
     let mut cmd = lumen_core::tools::command("ffmpeg");
     cmd.args(["-hide_banner", "-loglevel", "error", "-fflags", "nobuffer", "-flags", "low_delay"])
         .args(if gpu { &["-hwaccel", "cuda"][..] } else { &[] })
         // Sem threads por quadro: cada uma atrasa um quadro.
-        .args(["-thread_type", "slice", "-probesize", "32", "-analyzeduration", "0", "-f", "h264", "-i", input])
+        .args(["-thread_type", "slice", "-probesize", "32", "-analyzeduration", "0"])
+        .args(["-f", if f.codec == VideoCodec::Vp8 { "ivf" } else { "h264" }, "-i", input])
         .args(["-an", "-vf", &filter, "-fps_mode", "passthrough", "-flush_packets", "1", "-f", "rawvideo", "pipe:1"])
         .stdin(Stdio::piped())
         .stdout(Stdio::piped())
@@ -136,7 +141,7 @@ fn ffmpeg(f: VideoFormat, input: &str, gpu: bool) -> Command {
 
 impl Run {
     fn open(f: VideoFormat, feed: Arc<Feed>, mut gpu: bool, srt: Option<&SrtOffer>) -> std::io::Result<Self> {
-        let (w, h) = if f.rotation % 180 == 90 { (f.height, f.width) } else { (f.width, f.height) };
+        let (w, h) = upright(f);
         // Por SRT o próprio ffmpeg escuta, e o que demorar mais de 120 ms é largado.
         let input = match srt {
             Some(o) => format!("srt://0.0.0.0:{}?mode=listener&latency=120000&passphrase={}", o.port, o.key),
@@ -151,9 +156,18 @@ impl Run {
             Some(_) => None,
             None => {
                 let (tx, rx) = sync_channel::<Bytes>(QUEUE);
+                let codec = f.codec;
                 std::thread::Builder::new().name("camera-entra".into()).spawn(move || {
-                    for b in rx {
-                        if to.write_all(&b).and_then(|_| to.write_all(&NEXT_FRAME)).and_then(|_| to.flush()).is_err() {
+                    if codec == VideoCodec::Vp8 && to.write_all(&ivf_header(w, h)).is_err() {
+                        return;
+                    }
+                    for (n, b) in rx.into_iter().enumerate() {
+                        // O VP8 solto não diz onde o quadro acaba: vai em IVF, com o tamanho antes.
+                        let sent = match codec {
+                            VideoCodec::H264 => to.write_all(&b).and_then(|_| to.write_all(&NEXT_FRAME)),
+                            VideoCodec::Vp8 => to.write_all(&ivf_frame(b.len(), n as u64)).and_then(|_| to.write_all(&b)),
+                        };
+                        if sent.and_then(|_| to.flush()).is_err() {
                             return;
                         }
                     }
@@ -198,12 +212,17 @@ impl Run {
             }
             e.store(true, Relaxed);
         })?;
-        Ok(Self { gpu, child, tx, skip: true, stop, ended, seen, since: None })
+        Ok(Self { gpu, child, tx, codec: f.codec, skip: true, stop, ended, seen, since: None })
     }
 
     fn push(&mut self, frame: Bytes) {
         let Some(tx) = &self.tx else { return };
-        if self.skip && !whole(&frame) {
+        // No VP8, o primeiro bit diz se o quadro abre sozinho.
+        let opens = match self.codec {
+            VideoCodec::H264 => whole(&frame),
+            VideoCodec::Vp8 => frame.first().is_some_and(|b| b & 1 == 0),
+        };
+        if self.skip && !opens {
             return;
         }
         self.since.get_or_insert_with(Instant::now);
@@ -219,6 +238,30 @@ impl Drop for Run {
             let _ = child.wait();
         }
     }
+}
+
+/// O tamanho da imagem já girada.
+fn upright(f: VideoFormat) -> (u32, u32) {
+    if f.rotation % 180 == 90 { (f.height, f.width) } else { (f.width, f.height) }
+}
+
+fn ivf_header(w: u32, h: u32) -> [u8; 32] {
+    let mut b = [0; 32];
+    b[..4].copy_from_slice(b"DKIF");
+    b[6] = 32;
+    b[8..12].copy_from_slice(b"VP80");
+    b[12..14].copy_from_slice(&(w as u16).to_le_bytes());
+    b[14..16].copy_from_slice(&(h as u16).to_le_bytes());
+    b[16] = 30;
+    b[20] = 1;
+    b
+}
+
+fn ivf_frame(len: usize, n: u64) -> [u8; 12] {
+    let mut b = [0; 12];
+    b[..4].copy_from_slice(&(len as u32).to_le_bytes());
+    b[4..].copy_from_slice(&n.to_le_bytes());
+    b
 }
 
 /// O quadro abre sozinho, sem os de antes (tem uma parte do tipo 5, IDR)?
@@ -255,7 +298,7 @@ mod tests {
         let (tx, rx) = watch::channel(Bytes::new());
         let mut cam = decoder()("cel-teste", tx);
         // Girado 90° no sentido horário: o vermelho de cima vai para a direita.
-        assert!(cam.start(VideoFormat { width: 640, height: 360, rotation: 90, srt: false }));
+        assert!(cam.start(VideoFormat { width: 640, height: 360, rotation: 90, srt: false, codec: VideoCodec::H264 }));
         let mut r = crate::raw::open("cel-teste").unwrap();
         let (mut got, mut late, mut last) = (0, Duration::ZERO, None);
         for (i, f) in frames.iter().enumerate() {
@@ -297,7 +340,7 @@ mod tests {
         let (tx, _rx) = watch::channel(Bytes::new());
         let mut cam = PhoneCam {
             feed: Arc::new(Feed::on("cel-placa", tx, Preview::new(false))),
-            format: Some(VideoFormat { width: 640, height: 360, rotation: 0, srt: false }),
+            format: Some(VideoFormat { width: 640, height: 360, rotation: 0, srt: false, codec: VideoCodec::H264 }),
             run: None,
         };
         assert!(cam.open(true, None));
@@ -324,7 +367,7 @@ mod tests {
         std::fs::write(&video, frames.concat()).unwrap();
         let (tx, _rx) = watch::channel(Bytes::new());
         let mut cam = decoder()("cel-srt", tx);
-        let offer = cam.listen(VideoFormat { width: 640, height: 360, rotation: 0, srt: true }).unwrap();
+        let offer = cam.listen(VideoFormat { width: 640, height: 360, rotation: 0, srt: true, codec: VideoCodec::H264 }).unwrap();
         let mut r = crate::raw::open("cel-srt").unwrap();
         let url = format!("srt://127.0.0.1:{}?mode=caller&latency=120000&pkt_size=1316&passphrase={}", offer.port, offer.key);
         for turn in 0..2 {
@@ -347,11 +390,41 @@ mod tests {
         assert!(!cam.failed());
     }
 
+    /// VP8 (o WebRTC usa nos celulares sem H.264), encolhido no caminho: sai no tamanho pedido.
+    #[test]
+    fn vp8_from_webrtc_comes_out_at_the_asked_size() {
+        let out = Command::new("ffmpeg")
+            .args(["-hide_banner", "-loglevel", "error", "-f", "lavfi", "-i", "color=red:s=320x180:r=30", "-t", "2"])
+            .args(["-c:v", "libvpx", "-deadline", "realtime", "-g", "30", "-f", "ivf", "pipe:1"])
+            .output();
+        let Some(out) = out.ok().filter(|o| o.status.success()).map(|o| o.stdout) else { return eprintln!("sem VP8, pulando") };
+        let (mut frames, mut at) = (vec![], 32);
+        while at + 12 <= out.len() {
+            let n = u32::from_le_bytes(out[at..at + 4].try_into().unwrap()) as usize;
+            frames.push(Bytes::copy_from_slice(&out[at + 12..at + 12 + n]));
+            at += 12 + n;
+        }
+        let (tx, _rx) = watch::channel(Bytes::new());
+        let mut cam = decoder()("cel-vp8", tx);
+        assert!(cam.start(VideoFormat { width: 640, height: 360, rotation: 0, srt: false, codec: VideoCodec::Vp8 }));
+        let mut r = crate::raw::open("cel-vp8").unwrap();
+        let mut got = 0;
+        for f in frames {
+            cam.push(f);
+            std::thread::sleep(Duration::from_millis(33));
+            if let Some(Frame::Raw(f)) = r.poll() {
+                assert_eq!((f.w, f.h), (640, 360));
+                got += 1;
+            }
+        }
+        assert!(!cam.failed() && got > 20, "{got} quadros");
+    }
+
     #[test]
     fn garbage_is_reported_as_failed() {
         let (tx, _rx) = watch::channel(Bytes::new());
         let mut cam = decoder()("cel-lixo", tx);
-        if !cam.start(VideoFormat { width: 640, height: 360, rotation: 0, srt: false }) {
+        if !cam.start(VideoFormat { width: 640, height: 360, rotation: 0, srt: false, codec: VideoCodec::H264 }) {
             return eprintln!("sem ffmpeg, pulando");
         }
         let t = Instant::now();

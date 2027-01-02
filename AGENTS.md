@@ -231,6 +231,11 @@ scripts/versao.sh       Muda a versão em todos os arquivos (`correcao`, `novida
   Lumen anuncia `"srt":true`, o app manda o formato com `"srt":true` e recebe porta e senha; o ffmpeg
   escuta (`phone_cam.rs`, `listen`) e reabre quando o celular cai. O app põe a marca de "quadro novo"
   em cada quadro. Sem porta, sem ligação ou pelo cabo, os quadros vão pelo WebSocket.
+- **Câmera por WebRTC:** a outra escolha (`remote.camera_link`). O Lumen só anuncia o caminho
+  escolhido (`"srt"` ou `"webrtc"`), e o app obedece. A oferta e a resposta vão pelo WebSocket;
+  `lumen-server/src/rtc.rs` (str0m) junta os quadros (H.264, ou VP8 em IVF) e os entrega ao mesmo
+  ffmpeg, com o tamanho fixado. Criptografia do sistema: OpenSSL no Linux, wincrypto no Windows
+  (o `rust-crypto` do str0m arrastaria o aws-lc, compilado em C).
 - `present.rs`: apresentações (PowerPoint/PDF) guardadas na mídia (tabela `presentations`, imagens em
   `<mídia>/apresentacoes/<uuid>/`). `convert` chama LibreOffice e poppler; usado pelo app e pelo
   servidor. `ShowPresentation` projeta (item com `source` `"presentation:<id>"`, reaproveitado).

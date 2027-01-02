@@ -1,5 +1,6 @@
 <script lang="ts">
   // Controle remoto (prancha 13c): o que os celulares e tablets podem fazer.
+  import Seg from "./Seg.svelte";
   import { onMount } from "svelte";
   import { api, type AndroidApp, type Pairing, type PairedDevice, type Role, type ServerInfo } from "../../api";
   import { live } from "../../live.svelte";
@@ -96,6 +97,16 @@
       </Row>
       <Row label="Função padrão para novos aparelhos" changed={ch("default_role")}>
         <Select value={r.default_role} onchange={(v) => (r.default_role = v)} options={ROLES.map((x) => ({ value: x.id, label: x.label }))} />
+      </Row>
+    </Card>
+
+    <Card title="Câmera do celular">
+      <Row label="Transmissão da câmera" changed={ch("camera_link")}
+        hint={r.camera_link === "srt"
+          ? "SRT: aguenta melhor Wi-Fi ruim. Pelo cabo USB a imagem vai direto."
+          : "WebRTC: menos atraso, e baixa a qualidade sozinho. Pelo cabo USB a imagem vai direto."}>
+        <Seg value={r.camera_link} onchange={(v) => (r.camera_link = v as "srt" | "webrtc")}
+          options={[{ value: "srt", label: "SRT" }, { value: "webrtc", label: "WebRTC" }]} />
       </Row>
     </Card>
 

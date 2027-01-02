@@ -25,3 +25,11 @@ tempfile = "3"
 [dev-dependencies]
 tokio-tungstenite = "0.26"
 tempfile = "3"
+
+# WebRTC da câmera do celular. A criptografia é a do sistema em cada um: o OpenSSL no Linux e a do
+# próprio Windows, sem compilar outra biblioteca em C.
+[target.'cfg(not(windows))'.dependencies]
+str0m = { version = "0.26", default-features = false, features = ["openssl"] }
+
+[target.'cfg(windows)'.dependencies]
+str0m = { version = "0.26", default-features = false, features = ["wincrypto"] }

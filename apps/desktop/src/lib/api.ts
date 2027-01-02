@@ -126,6 +126,8 @@ export type RemoteSettings = {
   /** 0 = sempre. */
   keep_days: number;
   default_role: Role;
+  /** Como a câmera do celular vai pelo Wi-Fi. */
+  camera_link: "srt" | "webrtc";
 };
 export type NetworkSettings = { port: number; mdns: boolean; interface: string | null };
 export type BackupSettings = { auto: boolean; dir: string | null; keep: number; include_media: boolean };

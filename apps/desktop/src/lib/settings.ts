@@ -68,6 +68,7 @@ export const DEFAULT_REMOTE: RemoteSettings = {
   project_without_approval: true,
   keep_days: 30,
   default_role: "operator",
+  camera_link: "srt",
 };
 export const DEFAULT_NETWORK: NetworkSettings = { port: 7070, mdns: true, interface: null };
 export const DEFAULT_BACKUP: BackupSettings = { auto: false, dir: null, keep: 10, include_media: false };

@@ -41,6 +41,7 @@ use std::net::IpAddr;
 pub use bytes::Bytes;
 use futures_util::{SinkExt, StreamExt};
 use lumen_core::pairing::Role;
+use lumen_core::settings::CameraLink;
 use lumen_core::{
     media, stage, Camera, Command, Engine, GeneralSettings, LiveState, MediaItem, MediaKind, OutputConfig, Pairing,
     PerfSettings,
@@ -58,6 +59,7 @@ pub use tokio::sync::watch;
 
 mod keep;
 mod quiz;
+mod rtc;
 mod usb;
 pub use usb::PHONE_PORT as USB_PHONE_PORT;
 
@@ -235,6 +237,31 @@ pub struct VideoFormat {
     /// O celular quer mandar por SRT.
     #[serde(default)]
     pub srt: bool,
+    /// Em que os quadros vêm comprimidos (só o WebRTC usa VP8).
+    #[serde(skip)]
+    pub codec: VideoCodec,
+}
+
+#[derive(Clone, Copy, Debug, Default, PartialEq, Eq)]
+pub enum VideoCodec {
+    #[default]
+    H264,
+    Vp8,
+}
+
+/// O pedido de ligação WebRTC do celular: a oferta dele, o endereço em que ele acha este computador e
+/// o tamanho (em pé) da imagem que vai mandar.
+#[derive(Deserialize)]
+struct Offer {
+    webrtc: OfferBody,
+}
+
+#[derive(Deserialize)]
+struct OfferBody {
+    offer: String,
+    host: std::net::IpAddr,
+    width: u32,
+    height: u32,
 }
 
 impl VideoFormat {
@@ -1323,19 +1350,42 @@ async fn publish(mut socket: WebSocket, st: AppState, id: String, name: String, 
     st.cameras_changed();
     // O app começa em JPEG e passa a H.264 quando o computador diz que abre (o Lumen antigo não diz
     // nada). Não abriu: volta ao JPEG.
-    const YES: &str = r#"{"h264":true,"srt":true}"#;
     const NO: &str = r#"{"h264":false}"#;
     let mut video: Option<Box<dyn VideoSink>> = None;
-    if st.decoder.is_some() && socket.send(Message::Text(YES.into())).await.is_err() {
+    // O app começa em JPEG e passa ao vídeo comprimido quando o computador diz que abre, e por onde.
+    let offers = |st: &AppState| {
+        let link = st.general().remote.camera_link;
+        serde_json::json!({ "h264": true, "srt": link == CameraLink::Srt, "webrtc": link == CameraLink::Webrtc }).to_string()
+    };
+    let mut offered = offers(&st);
+    if st.decoder.is_some() && socket.send(Message::Text(offered.clone().into())).await.is_err() {
         return;
     }
+    let mut webrtc: Option<rtc::Link> = None;
+    let mut size = (0, 0);
+    let mut codec = None;
     let mut settings = st.settings.clone();
     let mut check = tokio::time::interval(std::time::Duration::from_secs(5));
     loop {
         tokio::select! {
+            got = async { match &mut webrtc { Some(l) => l.frames.recv().await, None => std::future::pending().await } } => {
+                let (Some((c, b)), Some(open)) = (got, &st.decoder) else {
+                    webrtc = None;
+                    continue;
+                };
+                let sink = video.get_or_insert_with(|| open(&id, frames.clone()));
+                if codec != Some(c) {
+                    codec = Some(c);
+                    if !sink.start(VideoFormat { width: size.0, height: size.1, rotation: 0, srt: false, codec: c }) {
+                        (video, webrtc) = (None, None);
+                        continue;
+                    }
+                }
+                sink.push(b);
+            }
             msg = socket.recv() => match msg {
                 Some(Ok(Message::Binary(b))) if b.starts_with(&[0xFF, 0xD8]) => {
-                    video = None;
+                    (video, webrtc) = (None, None);
                     frames.send_replace(b);
                 }
                 Some(Ok(Message::Binary(b))) => {
@@ -1348,8 +1398,21 @@ async fn publish(mut socket: WebSocket, st: AppState, id: String, name: String, 
                     }
                 }
                 Some(Ok(Message::Text(t))) => {
+                    if let Ok(Offer { webrtc: o }) = serde_json::from_str::<Offer>(&t) {
+                        let format = VideoFormat { width: o.width, height: o.height, rotation: 0, srt: false, codec: VideoCodec::H264 };
+                        (video, webrtc, codec) = (None, None, None);
+                        size = (o.width, o.height);
+                        let answer = (st.decoder.is_some() && format.valid()).then(|| rtc::accept(&o.offer, o.host)).flatten().map(|(link, answer)| {
+                            webrtc = Some(link);
+                            answer
+                        });
+                        let reply = serde_json::json!({ "answer": answer }).to_string();
+                        if socket.send(Message::Text(reply.into())).await.is_err() { break; }
+                        continue;
+                    }
                     let Some(f) = serde_json::from_str::<VideoFormat>(&t).ok().filter(VideoFormat::valid) else { continue };
                     let Some(open) = &st.decoder else { continue };
+                    webrtc = None;
                     let sink = video.get_or_insert_with(|| open(&id, frames.clone()));
                     let answer = if f.srt {
                         // Sem porta: o celular segue por este WebSocket (e manda o formato de novo).
@@ -1372,6 +1435,12 @@ async fn publish(mut socket: WebSocket, st: AppState, id: String, name: String, 
                 if !st.authorized(token.as_deref()) || !st.who(token.as_deref(), &st.general()).0.can_send_camera() {
                     let _ = socket.send(Message::Close(None)).await;
                     break;
+                }
+                // Mudou a escolha entre SRT e WebRTC: o celular troca na hora.
+                let now = offers(&st);
+                if st.decoder.is_some() && now != offered {
+                    offered = now;
+                    if socket.send(Message::Text(offered.clone().into())).await.is_err() { break; }
                 }
             }
         }
@@ -2346,7 +2415,7 @@ mod tests {
             t
         };
         let (mut cam, _) = connect_async(format!("ws://{}/camera/publish?token={token}&id=cel1&name=A", here(&server))).await.unwrap();
-        assert_eq!(cam.next().await.unwrap().unwrap(), TMsg::Text(r#"{"h264":true,"srt":true}"#.into()));
+        assert_eq!(cam.next().await.unwrap().unwrap(), TMsg::Text(r#"{"h264":true,"srt":true,"webrtc":false}"#.into()));
         cam.send(TMsg::Binary(vec![0, 0, 0, 1, 0x65].into())).await.unwrap(); // antes do formato: ignorado
         // Por SRT: a porta e a senha, ou nada, e o celular segue por aqui.
         cam.send(TMsg::Text(r#"{"width":1280,"height":720,"srt":true}"#.into())).await.unwrap();

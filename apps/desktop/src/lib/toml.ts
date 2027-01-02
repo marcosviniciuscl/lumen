@@ -25,6 +25,7 @@ const COMMENTS: Record<string, string> = {
   "text.text_background": "imagem da mídia atrás das músicas e textos; vazio = preto liso",
   "remote.keep_days": "0 = sempre",
   "remote.default_role": "admin | operator | musician | preacher | display | camera",
+  "remote.camera_link": "srt | webrtc (a câmera do celular pelo Wi-Fi)",
 };
 
 /** As configurações como seções do arquivo. */
@@ -197,7 +198,7 @@ export function apply(doc: Doc, g: GeneralSettings, p: PerfSettings, requirePin:
       interface: iface === undefined ? g.network.interface : iface === "auto" || iface === "" ? null : String(iface),
     },
     text: { ...text, preset: text.preset },
-    remote: { ...remote, default_role: remote.default_role as Role },
+    remote: { ...remote, default_role: remote.default_role as Role, camera_link: remote.camera_link as "srt" | "webrtc" },
     backup: {
       auto: (val("backup", "auto") as boolean) ?? g.backup.auto,
       dir: dir === undefined ? g.backup.dir : dir === "padrão" || dir === "" ? null : String(dir),

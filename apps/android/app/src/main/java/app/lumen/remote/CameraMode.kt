@@ -151,7 +151,7 @@ private fun CameraLive(client: LumenClient, locked: Boolean, onLeave: () -> Unit
     var back by rememberSaveable { mutableStateOf(true) }
     var quality by rememberSaveable { mutableStateOf(Quality.Auto) }
     val camId = remember { Saved.cameraId(ctx) }
-    val stream = remember { CameraStream(client, camId, Build.MODEL ?: "Celular") }
+    val stream = remember { CameraStream(ctx.applicationContext, client, camId, Build.MODEL ?: "Celular") }
     val status by stream.status.collectAsStateWithLifecycle()
     val fps by stream.fps.collectAsStateWithLifecycle()
     val cable by stream.cable.collectAsStateWithLifecycle()

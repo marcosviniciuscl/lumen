@@ -1,5 +1,10 @@
 package app.lumen.remote
 
+import kotlinx.serialization.json.putJsonObject
+import kotlinx.serialization.json.put
+import kotlinx.serialization.json.buildJsonObject
+import java.net.InetAddress
+import android.content.Context
 import android.graphics.Bitmap
 import android.graphics.Matrix
 import androidx.camera.core.ImageAnalysis
@@ -36,7 +41,12 @@ import java.util.concurrent.atomic.AtomicInteger
 /** Marca de "quadro novo" do H.264, a mesma que o Lumen põe nos quadros do WebSocket. */
 private val NEXT_FRAME = byteArrayOf(0, 0, 0, 1, 9, 0xF0.toByte())
 
-class CameraStream(private val client: LumenClient, private val id: String, private val name: String) : ImageAnalysis.Analyzer {
+class CameraStream(
+    private val context: Context,
+    private val client: LumenClient,
+    private val id: String,
+    private val name: String,
+) : ImageAnalysis.Analyzer {
     enum class Status { Connecting, Live, Offline, Denied }
     /** [Worst]: nem baixando mais a qualidade resolve. */
     enum class Weak { No, Yes, Worst }
@@ -75,6 +85,12 @@ class CameraStream(private val client: LumenClient, private val id: String, priv
     @Volatile private var asked = false
     /** O SRT não passou nesta rede (UDP bloqueado): segue pelo WebSocket. */
     @Volatile private var noSrt = false
+    /** O computador recebe por WebRTC (a outra escolha nas configurações dele). */
+    @Volatile private var rtcThere = false
+    @Volatile private var rtc: RtcLink? = null
+    private var rtcShape = ""
+    /** O WebRTC não passou nesta rede: segue pelo WebSocket. */
+    @Volatile private var noRtc = false
     /** Conexão nova: começa de novo com um quadro inteiro. */
     @Volatile private var restart = false
     private var encoder: CameraEncoder? = null
@@ -118,11 +134,27 @@ class CameraStream(private val client: LumenClient, private val id: String, priv
         val req = Request.Builder().url(client.cameraUrl(id, name, usb)).build()
         h264 = false
         srtThere = false
+        rtcThere = false
         dropSrt()
+        dropRtc()
         ws = client.httpClient.newWebSocket(req, object : WebSocketListener() {
             override fun onMessage(webSocket: WebSocket, text: String) {
                 val m = runCatching { LumenJson.parseToJsonElement(text).jsonObject }.getOrNull() ?: return
                 m["srt"]?.jsonPrimitive?.booleanOrNull?.let { srtThere = it }
+                m["webrtc"]?.jsonPrimitive?.booleanOrNull?.let { rtcThere = it }
+                if ("h264" in m) {
+                    // O computador trocou a escolha: começa de novo pelo caminho dele.
+                    noSrt = false
+                    noRtc = false
+                    dropSrt()
+                    dropRtc()
+                    restart = true
+                }
+                if ("answer" in m) {
+                    val sdp = m["answer"]?.jsonPrimitive?.contentOrNull
+                    if (sdp == null) noRtc = true
+                    if (webSocket === ws) if (sdp == null) dropRtc() else rtc?.answer(sdp)
+                }
                 m["h264"]?.jsonPrimitive?.booleanOrNull?.let { h264 = it }
                 if ("link" in m) offer(webSocket, m["link"] as? JsonObject)
             }
@@ -160,6 +192,60 @@ class CameraStream(private val client: LumenClient, private val id: String, priv
         asked = false
     }
 
+    private fun dropRtc() {
+        rtc?.close()
+        rtc = null
+    }
+
+    /** Por WebRTC quem cuida de ritmo, taxa e compressão é ele: só entrega os quadros. */
+    private fun rtcFrame(socket: WebSocket, img: ImageProxy) {
+        val turn = img.imageInfo.rotationDegrees
+        val (w, h) = if (turn % 180 == 90) (img.height and 1.inv()) to (img.width and 1.inv()) else (img.width and 1.inv()) to (img.height and 1.inv())
+        val shape = "${w}x$h"
+        // Em Auto o WebRTC escolhe, até o teto da Alta.
+        val max = if (quality == Quality.Auto) 6_000_000 else quality.bitrate
+        var link = rtc
+        if (link != null && link.givenUp) {
+            noRtc = true
+            dropRtc()
+            restart = true
+            return
+        }
+        if (link == null || rtcShape != shape) {
+            closeEncoder()
+            dropRtc()
+            rtcShape = shape
+            val host = runCatching { InetAddress.getByName(client.computer.address).hostAddress }.getOrNull() ?: client.computer.address
+            link = runCatching {
+                RtcLink(context, max, quality.fps, onOffer = { sdp ->
+                    val offer = buildJsonObject {
+                        putJsonObject("webrtc") {
+                            put("offer", sdp)
+                            put("host", host)
+                            put("width", w)
+                            put("height", h)
+                        }
+                    }
+                    socket.send(offer.toString())
+                }, onDown = { failed ->
+                    if (failed === rtc) {
+                        // Caiu depois de ligado: tenta de novo. Nunca ligou: a rede não deixa.
+                        if (!failed.wasConnected) noRtc = true
+                        scope.launch { if (failed === rtc) dropRtc() }
+                        restart = true
+                    }
+                })
+            }.getOrNull()
+            if (link == null) {
+                noRtc = true
+                return
+            }
+            rtc = link
+        }
+        link.limit(max, quality.fps)
+        link.send(img)
+    }
+
     private fun dropSrt() {
         srt?.close()
         srt = null
@@ -171,6 +257,7 @@ class CameraStream(private val client: LumenClient, private val id: String, priv
         if (from !== ws) return
         ws = null
         dropSrt()
+        dropRtc()
         if (closed) return
         _status.value = if (denied) Status.Denied else Status.Offline
         scope.launch {
@@ -184,6 +271,7 @@ class CameraStream(private val client: LumenClient, private val id: String, priv
         ws?.close(1000, null)
         ws = null
         dropSrt()
+        dropRtc()
         scope.cancel()
         synchronized(lock) { closeEncoder() }
     }
@@ -195,6 +283,15 @@ class CameraStream(private val client: LumenClient, private val id: String, priv
             synchronized(lock) {
                 if (closed) return
                 val chip = h264 && !noChip
+                if (rtcThere && !noRtc && !_cable.value) {
+                    rtcFrame(socket, img)
+                    return@synchronized
+                }
+                if (rtc != null) {
+                    // Passou ao cabo, ou o WebRTC não deu: recomeça pelo outro caminho.
+                    dropRtc()
+                    restart = true
+                }
                 val step = 1000L / (if (chip) rate else quality.jpegFps)
                 // Folga de 5 ms: a câmera não entrega os quadros em intervalos exatos.
                 if (now < due - 5) return
@@ -218,11 +315,17 @@ class CameraStream(private val client: LumenClient, private val id: String, priv
 
     /** Uma vez por segundo: os quadros por segundo e o quanto a rede aguentou. */
     private fun second(now: Long) {
-        val done = sent.getAndSet(0)
+        val link = rtc
+        link?.measure()
+        val done = link?.fps ?: sent.getAndSet(0)
         val lost = synchronized(lock) { skipped.also { skipped = 0 } }
         _fps.value = done
         windowStart = now
-        val bad = if (quality == Quality.Auto) auto.second(done, lost) else lost > 0 && lost * 5 >= done + lost
+        val bad = when {
+            link != null -> link.limited
+            quality == Quality.Auto -> auto.second(done, lost)
+            else -> lost > 0 && lost * 5 >= done + lost
+        }
         // Dois segundos ruins para avisar, e o aviso fica um pouco depois de melhorar.
         weakSeconds = if (bad) minOf(weakSeconds + 1, 6) else maxOf(weakSeconds - 1, 0)
         val worst = quality == Quality.Low || (quality == Quality.Auto && auto.atBottom)

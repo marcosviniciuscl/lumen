@@ -66,3 +66,8 @@ driver USB do fabricante do celular, que alguns aparelhos exigem.
 O ffmpeg do instalador precisa ter `libsrt` (o do BtbN tem; conferir). Na primeira transmissão o
 firewall do Windows deve perguntar se o ffmpeg pode receber pela rede: testar e, se preciso, criar a
 regra no instalador.
+
+## Câmera por WebRTC
+
+Compila para Windows (criptografia do próprio Windows), mas nunca rodou lá: testar a transmissão e o
+aviso do firewall para a porta UDP do Lumen.

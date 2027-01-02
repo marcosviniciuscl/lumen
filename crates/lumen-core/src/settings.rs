@@ -116,6 +116,18 @@ pub struct RemoteSettings {
     pub keep_days: u32,
     /// Função de quem parear daqui em diante (e dos que seguem o padrão).
     pub default_role: Role,
+    /// Como a câmera do celular vai pelo Wi-Fi (pelo cabo USB vai sempre direto).
+    pub camera_link: CameraLink,
+}
+
+#[derive(Debug, Clone, Copy, Default, PartialEq, Eq, Serialize, Deserialize)]
+#[serde(rename_all = "snake_case")]
+pub enum CameraLink {
+    /// Aguenta melhor rede ruim.
+    #[default]
+    Srt,
+    /// Menos atraso; baixa a qualidade sozinho.
+    Webrtc,
 }
 
 impl Default for RemoteSettings {
@@ -127,6 +139,7 @@ impl Default for RemoteSettings {
             project_without_approval: true,
             keep_days: 30,
             default_role: Role::Operator,
+            camera_link: CameraLink::Srt,
         }
     }
 }

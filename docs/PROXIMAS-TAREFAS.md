@@ -10,7 +10,7 @@ Pedido do usuário, nesta ordem: 1) cabo USB (feito, app 0.9.19); 2) qualidade *
 sozinha) e avisos de rede (feito; falta ver no celular com Wi-Fi fraco); 3) flash, zoom, foco e brilho travados (feito; falta ver no celular); 4) decodificar na placa NVIDIA (feito; medido com 1080p: cerca de um terço menos processador, porque
 a conversão de cores continua nele);
 5) SRT (`srtdroid` 1.9.0, a última que compila sem subir o Android Gradle Plugin; feito, falta testar
-no celular); 6) WebRTC (`webrtc-sdk` e `str0m`, aprovados). Nas
+no celular); 6) WebRTC (`webrtc-sdk` e `str0m`, aprovados; feito, falta testar no celular). Nas
 configurações só SRT e WebRTC ("Atual" não aparece como opção); pelo cabo vai o canal direto.
 
 Falta conferir no celular: cabo com "Depuração USB"; puxar e ligar o cabo transmitindo; a imagem pelo
