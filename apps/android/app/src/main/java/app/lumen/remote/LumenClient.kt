@@ -85,6 +85,9 @@ class LumenClient(
     val pairError: StateFlow<String?> = _pairError.asStateFlow()
     private val _errors = MutableStateFlow<String?>(null)
     val errors: StateFlow<String?> = _errors.asStateFlow()
+    /** Quantas vezes o computador recusou um pedido (para saber se recusou o de agora). */
+    private val _refusals = MutableStateFlow(0)
+    val refusals: StateFlow<Int> = _refusals.asStateFlow()
     /** Avisos do computador que não são erro (ex.: "Enviado. Vai ao ar quando o computador aprovar."). */
     private val _notices = MutableStateFlow<String?>(null)
     val notices: StateFlow<String?> = _notices.asStateFlow()
@@ -275,7 +278,10 @@ class LumenClient(
                 _pairError.value = null
             }
             "pair_failed" -> _pairError.value = msg["message"]?.jsonPrimitive?.content
-            "error" -> if (!_needsPin.value) _errors.value = msg["message"]?.jsonPrimitive?.content
+            "error" -> if (!_needsPin.value) {
+                _errors.value = msg["message"]?.jsonPrimitive?.content
+                _refusals.value += 1
+            }
         }
     }
 
@@ -377,7 +383,29 @@ class LumenClient(
         /** Arquivo da galeria: já traz nome, tamanho e duração. */
         file: PhoneMedia? = null,
         progress: (Float) -> Unit,
-    ): MediaItem = kotlinx.coroutines.withContext(Dispatchers.IO) {
+    ): MediaItem = LumenJson.decodeFromString<MediaItem>(sendFile(resolver, uri, "&background=$background", file, progress))
+
+    /**
+     * Foto ou música só para projetar agora, sem entrar na Mídia do computador. Devolve o nome da
+     * cópia; um Lumen antigo guarda como mídia comum e devolve a mídia.
+     */
+    suspend fun uploadTemporary(
+        resolver: android.content.ContentResolver,
+        file: PhoneMedia,
+        progress: (Float) -> Unit,
+    ): Pair<String?, MediaItem?> {
+        val text = sendFile(resolver, file.uri, "&temporary=true", file, progress)
+        val temp = LumenJson.parseToJsonElement(text).jsonObject["temporary"]?.jsonPrimitive?.content
+        return temp to if (temp == null) LumenJson.decodeFromString<MediaItem>(text) else null
+    }
+
+    private suspend fun sendFile(
+        resolver: android.content.ContentResolver,
+        uri: android.net.Uri,
+        extra: String,
+        file: PhoneMedia?,
+        progress: (Float) -> Unit,
+    ): String = kotlinx.coroutines.withContext(Dispatchers.IO) {
         var name = file?.name ?: "arquivo"
         var size = file?.size ?: -1L
         if (file == null) resolver.query(uri, null, null, null, null)?.use { c ->
@@ -394,7 +422,7 @@ class LumenClient(
             if (ext != null) name = "$name.$ext"
         }
         val body = fileBody(resolver, uri, size, progress)
-        val url = "${host.base}/upload?token=${enc(token ?: "")}&name=${enc(name)}&background=$background" +
+        val url = "${host.base}/upload?token=${enc(token ?: "")}&name=${enc(name)}$extra" +
             (file?.let { "&duration_ms=${it.durationMs}&width=${it.width}&height=${it.height}" } ?: "")
         val client = http.newBuilder().writeTimeout(0, TimeUnit.SECONDS).readTimeout(60, TimeUnit.SECONDS).build()
         val res = try {
@@ -408,7 +436,7 @@ class LumenClient(
                 val msg = runCatching { LumenJson.parseToJsonElement(text).jsonObject["error"]?.jsonPrimitive?.content }.getOrNull()
                 throw LumenException(msg ?: "O Lumen recusou o arquivo (${r.code})")
             }
-            LumenJson.decodeFromString<MediaItem>(text)
+            text
         }
     }
 

@@ -205,13 +205,16 @@ scripts/versao.sh       Muda a versão em todos os arquivos (`correcao`, `novida
   música com a posição, câmera, cenas, interativo, pilha) na chave `on_air` a cada mudança. O
   launcher reabre com `LUMEN_RECOVER=<hora da queda em ms>` e `Engine::recover` põe tudo de volta
   (vídeo e música do ponto em que estavam). A câmera volta quando reconectar (`camera_back`).
-- `remote.rs`: **vídeo que fica no celular** (`Command::ShowRemote`; pedido do usuário). O app o entrega
-  por HTTP (Ktor) e a libmpv o lê. No estado o `file` é `celular:<id>`; quem abre mídia usa
-  `remote::path`, nunca `dir.join(file)` direto. O servidor troca o `:porta/caminho` que o celular manda
-  pelo nome registrado, com o IP de quem mandou (`own_video`), e leva as telas pela rede até ele
-  (`/media/celular:…` redireciona). Sem rede, `Follow::network` avisa (`remote::waiting`), o relógio
-  espera (`wait_for_phone`) e o arquivo abre de novo de onde parou; `phone_video` (`main.rs`) avisa em 6 s
-  e tira do ar em 40 s. Não volta depois de uma queda do programa. Teste: `lumen-render/tests/phone.rs`.
+- `remote.rs`: **mídia projetada direto do celular** (`Command::ShowRemote`; pedido do usuário), sem
+  entrar na biblioteca. **Vídeo:** o app o entrega por HTTP (Ktor) e a libmpv o lê. No estado o `file` é
+  `celular:<id>`; quem abre mídia usa `remote::path`, nunca `dir.join(file)` direto. O servidor troca o
+  `:porta/caminho` que o celular manda pelo nome registrado, com o IP de quem mandou (`own_video`), e leva
+  as telas pela rede até ele (`/media/celular:…` redireciona). Sem rede, `Follow::network` avisa
+  (`remote::waiting`), o relógio espera (`wait_for_phone`) e o arquivo abre de novo de onde parou;
+  `phone_video` (`main.rs`) avisa em 6 s e tira do ar em 40 s. Teste: `lumen-render/tests/phone.rs`.
+  **Foto e música:** cópia passageira `celular-<id>.<ext>` na pasta de mídia (`/upload?temporary=true`),
+  aceita só se chegou nesta execução (`is_temp`), 20 no máximo, apagada ao abrir. Nenhuma das duas volta
+  depois de uma queda do programa.
 - `present.rs`: apresentações (PowerPoint/PDF) guardadas na mídia (tabela `presentations`, imagens em
   `<mídia>/apresentacoes/<uuid>/`). `convert` chama LibreOffice e poppler; usado pelo app e pelo
   servidor. `ShowPresentation` projeta (item com `source` `"presentation:<id>"`, reaproveitado).
@@ -994,9 +997,11 @@ dependências, HTTP na rede local, um recurso sem uso). Não crie avisos novos.
   Quem tem a função `musician` vê a cifra do slide no ar (`Slide.chords`, `ChordCard` em `LiveTab`).
   A aba Bíblia projeta com `show_bible`; a Mídia manda PowerPoint/PDF por `uploadPresentation`
   (`Uploads.sendPresentation`) e projeta com `show_presentation`.
-- **Android, Mídia:** "Só enviar" é `Uploads.Then.Keep`. "Projetar direto do celular" é `PhoneVideo.kt`
-  (servidor Ktor + serviço com notificação; a conexão fica aberta em segundo plano até o vídeo sair). "Manter a tela acesa" (`AwakePref`, no Mais,
-  ligada por padrão) vale em `ControlScreen`; o modo tela tem a própria opção (`ScreenPrefs`).
+- **Android, Mídia:** "Projetar" é `Uploads.project`: o que o computador já tem abre de lá; vídeo vai por
+  `PhoneVideo.kt` (servidor Ktor + serviço com notificação; a conexão fica aberta em segundo plano até o
+  vídeo sair) e, se não der, é copiado; foto e música vão em cópia passageira. "Só enviar" é
+  `Uploads.Then.Keep`. Não há "+ Ao culto" (pedido do usuário). "Manter a tela acesa" (`AwakePref`, no
+  Mais, ligada por padrão) vale em `ControlScreen`; o modo tela tem a própria opção (`ScreenPrefs`).
 - **Android lint:** use `onKeyDown`/`onKeyUp` e não `dispatchKeyEvent` (RestrictedApi). Coloque
   `modifier` como primeiro parâmetro opcional dos composables.
 

@@ -692,7 +692,14 @@ impl AppState {
                 ),
                 Err(_) => "Mídia".into(),
             },
-            Command::ShowRemote { name, .. } => format!("Vídeo do celular: {name}"),
+            Command::ShowRemote { kind, name, .. } => {
+                let what = match kind {
+                    MediaKind::Image => "Foto",
+                    MediaKind::Video => "Vídeo",
+                    MediaKind::Audio => "Música",
+                };
+                format!("{what} do celular: {name}")
+            }
             Command::ShowCamera { id } => {
                 let name = self.cameras.lock().ok().and_then(|m| m.get(id).map(|f| f.name.clone()));
                 format!("Câmera: {}", name.unwrap_or_else(|| id.clone()))
@@ -765,9 +772,13 @@ fn media_verb(cmd: &Command) -> Option<&'static str> {
 /// registro, aos pedidos de aprovação e ao estado.
 fn own_video(cmd: Command, from: IpAddr) -> Command {
     match cmd {
-        Command::ShowRemote { source, name, duration_ms } => {
-            let source = lumen_core::remote::register(from, &source).unwrap_or_default();
-            Command::ShowRemote { source, name: lumen_core::engine::clip(&name, 120), duration_ms }
+        Command::ShowRemote { kind, source, name, duration_ms } => {
+            // Foto e música já chegaram como cópia; o motor confere o nome.
+            let source = match kind {
+                MediaKind::Video => lumen_core::remote::register(from, &source).unwrap_or_default(),
+                _ => source,
+            };
+            Command::ShowRemote { kind, source, name: lumen_core::engine::clip(&name, 120), duration_ms }
         }
         c => c,
     }
@@ -810,6 +821,12 @@ pub async fn start(engine: Arc<Engine>, cfg: Config) -> anyhow::Result<ServerHan
     let settings = Arc::new(settings);
     let screens: Screens = Arc::default();
     let id = lumen_core::pairing::server_id(&engine.db())?;
+    // Cópias passageiras que sobraram da última vez.
+    for entry in cfg.media_dir.iter().filter_map(|d| std::fs::read_dir(d).ok()).flatten().flatten() {
+        if entry.file_name().to_string_lossy().starts_with(lumen_core::remote::TEMP_PREFIX) {
+            let _ = std::fs::remove_file(entry.path());
+        }
+    }
     let st = AppState {
         engine,
         name: cfg.name.clone(),
@@ -979,6 +996,9 @@ struct UploadQuery {
     name: String,
     #[serde(default)]
     background: bool,
+    /// Foto ou música só para projetar agora: não entra na biblioteca.
+    #[serde(default)]
+    temporary: bool,
     /// O celular já sabe a duração e o tamanho (a barra do vídeo funciona
     /// antes de o computador abrir o arquivo).
     #[serde(default)]
@@ -1053,7 +1073,9 @@ async fn upload(State(st): State<AppState>, Query(q): Query<UploadQuery>, body: 
         return fail(StatusCode::UNSUPPORTED_MEDIA_TYPE, msg);
     };
     let ext = q.name.rsplit('.').next().unwrap_or("bin").to_lowercase();
-    let file = format!("{}.{ext}", uuid::Uuid::new_v4().simple());
+    let temporary = q.temporary && kind != MediaKind::Video;
+    let prefix = if temporary { lumen_core::remote::TEMP_PREFIX } else { "" };
+    let file = format!("{prefix}{}.{ext}", uuid::Uuid::new_v4().simple());
     let path = dir.join(&file);
     let result = receive(body, &path, MAX_UPLOAD).await;
     let size = match result {
@@ -1063,6 +1085,12 @@ async fn upload(State(st): State<AppState>, Query(q): Query<UploadQuery>, body: 
             return fail(code, msg);
         }
     };
+    if temporary {
+        if let Some(old) = lumen_core::remote::keep_temp(&file) {
+            let _ = tokio::fs::remove_file(dir.join(old)).await;
+        }
+        return Json(serde_json::json!({ "temporary": file })).into_response();
+    }
     let name = media::display_name(&q.name);
     let added = {
         let db = st.engine.db();
@@ -1895,6 +1923,14 @@ mod tests {
         let known = request(&engine, "known_media", files).unwrap();
         assert_eq!(known[0]["id"], items[0].id);
         assert!(known[1].is_null() && known[2].is_null(), "{known}");
+
+        // Foto só para projetar: chega como cópia passageira, fora da biblioteca.
+        let temp = http(here(&server), &format!("POST /upload?token={token}&name=foto.jpg&temporary=true HTTP/1.1"), b"jpg").await;
+        assert!(temp.starts_with("HTTP/1.1 200"), "{temp}");
+        let file = temp.split("\"temporary\":\"").nth(1).and_then(|t| t.split('"').next()).expect("nome da cópia");
+        assert!(lumen_core::remote::is_temp(file) && dir.path().join(file).is_file(), "{file}");
+        assert_eq!(engine.db().list_media(Default::default(), "").unwrap().len(), 1);
+        assert_eq!(*got.lock().unwrap(), vec![items[0].id], "não avisa que chegou mídia");
     }
 
     #[tokio::test]

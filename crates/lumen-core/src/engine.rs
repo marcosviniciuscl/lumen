@@ -82,9 +82,12 @@ pub enum Command {
         #[serde(default)]
         sound: bool,
     },
-    /// Projeta, com som, um vídeo que continua no celular (`remote`). `source`: o celular manda
-    /// `:porta/caminho`; o servidor troca pelo nome registrado, o único que vale aqui.
+    /// Projeta, com som, uma mídia do celular que não entra na biblioteca (`remote`). Vídeo:
+    /// `source` vem como `:porta/caminho` e o servidor troca pelo nome registrado. Foto e música:
+    /// o nome da cópia passageira que o celular acabou de enviar.
     ShowRemote {
+        #[serde(default = "video_kind")]
+        kind: MediaKind,
         source: String,
         name: String,
         #[serde(default)]
@@ -275,11 +278,11 @@ impl OnAir {
             live: s.live,
             preview: s.preview,
             mode: s.mode,
-            // O vídeo que está no celular não volta: o endereço dele some com o programa.
-            live_media: s.live_media.clone().filter(|m| !crate::remote::is_remote(&m.file)),
+            // O que veio direto do celular não volta: o endereço e a cópia somem com o programa.
+            live_media: s.live_media.clone().filter(|m| !from_phone(&m.file)),
             live_media_item: s.live_media_item,
             playback: s.playback,
-            live_audio: s.live_audio.clone(),
+            live_audio: s.live_audio.clone().filter(|m| !from_phone(&m.file)),
             live_audio_item: s.live_audio_item,
             audio_playback: s.audio_playback,
             live_camera: s.live_camera.clone(),
@@ -1159,6 +1162,38 @@ fn ended(s: &LiveState, now: u64) -> (bool, bool) {
     (over(&s.live_media, MediaKind::Video, &s.playback), over(&s.live_audio, MediaKind::Audio, &s.audio_playback))
 }
 
+fn video_kind() -> MediaKind {
+    MediaKind::Video
+}
+
+fn from_phone(file: &str) -> bool {
+    crate::remote::is_remote(file) || file.starts_with(crate::remote::TEMP_PREFIX)
+}
+
+/// Põe uma foto ou vídeo no telão, ou uma música para tocar.
+fn put_media(s: &mut LiveState, m: MediaRef, sound: bool) {
+    if m.kind == MediaKind::Audio {
+        silence_video(s);
+        let volume = m.volume.unwrap_or(s.audio_playback.volume);
+        s.live_audio = Some(m);
+        s.live_audio_item = None;
+        s.audio_playback = Playback { playing: true, position_ms: 0, at_ms: now_ms(), volume, ..s.audio_playback };
+        return;
+    }
+    // Fundo direto da biblioteca entra sem som (dá para ligar nos controles).
+    let volume = m.volume.unwrap_or(s.playback.volume);
+    s.playback = Playback { playing: m.kind == MediaKind::Video, position_ms: 0, at_ms: now_ms(), muted: !sound, volume };
+    if sound && m.kind == MediaKind::Video {
+        pause_other(s, false);
+    }
+    s.live_media = Some(m);
+    s.live_media_item = None;
+    s.live_camera = None;
+    if s.mode == OutputMode::Background {
+        s.mode = OutputMode::Normal;
+    }
+}
+
 fn stop_audio(s: &mut LiveState) {
     s.live_audio = None;
     s.live_audio_item = None;
@@ -1427,41 +1462,18 @@ fn apply_to_state(s: &mut LiveState, cmd: Command, new_item: Option<ServiceItem>
         Command::ToggleMode { mode } => s.mode = if s.mode == mode { OutputMode::Normal } else { mode },
         Command::SetMediaLayer { sound, .. } => {
             let it = new_item.expect("item montado antes");
-            let m = it.media.expect("mídia");
-            if m.kind == MediaKind::Audio {
-                silence_video(s);
-                let volume = m.volume.unwrap_or(s.audio_playback.volume);
-                s.live_audio = Some(m);
-                s.live_audio_item = None;
-                s.audio_playback = Playback { playing: true, position_ms: 0, at_ms: now_ms(), volume, ..s.audio_playback };
-            } else {
-                // Fundo direto da biblioteca entra sem som (dá para ligar nos controles).
-                s.playback =
-                    Playback { playing: m.kind == MediaKind::Video, position_ms: 0, at_ms: now_ms(), muted: !sound, volume: m.volume.unwrap_or(s.playback.volume) };
-                if sound && m.kind == MediaKind::Video {
-                    pause_other(s, false);
-                }
-                s.live_media = Some(m);
-                s.live_media_item = None;
-                s.live_camera = None;
-                if s.mode == OutputMode::Background {
-                    s.mode = OutputMode::Normal;
-                }
-            }
+            put_media(s, it.media.expect("mídia"), sound);
         }
-        Command::ShowRemote { source, name, duration_ms } => {
-            if crate::remote::url(&source).is_none() {
-                return Err(Error::NotFound("vídeo do celular (projete de novo pelo app)".into()));
+        Command::ShowRemote { kind, source, name, duration_ms } => {
+            let known = match kind {
+                MediaKind::Video => crate::remote::url(&source).is_some(),
+                _ => crate::remote::is_temp(&source),
+            };
+            if !known {
+                return Err(Error::NotFound("mídia do celular (projete de novo pelo app)".into()));
             }
-            s.playback = Playback { playing: true, position_ms: 0, at_ms: now_ms(), muted: false, ..s.playback };
-            pause_other(s, false);
-            s.live_media =
-                Some(MediaRef { id: 0, kind: MediaKind::Video, file: source, thumb: None, looped: false, duration_ms, name, volume: None });
-            s.live_media_item = None;
-            s.live_camera = None;
-            if s.mode == OutputMode::Background {
-                s.mode = OutputMode::Normal;
-            }
+            let m = MediaRef { id: 0, kind, file: source, thumb: None, looped: false, duration_ms, name, volume: None };
+            put_media(s, m, true);
         }
         Command::SetWallpaper { wallpaper } => s.wallpaper = wallpaper,
         Command::ClearText => s.live = None,
@@ -1821,9 +1833,26 @@ mod tests {
     use super::*;
 
     #[test]
+    fn photo_and_music_from_the_phone_stay_out_of_the_library() {
+        let e = Engine::new(Db::open_in_memory().unwrap());
+        let show = |kind, source: &str| Command::ShowRemote { kind, source: source.into(), name: "Do celular".into(), duration_ms: 0 };
+        assert!(e.apply(show(MediaKind::Image, "celular-outra.jpg")).is_err(), "só a cópia que chegou agora");
+        crate::remote::keep_temp("celular-a.jpg");
+        crate::remote::keep_temp("celular-b.mp3");
+        e.apply(show(MediaKind::Image, "celular-a.jpg")).unwrap();
+        e.apply(show(MediaKind::Audio, "celular-b.mp3")).unwrap();
+        let s = e.snapshot();
+        assert_eq!(s.live_media.unwrap().file, "celular-a.jpg", "a música toca sem tirar a foto");
+        assert_eq!(s.live_audio.unwrap().file, "celular-b.mp3");
+        assert!(s.audio_playback.playing);
+    }
+
+    #[test]
     fn phone_video_waits_for_the_network() {
         let e = Engine::new(Db::open_in_memory().unwrap());
-        let show = |source: &str| Command::ShowRemote { source: source.into(), name: "Testemunho".into(), duration_ms: 60_000 };
+        let show = |source: &str| {
+            Command::ShowRemote { kind: MediaKind::Video, source: source.into(), name: "Testemunho".into(), duration_ms: 60_000 }
+        };
         assert!(e.apply(show("http://10.0.0.1/x")).is_err(), "só o que o servidor registrou");
         let file = crate::remote::register("192.168.0.7".parse().unwrap(), ":40123/v/abc").unwrap();
         e.apply(show(&file)).unwrap();

@@ -272,7 +272,7 @@ fun NowPlayingScreen(client: LumenClient, s: LiveState, onBack: () -> Unit) {
             ) {
                 Row(verticalAlignment = Alignment.CenterVertically, horizontalArrangement = Arrangement.spacedBy(10.dp)) {
                     Icon(Icons.Filled.CloudUpload, null, tint = C.prL)
-                    Text("Salvando no computador", fontWeight = FontWeight.SemiBold, modifier = Modifier.weight(1f))
+                    Text(if (j.temporary) "Enviando para o telão" else "Salvando no computador", fontWeight = FontWeight.SemiBold, modifier = Modifier.weight(1f))
                     Text("${(j.progress * 100).toInt()}%", color = C.prL, fontWeight = FontWeight.ExtraBold)
                 }
                 LinearProgressIndicator(

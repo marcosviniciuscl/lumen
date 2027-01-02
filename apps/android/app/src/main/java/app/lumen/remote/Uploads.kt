@@ -1,6 +1,7 @@
 package app.lumen.remote
 
 import android.content.ContentResolver
+import android.content.Context
 import android.net.Uri
 import kotlinx.coroutines.CoroutineScope
 import kotlinx.coroutines.Dispatchers
@@ -45,6 +46,8 @@ class Uploads(private val client: LumenClient) {
         val progress: Float = 0f,
         val media: MediaItem? = null,
         val error: String? = null,
+        /** Foto ou música só para projetar: não fica guardada no computador. */
+        val temporary: Boolean = false,
     )
 
     private val scope = CoroutineScope(SupervisorJob() + Dispatchers.IO)
@@ -87,14 +90,41 @@ class Uploads(private val client: LumenClient) {
      * Manda (ou reaproveita) e depois faz `then`. Arquivos que já estão no
      * computador são usados na hora.
      */
-    fun add(resolver: ContentResolver, files: List<PhoneMedia>, then: Then) {
-        if (then == Then.Project || then == Then.AddAndProject) {
-            // O último pedido manda: um vídeo grande que ainda está indo não
-            // entra por cima do que a pessoa escolheu depois.
-            _jobs.update { list ->
-                list.map { if (it.status != Status.Done && it.then != Then.AddToService) it.copy(then = Then.Keep) else it }
+    /**
+     * "Projetar" um arquivo só: o que já está no computador abre de lá; senão vem direto do
+     * celular, sem ficar guardado (o vídeo é lido por Wi-Fi; foto e música vão numa cópia).
+     */
+    fun project(ctx: Context, file: PhoneMedia) {
+        scope.launch {
+            if (_known.value[file.key] == null) refreshKnown(listOf(file))
+            val resolver = ctx.contentResolver
+            when {
+                _known.value[file.key] != null -> add(resolver, listOf(file), Then.Project)
+                file.kind == "video" -> {
+                    keepPending()
+                    // Não deu para ler daqui (Lumen antigo, arquivo de nuvem): copia, como antes.
+                    PhoneVideo.project(ctx, client, file) { add(resolver, listOf(file), Then.Project) }
+                }
+                else -> {
+                    keepPending()
+                    val job = Job(ids.getAndIncrement(), file, Then.Project, temporary = true)
+                    _jobs.update { it + job }
+                    queue.trySend(job.id to resolver)
+                }
             }
         }
+    }
+
+    /**
+     * O último pedido manda: um arquivo grande que ainda está indo não entra por cima do que a
+     * pessoa escolheu depois.
+     */
+    private fun keepPending() = _jobs.update { list ->
+        list.map { if (it.status != Status.Done && it.then != Then.AddToService) it.copy(then = Then.Keep) else it }
+    }
+
+    fun add(resolver: ContentResolver, files: List<PhoneMedia>, then: Then) {
+        if (then == Then.Project || then == Then.AddAndProject) keepPending()
         files.forEachIndexed { i, f ->
             // Vários selecionados para projetar: o primeiro vai ao ar, os outros
             // ficam na ordem do culto (o "Próximo" passa por eles).
@@ -167,12 +197,24 @@ class Uploads(private val client: LumenClient) {
         set(id) { it.copy(status = Status.Sending, progress = 0f) }
         try {
             var last = 0f
-            val m = client.upload(resolver, job.file.uri, false, job.file) { p ->
+            val progress = { p: Float ->
                 // Não atualiza a tela a cada pedacinho.
                 if (p - last >= 0.01f || p >= 1f) {
                     last = p
                     set(id) { it.copy(progress = p) }
                 }
+            }
+            val m = if (job.temporary) {
+                val (temp, saved) = client.uploadTemporary(resolver, job.file, progress)
+                if (temp != null) {
+                    set(id) { it.copy(status = Status.Done, progress = 1f) }
+                    // Pediram outra coisa enquanto ia: não entra no telão.
+                    if (_jobs.value.first { it.id == id }.then == Then.Project) showTemporary(job.file, temp)
+                    return
+                }
+                saved!!
+            } else {
+                client.upload(resolver, job.file.uri, false, job.file, progress)
             }
             _known.update { it + (job.file.key to m) }
             set(id) { it.copy(status = Status.Done, progress = 1f, media = m) }
@@ -182,6 +224,10 @@ class Uploads(private val client: LumenClient) {
             client.reportError("${job.file.name}: ${e.message ?: "não consegui enviar"}")
         }
     }
+
+    private fun showTemporary(file: PhoneMedia, temp: String) = client.send(
+        cmd("show_remote", "kind" to file.kind, "source" to temp, "name" to file.name.substringBeforeLast('.').take(80), "duration_ms" to file.durationMs),
+    )
 
     private suspend fun finish(job: Job) {
         val m = job.media ?: return

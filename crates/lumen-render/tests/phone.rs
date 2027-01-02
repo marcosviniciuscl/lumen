@@ -89,7 +89,7 @@ fn video_survives_the_phone_leaving_the_wifi() {
 
     let e = Engine::new(Db::open_in_memory().unwrap());
     let source = lumen_core::remote::register("127.0.0.1".parse().unwrap(), &format!(":{port}/v/abc")).unwrap();
-    e.apply(Command::ShowRemote { source, name: "Testemunho".into(), duration_ms: 14_000 }).unwrap();
+    e.apply(Command::ShowRemote { kind: lumen_core::MediaKind::Video, source, name: "Testemunho".into(), duration_ms: 14_000 }).unwrap();
     // `audible`: é o telão principal que conta que está esperando (o vídeo do teste não tem som).
     let mut o = Output::new(gpu, Settings { media_dir: dir.clone(), audible: true, ..Settings::default() }, Box::new(|_| None));
     o.resize(320, 180);

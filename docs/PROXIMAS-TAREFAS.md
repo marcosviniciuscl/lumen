@@ -4,6 +4,16 @@ O Windows tem a sua lista do que falta conferir: [WINDOWS.md](WINDOWS.md).
 
 Leia antes o `AGENTS.md` (regras, estrutura, comandos).
 
+## Projetar do celular sem guardar (01/01/2027)
+
+App 0.9.16: "Projetar" usa o arquivo do computador se já estiver lá; senão vem do celular (vídeo lido
+por Wi-Fi; foto e música em cópia passageira `celular-…`, apagada depois e ao abrir o Lumen). Não
+deu (Lumen antigo, arquivo que não abre assim): copia. Saíram "+ Ao culto" e "Projetar direto do
+celular".
+
+Falta conferir no celular: vídeo, foto e música sem guardar (não aparecem em Mídia); o mesmo arquivo
+depois de "Só enviar" abre o salvo; app novo com o Lumen 0.3.0 instalado copia como antes.
+
 ## Entradas e som nas cenas (01/01/2027)
 
 Pedido do usuário: como no OBS, só entradas e cenas, e o som de cada cena marcado nela. Saíram as

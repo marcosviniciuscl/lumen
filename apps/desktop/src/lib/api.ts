@@ -413,7 +413,7 @@ export type Command =
   | { type: "toggle_mode"; mode: OutputMode }
   | { type: "set_wallpaper"; wallpaper: Background }
   | { type: "set_media_layer"; media_id: number; sound?: boolean }
-  | { type: "show_remote"; source: string; name: string; duration_ms?: number }
+  | { type: "show_remote"; kind?: MediaKind; source: string; name: string; duration_ms?: number }
   | { type: "clear_text" }
   | { type: "clear_media" }
   | { type: "show_camera"; id: string }

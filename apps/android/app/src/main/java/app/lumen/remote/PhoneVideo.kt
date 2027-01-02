@@ -64,7 +64,8 @@ object PhoneVideo {
     private var watch: Job? = null
     private var from: LumenClient? = null
 
-    fun project(ctx: Context, client: LumenClient, file: PhoneMedia) {
+    /** [otherwise]: o que fazer se não der para projetar daqui. */
+    fun project(ctx: Context, client: LumenClient, file: PhoneMedia, otherwise: () -> Unit = {}) {
         val app = ctx.applicationContext
         watch?.cancel()
         from = client
@@ -79,31 +80,41 @@ object PhoneVideo {
                     ContextCompat.startForegroundService(app, Intent(app, PhoneVideoService::class.java))
                 }
                 client.clearError()
+                val refused = client.refusals.value
                 client.send(
                     cmd("show_remote", "source" to ":$port/$path", "name" to name, "duration_ms" to file.durationMs),
                 )
-                untilOver(client, name)
+                val entered = untilOver(client, name, refused)
                 finish(app)
+                if (entered == false) {
+                    client.reportError("Não deu para projetar direto: copiando para o computador")
+                    otherwise()
+                }
             } catch (e: kotlinx.coroutines.CancellationException) {
                 throw e
             } catch (e: Exception) {
-                client.reportError("Não consegui projetar direto do celular: ${e.message ?: "erro"}")
+                client.reportError("Copiando para o computador: ${e.message ?: "não deu para projetar direto"}")
                 finish(app)
+                otherwise()
             }
         }
     }
 
-    /** Entrou no telão (pode esperar a aprovação do computador) e depois saiu dele. */
-    private suspend fun untilOver(client: LumenClient, name: String) {
+    /**
+     * Espera entrar no telão (pode esperar a aprovação do computador) e depois sair dele.
+     * `false`: o computador recusou; `null`: não entrou a tempo.
+     */
+    private suspend fun untilOver(client: LumenClient, name: String, refused: Int): Boolean? {
         fun here(s: LiveState?) = s?.liveMedia?.let { it.onPhone && it.name == name } == true
-        // Um erro antes de entrar = o computador recusou (ou é uma versão sem esta função).
+        // Uma recusa antes de entrar: o computador não quis (ou é uma versão sem esta função).
         val entered = withTimeoutOrNull(WAIT_TO_START_MS) {
-            combine(client.state, client.errors) { s, error -> if (here(s)) true else if (error != null) false else null }.first { it != null }
+            combine(client.state, client.refusals) { s, n -> if (here(s)) true else if (n != refused) false else null }.first { it != null }
         }
-        if (entered != true) return
+        if (entered != true) return entered
         client.state.first { it != null && !here(it) }
         // A última parte ainda pode estar indo (a troca com fade).
         delay(2000)
+        return true
     }
 
     /** Para de entregar e tira o vídeo do telão. */

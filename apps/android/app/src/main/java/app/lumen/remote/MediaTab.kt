@@ -132,7 +132,8 @@ private fun PhoneGallery(client: LumenClient, onPlaying: () -> Unit) {
         // PowerPoint/PDF escolhido aqui também vai (como apresentação).
         val files = uris.mapNotNull { u -> describe(ctx, u).also { if (it == null) sendPresentation(ctx, client, u, quiet = true) } }
         if (files.isNotEmpty()) {
-            client.uploads.add(resolver, files, if (files.size == 1) Uploads.Then.Project else Uploads.Then.AddAndProject)
+            if (files.size == 1) client.uploads.project(ctx.applicationContext, files[0])
+            else client.uploads.add(resolver, files, Uploads.Then.AddAndProject)
             onPlaying()
         }
     }
@@ -161,7 +162,7 @@ private fun PhoneGallery(client: LumenClient, onPlaying: () -> Unit) {
             selected = if (m in selected) selected - m else selected + m
             return
         }
-        client.uploads.add(resolver, listOf(m), Uploads.Then.Project)
+        client.uploads.project(ctx.applicationContext, m)
         onPlaying()
     }
 
@@ -254,20 +255,6 @@ private fun PhoneGallery(client: LumenClient, onPlaying: () -> Unit) {
                     }
                     TextButton(onClick = { selected = emptyList() }) { Text("Cancelar") }
                 }
-                // Um vídeo só: dá para projetar sem copiar.
-                selected.singleOrNull()?.takeIf { it.kind == "video" && !known.containsKey(it.key) }?.let { m ->
-                    Button(
-                        onClick = {
-                            PhoneVideo.project(ctx, client, m)
-                            selected = emptyList()
-                            onPlaying()
-                        },
-                        modifier = Modifier.fillMaxWidth().height(42.dp),
-                        contentPadding = PaddingValues(horizontal = 6.dp),
-                        colors = ButtonDefaults.buttonColors(containerColor = C.s3, contentColor = C.tx),
-                    ) { Text("Projetar direto do celular", maxLines = 1) }
-                    Text("Sem copiar para o computador. Fique no Wi-Fi até o vídeo acabar.", color = C.mu, fontSize = 12.sp)
-                }
                 Row(horizontalArrangement = Arrangement.spacedBy(8.dp)) {
                     // Fica na Mídia do computador; o telão não muda.
                     Button(
@@ -289,17 +276,8 @@ private fun PhoneGallery(client: LumenClient, onPlaying: () -> Unit) {
                     ) { Text("Só enviar", maxLines = 1) }
                     Button(
                         onClick = {
-                            client.uploads.add(resolver, selected, Uploads.Then.AddToService)
-                            client.reportError(if (selected.size == 1) "Vai para o fim do culto" else "${selected.size} itens vão para o fim do culto")
-                            selected = emptyList()
-                        },
-                        modifier = Modifier.weight(1f).height(42.dp),
-                        contentPadding = PaddingValues(horizontal = 6.dp),
-                        colors = ButtonDefaults.buttonColors(containerColor = C.s3, contentColor = C.tx),
-                    ) { Text("+ Ao culto", maxLines = 1) }
-                    Button(
-                        onClick = {
-                            client.uploads.add(resolver, selected, if (selected.size == 1) Uploads.Then.Project else Uploads.Then.AddAndProject)
+                            if (selected.size == 1) client.uploads.project(ctx.applicationContext, selected[0])
+                            else client.uploads.add(resolver, selected, Uploads.Then.AddAndProject)
                             selected = emptyList()
                             onPlaying()
                         },

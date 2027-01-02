@@ -1,4 +1,7 @@
-//! Vídeo que fica no celular: o computador o lê pelo Wi-Fi, sem guardar o arquivo.
+//! Mídia projetada direto do celular, sem entrar na biblioteca.
+//!
+//! **Vídeo:** fica no celular e o computador o lê pelo Wi-Fi. **Foto e música** são pequenas: o
+//! celular manda uma cópia passageira (`celular-…`), apagada depois.
 //!
 //! No estado ele é uma mídia como outra (todos veem e controlam igual), com o nome `celular:…` no
 //! lugar do arquivo. O endereço de verdade fica aqui; as telas pela rede chegam nele por `/media/`.
@@ -15,7 +18,25 @@ const KEEP: usize = 32;
 /// Sem notícia por este tempo, o vídeo não está mais esperando a rede.
 const FRESH_MS: u64 = 700;
 
+/// Começo do nome das cópias passageiras de foto e música na pasta de mídia.
+pub const TEMP_PREFIX: &str = "celular-";
+/// Cópias passageiras guardadas de uma vez (a mais nova pode estar no ar).
+const KEEP_TEMP: usize = 20;
+
 static LINKS: Mutex<Vec<(String, String)>> = Mutex::new(vec![]);
+static TEMP: Mutex<Vec<String>> = Mutex::new(vec![]);
+
+/// Anota uma cópia passageira que chegou; devolve a que já pode ser apagada.
+pub fn keep_temp(file: &str) -> Option<String> {
+    let mut temp = TEMP.lock().ok()?;
+    temp.push(file.to_string());
+    (temp.len() > KEEP_TEMP).then(|| temp.remove(0))
+}
+
+/// Cópia passageira que este programa recebeu (a única que `ShowRemote` aceita).
+pub fn is_temp(file: &str) -> bool {
+    TEMP.lock().is_ok_and(|t| t.iter().any(|f| f == file))
+}
 
 /// O player que toca o vídeo espera a rede.
 #[derive(Debug, Clone, Copy, PartialEq)]
