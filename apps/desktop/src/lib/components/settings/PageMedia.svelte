@@ -96,6 +96,13 @@
     {/if}
   </Card>
 
+  <Card title="Do celular" onrestore={() => (g.keep_phone_media = true)}>
+    <Row label="Guardar o que o celular projetar" changed={!g.keep_phone_media}
+      hint="Vídeo, música e foto vão ao ar na hora e o computador guarda uma cópia na Mídia; da próxima vez abre daqui. Desligado, nada fica no computador.">
+      <input type="checkbox" class="switch" bind:checked={g.keep_phone_media} />
+    </Row>
+  </Card>
+
   <Card title="Som" onrestore={() => { g.audio_device = null; g.tech_device = null; g.sound_fade_ms = DEFAULT_GENERAL.sound_fade_ms; g.quiz_sound = DEFAULT_GENERAL.quiz_sound; g.quiz_volume = DEFAULT_GENERAL.quiz_volume; }}>
     <Row label="Saída de som" changed={!!g.audio_device} stack
       hint={sound.available

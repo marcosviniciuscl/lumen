@@ -261,6 +261,16 @@ pub struct Camera {
     pub name: String,
 }
 
+#[derive(Debug, Clone, PartialEq, Serialize, Deserialize)]
+pub struct PhoneLoad {
+    /// `MediaRef::file` no ar.
+    pub file: String,
+    /// Quanto já foi guardado no computador, em milésimos (`None`: sem guardar cópia).
+    pub loaded: Option<u16>,
+    /// O player parou esperando a rede.
+    pub waiting: bool,
+}
+
 /// Estado completo ao vivo. É a única coisa que telões e controles precisam.
 #[derive(Debug, Clone, PartialEq, Serialize, Deserialize)]
 pub struct LiveState {
@@ -284,6 +294,9 @@ pub struct LiveState {
     pub live_media_item: Option<Uuid>,
     #[serde(default)]
     pub playback: Playback,
+    /// Vídeo ou música que vem do celular: quanto já chegou e se está esperando.
+    #[serde(default)]
+    pub phone_load: Vec<PhoneLoad>,
     /// Música tocando (só som; não muda o telão).
     #[serde(default)]
     pub live_audio: Option<MediaRef>,
@@ -386,6 +399,7 @@ impl LiveState {
 impl Default for LiveState {
     fn default() -> Self {
         Self {
+            phone_load: vec![],
             revision: 0,
             service: Service { name: "Culto".into(), items: vec![] },
             preview: None,

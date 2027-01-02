@@ -47,6 +47,9 @@
   const shown = $derived(dragging ?? pos);
   const pct = $derived(dur > 0 ? Math.min(100, (shown / dur) * 100) : 0);
   const vol = $derived(p.muted ? 0 : p.volume);
+  // Do celular: o cinza na barra é o que já chegou.
+  const phone = $derived(s.phone_load?.find((l) => l.file === media.file));
+  const loaded = $derived(phone?.loaded != null ? phone.loaded / 10 : 0);
 
   function seek(ms: number) {
     dragging = null;
@@ -82,7 +85,7 @@
       {#if playing}<span class="eq" aria-hidden="true"><i></i><i></i><i></i></span>{/if}
     </div>
     <div class="meta">
-      <span class="kind">{kindLabel}{#if ended} · <b class="end">terminou</b>{:else if !p.playing} · pausado{/if}</span>
+      <span class="kind">{kindLabel}{#if ended} · <b class="end">terminou</b>{:else if !p.playing} · pausado{/if}{#if phone?.waiting} · <span class="loading"></span> carregando{/if}</span>
       <strong title={title}>{title}</strong>
     </div>
     {#if itemId}
@@ -96,7 +99,7 @@
   <div class="progress">
     <span class="t">{fmtTime(shown)}</span>
     <input class="range seek" type="range" min="0" max={Math.max(1, dur)} step="100" value={shown}
-      style:--p={`${pct}%`}
+      style:--p={`${pct}%`} style:--b={`${Math.max(pct, loaded)}%`}
       oninput={(e) => (dragging = +e.currentTarget.value)}
       onchange={(e) => seek(+e.currentTarget.value)}
       aria-label="Posição" />
@@ -164,8 +167,10 @@
   /* Barras com o trecho já tocado preenchido. */
   .range {
     -webkit-appearance: none; appearance: none; height: 6px; padding: 0; border: 0; border-radius: 999px; cursor: pointer;
-    background: linear-gradient(to right, var(--pr) var(--p, 0%), var(--s3) var(--p, 0%));
+    background: linear-gradient(to right, var(--pr) var(--p, 0%), var(--mu) var(--p, 0%), var(--mu) var(--b, var(--p, 0%)), var(--s3) var(--b, var(--p, 0%)));
   }
+  .loading { display: inline-block; width: 10px; height: 10px; border-radius: 50%; border: 2px solid var(--bd); border-top-color: var(--pr-l); animation: turn 0.8s linear infinite; }
+  @keyframes turn { to { transform: rotate(1turn); } }
   .range::-webkit-slider-thumb {
     -webkit-appearance: none; appearance: none; width: 14px; height: 14px; border-radius: 50%;
     background: #fff; box-shadow: 0 1px 4px rgba(0, 0, 0, 0.45); transition: transform 0.1s;

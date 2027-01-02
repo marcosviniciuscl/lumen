@@ -51,6 +51,7 @@ export type GeneralSettings = {
   video_end_hold: boolean;
   /** Vídeo importado em formato pesado é convertido sozinho. */
   auto_convert: boolean;
+  keep_phone_media: boolean;
   /** Fechar a janela deixa o Lumen na bandeja (perto do relógio) em vez de sair. */
   close_to_tray: boolean;
   /** Com o Lumen aberto, a tela do computador não apaga sozinha. */
@@ -274,6 +275,8 @@ export type LiveState = {
   live_media: MediaRef | null;
   live_media_item: string | null;
   playback: Playback;
+  /** Vídeo ou música que vem do celular: quanto já chegou (milésimos) e se está esperando. */
+  phone_load?: { file: string; loaded: number | null; waiting: boolean }[];
   /** Música tocando (só som). */
   live_audio: MediaRef | null;
   live_audio_item: string | null;

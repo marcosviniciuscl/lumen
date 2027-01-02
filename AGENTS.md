@@ -216,6 +216,12 @@ scripts/versao.sh       Muda a versão em todos os arquivos (`correcao`, `novida
   servidor a busca no celular (`fetch_photo`, fora do laço da conexão; o pedido seguinte cancela) e
   guarda a cópia passageira `celular-<id>.<ext>`, aceita só se chegou nesta execução (`is_temp`), 20 no
   máximo, apagada ao abrir. Nada disso volta depois de uma queda do programa.
+  **Guardar cópia** (`keep_phone_media`, ligado; `lumen-server/src/keep.rs`): o computador baixa o
+  arquivo uma vez e o player lê `http://127.0.0.1:…/phone/<id>` (`remote::set_local`), que entrega o
+  que já chegou, espera o que está perto e busca no celular só o que está longe (índice no fim do MP4,
+  avanço). Completo, entra na Mídia com o mesmo nome e tamanho, e o app passa a abrir de lá; incompleto
+  é descartado. `LiveState::phone_load` leva aos players a barra cinza e o "carregando". O app põe o
+  formato no fim do caminho e só fecha o servidor dele depois de 10 s sem pedidos e fora do ar.
 - `present.rs`: apresentações (PowerPoint/PDF) guardadas na mídia (tabela `presentations`, imagens em
   `<mídia>/apresentacoes/<uuid>/`). `convert` chama LibreOffice e poppler; usado pelo app e pelo
   servidor. `ShowPresentation` projeta (item com `source` `"presentation:<id>"`, reaproveitado).

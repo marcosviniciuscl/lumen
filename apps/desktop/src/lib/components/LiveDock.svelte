@@ -51,7 +51,8 @@
       } else send({ type: p.playing ? "media_pause" : "media_play", audio });
     };
     const seek = (ms: number) => send({ type: "media_seek", ms: Math.round(Math.max(0, dur ? Math.min(ms, dur) : ms)), audio });
-    const time = `${fmtTime(pos)}${dur > 0 ? ` / ${fmtTime(dur)}` : ""}${ended ? " · terminou" : !p.playing ? " · pausado" : ""}`;
+    const time = `${fmtTime(pos)}${dur > 0 ? ` / ${fmtTime(dur)}` : ""}${ended ? " · terminou" : !p.playing ? " · pausado" : ""}${
+      s!.phone_load?.some((l) => l.file === m.file && l.waiting) ? " · carregando…" : ""}`;
     const play: Btn = { label: playing ? "Pausar" : "Tocar", icon: playing ? "pause" : "play", primary: true, run: toggle };
     const mute: Btn = { label: "", icon: p.muted ? "volumeOff" : "volume", title: p.muted ? "Ligar o som" : "Sem som",
       run: () => send({ type: "media_mute", muted: !p.muted, audio }) };

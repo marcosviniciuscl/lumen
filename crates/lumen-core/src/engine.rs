@@ -456,6 +456,7 @@ impl Engine {
     /// Devolve `true` se a contagem saiu do telão.
     pub fn tick(&self, now: u64) -> bool {
         self.wait_for_phone(now);
+        self.phone_load(now);
         let (expired, quiz, (video, audio)) = {
             let s = self.tx.borrow();
             (s.interactive.countdown_expired(now, COUNTDOWN_OFF_MS), s.interactive.quiz_due(now), ended(&s, now))
@@ -478,6 +479,27 @@ impl Engine {
         }
         let on = crate::GeneralSettings::load(&self.db()).map(|g| g.countdown_auto_off).unwrap_or(true);
         on && self.apply(Command::InteractiveShow { what: None }).is_ok()
+    }
+
+    /// A barra do que já chegou do celular e o "carregando" dos players.
+    fn phone_load(&self, now: u64) {
+        let waiting = crate::remote::wait(now);
+        self.tx.send_if_modified(|s| {
+            let now_on = [(&s.live_media, s.playback.at_ms), (&s.live_audio, s.audio_playback.at_ms)];
+            let load: Vec<PhoneLoad> = now_on
+                .into_iter()
+                .filter_map(|(m, at)| {
+                    let m = m.as_ref().filter(|m| m.kind != MediaKind::Image && crate::remote::is_remote(&m.file))?;
+                    Some(PhoneLoad { file: m.file.clone(), loaded: crate::remote::loaded(&m.file), waiting: waiting.is_some_and(|w| w.at_ms == at) })
+                })
+                .collect();
+            if load == s.phone_load {
+                return false;
+            }
+            s.phone_load = load;
+            s.revision += 1;
+            true
+        });
     }
 
     /// O vídeo que está no celular parou esperando o Wi-Fi: o relógio dele espera junto. Sem isso,

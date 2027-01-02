@@ -56,7 +56,7 @@ let state: LiveState = {
   preview: null, live: null, preview_slide: null, live_slide: null,
   preview_media: null, live_media: null, live_media_item: null,
   playback: { playing: false, position_ms: 0, at_ms: 0, volume: 100, muted: false },
-  live_audio: null, live_audio_item: null,
+  live_audio: null, live_audio_item: null, phone_load: [],
   audio_playback: { playing: false, position_ms: 0, at_ms: 0, volume: 100, muted: false },
   // Na demonstração há um celular "conectado" (sem imagem de verdade).
   cameras: [{ id: "demo", name: "Celular (demonstração)" }],

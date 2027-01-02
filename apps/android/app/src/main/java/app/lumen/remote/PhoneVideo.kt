@@ -47,6 +47,7 @@ import java.io.FileInputStream
 import java.io.InputStream
 import java.util.UUID
 import java.util.concurrent.ConcurrentHashMap
+import java.util.concurrent.atomic.AtomicInteger
 
 /** O vídeo ou a música no ar está num celular (este ou outro): o computador não tem o arquivo. */
 val MediaRef.onPhone get() = file.startsWith("celular:")
@@ -54,7 +55,8 @@ val MediaRef.onPhone get() = file.startsWith("celular:")
 /**
  * Projetar direto do celular: o arquivo fica aqui e o computador o lê pelo Wi-Fi (servidor HTTP do
  * Ktor). Vídeo e música são lidos enquanto tocam (avançar e voltar pedem só o pedaço que falta); a
- * foto o computador busca uma vez.
+ * foto o computador busca uma vez. Se o computador guarda uma cópia, o servidor fica aberto até ela
+ * terminar, mesmo que o telão já tenha mudado.
  */
 object PhoneVideo {
     /** O vídeo ou a música que está sendo entregue, para a tela e a notificação. */
@@ -64,10 +66,12 @@ object PhoneVideo {
     private val scope = CoroutineScope(SupervisorJob() + Dispatchers.IO)
     private val files = ConcurrentHashMap<String, Served>()
     private var server: EmbeddedServer<*, *>? = null
+    /** Pedidos sendo atendidos agora. */
+    private val busy = AtomicInteger()
     private var port = 0
     /** Espera o último pedido entrar no telão. */
     private var watch: Job? = null
-    /** Fecha o servidor quando nada daqui estiver no ar. */
+    /** Fecha o servidor quando nada daqui estiver no ar nem sendo copiado. */
     private var keeper: Job? = null
     private var from: LumenClient? = null
 
@@ -78,14 +82,14 @@ object PhoneVideo {
         keeper?.cancel()
         from = client
         // O computador corta nomes muito compridos; aqui o nome tem que ser o mesmo.
-        val name = file.name.substringBeforeLast('.').take(80)
+        val name = file.name.substringBeforeLast('.').take(120)
         watch = scope.launch {
             var refusedHere = false
             try {
                 val photo = file.kind == "image"
-                // Na foto, o fim do caminho diz o formato da cópia.
-                val ext = if (photo) "/" + file.name.substringAfterLast('.').lowercase().filter { it.isLetterOrDigit() } else ""
-                val path = "v/" + UUID.randomUUID().toString().replace("-", "") + ext
+                // O fim do caminho diz ao computador o formato, para ele guardar a cópia.
+                val ext = file.name.substringAfterLast('.', "").lowercase().filter { it.isLetterOrDigit() }
+                val path = "v/" + UUID.randomUUID().toString().replace("-", "") + if (ext.isEmpty()) "" else "/$ext"
                 files[path] = served(app.contentResolver, file)
                 val at = serve()
                 if (!photo) {
@@ -135,9 +139,14 @@ object PhoneVideo {
     private fun keep(app: Context, client: LumenClient) {
         keeper?.cancel()
         keeper = scope.launch {
-            client.state.first { it != null && it.liveMedia?.onPhone != true && it.liveAudio?.onPhone != true }
-            // A última parte ainda pode estar indo (a troca com fade).
-            delay(2000)
+            // Fora do ar e sem ninguém pedindo há um tempo (a cópia tenta de novo a cada 3 s).
+            var quiet = 0
+            while (quiet < QUIET_SECONDS) {
+                delay(1000)
+                val s = client.state.value
+                val off = s != null && s.liveMedia?.onPhone != true && s.liveAudio?.onPhone != true
+                quiet = if (off && busy.get() == 0) quiet + 1 else 0
+            }
             finish(app)
         }
     }
@@ -177,7 +186,7 @@ object PhoneVideo {
     /** Abre o servidor, se preciso, e devolve a porta. */
     private suspend fun serve(): Int {
         if (server == null) {
-            val s = mediaServer { files[it] }
+            val s = mediaServer(busy) { files[it] }
             s.start(wait = false)
             port = s.engine.resolvedConnectors().first().port
             server = s
@@ -186,13 +195,14 @@ object PhoneVideo {
     }
 
     private const val WAIT_TO_START_MS = 10 * 60_000L
+    private const val QUIET_SECONDS = 10
 }
 
 /** Um arquivo que o servidor entrega. */
 internal class Served(val type: String, val size: Long, val open: () -> FileInputStream)
 
 /** Servidor, numa porta livre, que entrega os arquivos que [find] conhece pelo caminho. */
-internal fun mediaServer(find: (String) -> Served?): EmbeddedServer<*, *> =
+internal fun mediaServer(busy: AtomicInteger = AtomicInteger(), find: (String) -> Served?): EmbeddedServer<*, *> =
     embeddedServer(CIO, port = 0, host = "0.0.0.0") {
         install(PartialContent)
         install(AutoHeadResponse)
@@ -203,7 +213,12 @@ internal fun mediaServer(find: (String) -> Served?): EmbeddedServer<*, *> =
                     call.respond(HttpStatusCode.NotFound)
                 } else {
                     val type = runCatching { ContentType.parse(file.type) }.getOrDefault(ContentType.Application.OctetStream)
-                    call.respond(FileContent(file.size, type, file.open))
+                    busy.incrementAndGet()
+                    try {
+                        call.respond(FileContent(file.size, type, file.open))
+                    } finally {
+                        busy.decrementAndGet()
+                    }
                 }
             }
         }

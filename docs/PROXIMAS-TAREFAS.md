@@ -4,16 +4,16 @@ O Windows tem a sua lista do que falta conferir: [WINDOWS.md](WINDOWS.md).
 
 Leia antes o `AGENTS.md` (regras, estrutura, comandos).
 
-## Projetar do celular sem guardar (01/01/2027)
+## Projetar do celular, guardando a cópia (01/01/2027)
 
-App 0.9.17: "Projetar" usa o arquivo do computador se já estiver lá; senão vem do celular, do mesmo
-jeito para vídeo, música e foto (vídeo e música lidos por Wi-Fi; a foto o computador busca uma vez e
-apaga depois). Não deu (Lumen antigo, arquivo que não abre assim): copia. Saíram "+ Ao culto" e
-"Projetar direto do celular".
+App 0.9.18: "Projetar" usa o arquivo do computador se já estiver lá; senão entra no ar direto do
+celular (vídeo, música e foto) e o computador grava a cópia enquanto toca (opção ligada por padrão).
+Não deu (Lumen antigo, arquivo que não abre assim): copia antes. Barra cinza e "carregando" no Ao vivo,
+no cartão flutuante e no player. Comprimir a cópia ficou de fora (pedido do usuário).
 
-Falta conferir no celular: vídeo, foto e música sem guardar (não aparecem em Mídia); música de uns
-13 MB começando sem esperar; Wi-Fi caindo no meio da música; foto logo depois de uma música do
-celular (a música continua); o mesmo arquivo depois de "Só enviar" abre o salvo.
+Falta conferir no celular: a cópia aparecer em Mídia e a segunda vez abrir dela; vídeo gravado no
+aparelho começando na hora; Wi-Fi caindo no meio; parar antes de a cópia terminar (ela continua);
+música de uns 13 MB.
 
 O usuário relatou envio muito lento (23 MB a uns 20 s por 1%) em 31/12. O registro não tem esse
 envio e a causa não foi achada; o Wi-Fi do computador estava bom ao conferir.

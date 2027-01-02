@@ -56,6 +56,7 @@ use std::{
 };
 pub use tokio::sync::watch;
 
+mod keep;
 mod quiz;
 
 pub const DEFAULT_PORT: u16 = 7070;
@@ -448,6 +449,10 @@ struct AppState {
     notices: broadcast::Sender<(String, String)>,
     /// Quiz: quem está com a página aberta e o endereço público.
     quiz: Arc<quiz::People>,
+    /// Cópias do que está sendo projetado direto do celular.
+    copies: keep::Copies,
+    /// Porta deste servidor (o player lê as cópias por ela).
+    port: u16,
 }
 
 /// O que fazer com um comando vindo de um aparelho.
@@ -812,16 +817,18 @@ async fn fetch_photo(dir: Option<PathBuf>, from: IpAddr, source: String, name: S
     Command::ShowRemote { kind: MediaKind::Image, source: file, name: lumen_core::engine::clip(&name, 120), duration_ms: 0 }
 }
 
-/// Baixa `http://endereço/caminho` (o servidor do app) para `path`.
-async fn download(url: &str, path: &std::path::Path) -> std::io::Result<()> {
-    use tokio::io::{AsyncBufReadExt, AsyncReadExt, AsyncWriteExt};
+/// Pede `http://endereço/caminho` (o servidor do app), de `from` em diante. Devolve a conexão já no
+/// começo do conteúdo e o tamanho que falta vir.
+async fn phone_get(url: &str, from: u64) -> std::io::Result<(tokio::io::BufReader<tokio::net::TcpStream>, u64)> {
+    use tokio::io::{AsyncBufReadExt, AsyncWriteExt};
     let bad = |m: &str| std::io::Error::other(m.to_string());
     let (host, rest) = url.strip_prefix("http://").and_then(|u| u.split_once('/')).ok_or_else(|| bad("endereço"))?;
     let mut sock = tokio::io::BufReader::new(tokio::net::TcpStream::connect(host).await?);
-    sock.write_all(format!("GET /{rest} HTTP/1.1\r\nHost: {host}\r\nConnection: close\r\n\r\n").as_bytes()).await?;
+    let range = if from > 0 { format!("Range: bytes={from}-\r\n") } else { String::new() };
+    sock.write_all(format!("GET /{rest} HTTP/1.1\r\nHost: {host}\r\n{range}Connection: close\r\n\r\n").as_bytes()).await?;
     let mut line = String::new();
     sock.read_line(&mut line).await?;
-    if line.split_whitespace().nth(1) != Some("200") {
+    if line.split_whitespace().nth(1) != Some(if from > 0 { "206" } else { "200" }) {
         return Err(bad("o celular não entregou"));
     }
     let mut size = None;
@@ -836,7 +843,17 @@ async fn download(url: &str, path: &std::path::Path) -> std::io::Result<()> {
             }
         }
     }
-    let size = size.filter(|s| (1..=MAX_PHOTO).contains(s)).ok_or_else(|| bad("tamanho"))?;
+    Ok((sock, size.ok_or_else(|| bad("sem tamanho"))?))
+}
+
+/// Baixa a foto do celular para `path`.
+async fn download(url: &str, path: &std::path::Path) -> std::io::Result<()> {
+    use tokio::io::{AsyncReadExt, AsyncWriteExt};
+    let bad = |m: &str| std::io::Error::other(m.to_string());
+    let (sock, size) = phone_get(url, 0).await?;
+    if !(1..=MAX_PHOTO).contains(&size) {
+        return Err(bad("tamanho"));
+    }
     let mut file = tokio::fs::File::create(path).await?;
     let got = tokio::io::copy(&mut sock.take(size), &mut file).await?;
     file.flush().await?;
@@ -872,6 +889,7 @@ fn router(st: AppState) -> Router {
         .route("/camera/publish", get(camera_publish))
         .route("/camera/watch", get(camera_watch))
         .route("/screen/watch", get(screen_watch))
+        .route("/phone/{id}", get(keep::serve))
         .merge(quiz::routes())
         .route("/app", get(app_page))
         .route("/app/android.json", get(app_info))
@@ -926,6 +944,8 @@ pub async fn start(engine: Arc<Engine>, cfg: Config) -> anyhow::Result<ServerHan
         owners: Arc::default(),
         notices: broadcast::channel(16).0,
         quiz: Arc::default(),
+        copies: Arc::default(),
+        port: addr.port(),
     };
     let hub = st.clone();
     // Porta só do quiz (link público): só neste computador, quem chega é o túnel.
@@ -1496,6 +1516,7 @@ async fn client(socket: WebSocket, st: AppState, screen: Option<String>, mut tok
         tokio::select! {
             Some(cmd) = fetched.recv() => {
                 let mut out = Vec::new();
+                st.keep_photo(&cmd);
                 st.run(&token, &screen, cmd, &mut out);
                 let mut failed = false;
                 for msg in &out {
@@ -1595,7 +1616,17 @@ async fn client(socket: WebSocket, st: AppState, screen: Option<String>, mut tok
                                         let _ = done.send(fetch_photo(dir, from, source, name).await);
                                     }));
                                 }
-                                cmd => st.run(&token, &screen, own_video(cmd, from), &mut out),
+                                cmd => {
+                                    let cmd = own_video(cmd, from);
+                                    // Antes de aplicar: o player já abre pelo endereço certo.
+                                    let copy = st.prepare_copy(&cmd);
+                                    st.run(&token, &screen, cmd, &mut out);
+                                    if let Some(copy) = copy {
+                                        if !out.iter().any(|m| matches!(m, ServerMsg::Error { .. })) {
+                                            st.start_copy(copy);
+                                        }
+                                    }
+                                }
                             }
                         }
                         Err(e) => {

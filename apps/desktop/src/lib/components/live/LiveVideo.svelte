@@ -39,6 +39,8 @@
     return () => (gone = true);
   });
   const thumb = $derived(media.thumb ? mediaUrl(media.thumb) : "");
+  // Do celular: quanto já chegou e se está esperando a rede.
+  const phone = $derived(s.phone_load?.find((l) => l.file === media.file));
 
   // Arrastar na linha do tempo.
   let drag = $state<number | null>(null);
@@ -122,7 +124,13 @@
       <span class="lvd-frame" style:background-image={frames[i] ? `url(${frames[i]})` : thumb ? `url(${thumb})` : undefined}></span>
     {/each}
     <span class="lvd-played" style:width={`${pct}%`}></span>
+    {#if phone?.loaded != null}
+      <span class="lvd-loaded" style:width={`${phone.loaded / 10}%`}></span>
+    {/if}
     <span class="lvd-needle" style:left={`${pct}%`}></span>
+    {#if phone?.waiting}
+      <span class="lvd-wait" role="status"><i></i> Carregando do celular…</span>
+    {/if}
   </div>
   <div class="lvd-scale">
     <span>00:00</span>
@@ -184,6 +192,10 @@
   .lvd-strip:focus-visible { box-shadow: 0 0 0 2px var(--pr); }
   .lvd-frame { border-radius: 6px; background: var(--s2) center / cover no-repeat; }
   .lvd-played { position: absolute; left: 0; top: 0; bottom: 0; background: rgba(0, 0, 0, .4); pointer-events: none; }
+  .lvd-loaded { position: absolute; left: 0; bottom: 0; height: 8px; background: var(--mu); pointer-events: none; }
+  .lvd-wait { position: absolute; inset: 0; display: flex; align-items: center; justify-content: center; gap: 10px; background: rgba(0, 0, 0, .55); color: #fff; font-size: 15px; font-weight: 600; pointer-events: none; }
+  .lvd-wait i { width: 20px; height: 20px; border-radius: 50%; border: 3px solid rgba(255, 255, 255, .3); border-top-color: #fff; animation: lvd-turn .8s linear infinite; }
+  @keyframes lvd-turn { to { transform: rotate(1turn); } }
   .lvd-needle { position: absolute; top: 0; bottom: 0; width: 3px; margin-left: -1px; background: var(--live); pointer-events: none; }
   .lvd-scale { position: relative; display: flex; justify-content: space-between; height: 32px; padding-top: 10px; font-size: 12px; font-weight: 500; color: var(--dim); }
   .lvd-pill { position: absolute; top: 7px; transform: translateX(-50%); padding: 3px 10px; border-radius: 6px; background: var(--live); color: #fff; font-weight: 700; font-variant-numeric: tabular-nums; }

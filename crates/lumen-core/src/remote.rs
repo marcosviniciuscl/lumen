@@ -24,6 +24,8 @@ pub const TEMP_PREFIX: &str = "celular-";
 const KEEP_TEMP: usize = 20;
 
 static LINKS: Mutex<Vec<(String, String)>> = Mutex::new(vec![]);
+/// Cópia sendo guardada: (nome, endereço neste computador, quanto já chegou em milésimos).
+static COPIES: Mutex<Vec<(String, String, u16)>> = Mutex::new(vec![]);
 static TEMP: Mutex<Vec<String>> = Mutex::new(vec![]);
 
 /// Anota uma cópia passageira que chegou; devolve a que já pode ser apagada.
@@ -78,9 +80,36 @@ pub fn url(file: &str) -> Option<String> {
     LINKS.lock().ok()?.iter().find(|(f, _)| f == file).map(|(_, u)| u.clone())
 }
 
-/// O que o player abre: o arquivo da pasta de mídia ou o endereço no celular.
+/// O computador está guardando uma cópia: o player lê por `local`, que entrega o que já chegou.
+pub fn set_local(file: &str, local: String) {
+    if let Ok(mut c) = COPIES.lock() {
+        if c.len() >= KEEP {
+            c.remove(0);
+        }
+        c.push((file.to_string(), local, 0));
+    }
+}
+
+pub fn set_loaded(file: &str, permille: u16) {
+    if let Ok(mut c) = COPIES.lock() {
+        if let Some(c) = c.iter_mut().find(|c| c.0 == file) {
+            c.2 = permille.min(1000);
+        }
+    }
+}
+
+/// Quanto da cópia já chegou (milésimos), se houver cópia.
+pub fn loaded(file: &str) -> Option<u16> {
+    COPIES.lock().ok()?.iter().find(|c| c.0 == file).map(|c| c.2)
+}
+
+fn local(file: &str) -> Option<String> {
+    COPIES.lock().ok()?.iter().find(|c| c.0 == file).map(|c| c.1.clone())
+}
+
+/// O que o player abre: o arquivo da pasta de mídia, a cópia que está chegando ou o endereço no celular.
 pub fn path(dir: &Path, file: &str) -> String {
-    url(file).unwrap_or_else(|| dir.join(file).to_string_lossy().into_owned())
+    local(file).or_else(|| url(file)).unwrap_or_else(|| dir.join(file).to_string_lossy().into_owned())
 }
 
 /// O player conta que está esperando a rede (repita enquanto durar).

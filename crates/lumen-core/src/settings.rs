@@ -49,6 +49,9 @@ pub struct GeneralSettings {
     /// Vídeo importado num formato pesado (AV1 e outros) é convertido sozinho para H.264.
     /// Desligado: a Mídia mostra o botão "Converter".
     pub auto_convert: bool,
+    /// O que é projetado direto do celular também é guardado na Mídia, para a próxima vez abrir do
+    /// computador. Ligado por padrão (pedido do usuário).
+    pub keep_phone_media: bool,
     /// Fechar a janela do operador deixa o Lumen na bandeja (perto do relógio),
     /// com os telões abertos, em vez de sair. Desligado por padrão.
     pub close_to_tray: bool,
@@ -237,6 +240,7 @@ impl Default for GeneralSettings {
             song_blank_end: false,
             video_end_hold: false,
             auto_convert: false,
+            keep_phone_media: true,
             close_to_tray: false,
             keep_screen_on: true,
             keep_awake: true,

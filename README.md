@@ -167,8 +167,9 @@ navegador, sem instalar nada:
 
 - **Mídia do celular:** no app, aba Mídia › **Do celular**, aparecem as fotos, vídeos e músicas do
   aparelho (Arquivos abre outras pastas). **Toque** num arquivo, ou em **Projetar**: ele entra no ar
-  **direto do celular, sem ser guardado no computador** (vídeo e música são lidos pelo Wi-Fi enquanto
-  tocam; a foto o computador busca uma vez). O que já está no computador (mesmo nome e tamanho, com um
+  **na hora, direto do celular**, e o computador grava uma cópia enquanto toca, que aparece em **Mídia**
+  quando chega inteira (desligue em Configurações › Vídeos e imagens › "Guardar o que o celular
+  projetar"). No computador, a barra cinza mostra o que já chegou. O que já está no computador (mesmo nome e tamanho, com um
   ✓ verde) abre de lá. O app abre **Tocando agora** com barra, −10/+10 s, tocar/pausar, volume e "Parar
   e limpar a tela".
 - **Guardar no computador:** **segure** o arquivo e toque em **Só enviar**. Com vários selecionados,
