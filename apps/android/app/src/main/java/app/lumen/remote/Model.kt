@@ -162,8 +162,9 @@ data class OutputConfig(val id: String, val name: String, val role: String = "pr
 data class SceneLayer(
     val id: String,
     val type: String,
+    /** Vaga de câmera: só de computador até a 0.3.0. */
     val slot: Int = 0,
-    /** Fonte fixa (id da câmera); sem ela, a câmera da vaga `slot`. */
+    /** A entrada que a câmera mostra (id da câmera). */
     val source: String? = null,
     val x: Float,
     val y: Float,
@@ -226,7 +227,7 @@ data class SceneSet(
     val slots: List<String?> = emptyList(),
     val speaker: String = "",
 ) {
-    /** Câmera que a camada mostra: a fonte fixa ou a da vaga. */
+    /** A entrada que a camada mostra (computador até a 0.3.0: pode vir da vaga). */
     fun cameraOf(l: SceneLayer): String? = l.source ?: slots.getOrNull(l.slot)
 }
 

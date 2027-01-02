@@ -198,8 +198,8 @@ navegador, sem instalar nada:
 - **Som à vista:** cada cena tem uma barra de som, mesmo em silêncio, e um selo só quando há problema
   (*fora do ar*, *sem saída*); barra cinza é som que chega ao Lumen, mas não sai para o público. À
   direita, **Som** tem uma linha por canal em uso (estado, mudo e volume; as saídas continuam na tela
-  Som) e **Fontes** é uma lista curta: a vaga e o desligar ficam no **⋯**, e as câmeras
-  desconectadas, num aviso só.
+  Som) e **Fontes** é uma lista curta: desligar fica no **⋯**, e as câmeras desconectadas, num
+  aviso só.
 - **Modelos prontos:** Projeção, Pregador + projeção, Pregador, Câmera 2, Projeção + câmera no canto,
   Louvor e Logo. *Editar* abre o editor: camadas (câmera, projeção, legenda, nome do pregador, logo,
   fundo) arrastando no quadro 1920×1080, com guias, cantos arredondados, borda, sombra, espelhar,
@@ -209,8 +209,11 @@ navegador, sem instalar nada:
   **Ctrl** desliga as guias enquanto arrasta, **Ctrl + clique** seleciona mais de uma camada.
   **Ctrl+R** tira o corte, **Ctrl+F** cabe na tela, **Ctrl+S** estica na tela, **Ctrl+D** centraliza.
   O corte também pode ser digitado no painel da direita.
-- **Fontes:** as câmeras ocupam vagas (Câmera 1, 2, 3); câmera nova entra na primeira vaga livre.
-  Trocar a câmera da vaga muda todas as cenas que a usam.
+- **Fontes e cenas, como no OBS:** cada câmera, tela, janela ou página ligada é uma entrada; a mesma
+  entrada pode estar em várias cenas. Nas cenas prontas, a primeira câmera ligada entra sozinha.
+- **Som desta cena** (no editor): marque o que sai na igreja com a cena no telão (vídeo, música,
+  quiz, páginas e programas do computador). Nada marcado: o som fica como está. O som de um programa
+  é o do programa inteiro, não de uma janela só.
 - **Usar cenas** (Configurações › Geral, ou Telas): desligado, o telão mostra só o que é projetado e a
   tela Cenas some. Vem desligado numa instalação nova.
 - **Automações** (aba da tela Cenas): para cada conteúdo (Bíblia, música, vídeo, foto…), a cena que
@@ -218,7 +221,7 @@ navegador, sem instalar nada:
 - **Câmeras:** as dos celulares (app) e as **deste computador**: webcam ou placa de captura
   HDMI-USB, lidas pelo **ffmpeg** (`sudo apt install ffmpeg` no Linux).
 - No celular, a aba **Cenas** aparece quando alguma saída usa cenas: prévia/ar, Transição/Corte e
-  ajuste rápido (layout, câmera da vaga).
+  ajuste rápido (layout, câmera da cena).
 
 ### Transmissão (prancha 08)
 

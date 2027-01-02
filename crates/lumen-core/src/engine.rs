@@ -112,12 +112,6 @@ pub enum Command {
     MoveScene { id: String, to: usize },
     /// Volta uma cena de modelo ao original.
     RestoreScene { id: String },
-    /// Troca a câmera de uma vaga (todas as cenas que usam a vaga mudam).
-    SetCameraSlot {
-        slot: usize,
-        #[serde(default)]
-        camera: Option<String>,
-    },
     /// Nome mostrado na camada "nome do pregador".
     SetSpeaker { name: String },
     /// Regra da aba Automações (troca a do mesmo conteúdo na mesma saída).
@@ -710,14 +704,10 @@ impl Engine {
             if let Some(id) = back {
                 s.live_camera = Some(id);
             }
-            // Câmera nova entra na primeira vaga livre (as cenas já a usam).
-            for c in &cameras {
-                let slots = &mut s.scene_set.slots;
-                if !slots.iter().any(|x| x.as_ref() == Some(&c.id)) {
-                    if let Some(free) = slots.iter_mut().find(|x| x.is_none()) {
-                        *free = Some(c.id.clone());
-                    }
-                }
+            // A primeira entrada ligada entra nas câmeras que ainda não têm: as cenas prontas
+            // funcionam sem configurar nada.
+            if let Some(first) = cameras.first() {
+                s.scene_set.first_input(&first.id);
             }
             s.cameras = cameras;
             s.revision += 1;
@@ -1532,13 +1522,6 @@ fn apply_to_state(s: &mut LiveState, cmd: Command, new_item: Option<ServiceItem>
             if !s.scene_set.restore(&id) {
                 return Err(Error::Invalid("esta cena não veio de um modelo".into()));
             }
-        }
-        Command::SetCameraSlot { slot, camera } => {
-            let slots = &mut s.scene_set.slots;
-            if slot >= slots.len() {
-                return Err(Error::Invalid("vaga de câmera inválida".into()));
-            }
-            slots[slot] = camera;
         }
         Command::SetSceneRule { rule } => s.scene_set.set_rule(rule).map_err(Error::Invalid)?,
         Command::UseScenes { on } => s.scene_set.on = on,
@@ -2654,10 +2637,6 @@ mod tests {
     fn scenes_preview_take_and_autos() {
         use crate::scenes::{Auto, Trigger};
         let (e, song) = engine_with_song();
-        // Câmeras novas ocupam as vagas livres.
-        e.set_cameras(vec![Camera { id: "a".into(), name: "A".into() }, Camera { id: "b".into(), name: "B".into() }]);
-        assert_eq!(e.snapshot().scene_set.slots, vec![Some("a".into()), Some("b".into()), None]);
-
         e.apply(Command::ScenePreview { output: "fora".into(), scene: "pastor".into() }).unwrap();
         let b = e.snapshot().buses[0].clone();
         assert_eq!((b.program.as_str(), b.preview.as_str()), ("projecao", "pastor"));

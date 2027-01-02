@@ -11,12 +11,11 @@
   import SceneMixer from "./SceneMixer.svelte";
   import SoundBar from "./SoundBar.svelte";
   import Meter from "./Meter.svelte";
-  import { mediaChannel, sourceSound, type SourceLevel } from "../channels.svelte";
+  import { mediaChannel, inputSound, type SourceLevel } from "../channels.svelte";
   import { sound } from "../sound.svelte";
-  import SourceSound from "./SourceSound.svelte";
   import { levels } from "../levels.svelte";
   import { screens } from "../screens.svelte";
-  import { busOf, cameraOf, layer, slotLabel, usesCamera, type SceneDef } from "../scenes";
+  import { busOf, cameraOf, layer, usesCamera, type SceneDef } from "../scenes";
   import Icon from "./Icon.svelte";
   import { openMenu, openMenuAt, type MenuEntry } from "../context.svelte";
   import SceneRender from "./SceneRender.svelte";
@@ -184,19 +183,8 @@
   }
   // Opções do "⋯" e do botão direito na fonte (celular se desliga no próprio celular).
   const canTurnOff = (id: string) => !inNet && sourceKind(id) !== "phone";
-  const slotOf = (id: string) => s?.scene_set.slots.indexOf(id) ?? -1;
-  function setSlot(id: string, to: number | null) {
-    const from = slotOf(id);
-    if (from >= 0) send({ type: "set_camera_slot", slot: from, camera: null });
-    if (to !== null) send({ type: "set_camera_slot", slot: to, camera: id });
-  }
   const sourceOptions = (id: string): MenuEntry[] => [
     !!browserIdOf(id) && canTurnOff(id) && { label: "Mexer na página", icon: "globe", run: () => (pageOpen = browserIdOf(id)) },
-    "-",
-    // A marcada é a vaga de agora.
-    { label: "Sem vaga", icon: slotOf(id) < 0 ? "check" : undefined, run: () => setSlot(id, null) },
-    ...(s?.scene_set.slots ?? []).map((_, i) => ({ label: slotLabel(i), icon: slotOf(id) === i ? "check" : undefined, run: () => setSlot(id, i) })),
-    "-",
     canTurnOff(id) && { label: "Desligar (não volta sozinha)", icon: "x", run: () => turnOff(id) },
   ];
   const canRetry = (w: WaitingSource) => !w.device.startsWith("janela:") && !w.device.startsWith("tela:") && w.note !== "desconectada";
@@ -204,13 +192,7 @@
     canRetry(w) && { label: "Tentar de novo", icon: "restart", run: () => retry(w) },
     { label: "Esquecer", icon: "x", run: () => forgetSource(w) },
   ];
-  // Vagas com uma câmera que não está aqui (um celular que saiu, por exemplo).
-  const lostSlots = $derived(
-    (s?.scene_set.slots ?? [])
-      .map((id, i) => ({ id, i }))
-      .filter(({ id }) => id && !s!.cameras.some((c) => c.id === id) && !waiting.some((w) => w.camera === id)),
-  );
-  const lost = $derived(waiting.length + lostSlots.length);
+  const lost = $derived(waiting.length);
   const lostText = $derived.by(() => {
     const cameras = waiting.every((w) => !/^(web|tela|janela):/.test(w.device));
     if (lost === 1) return cameras ? "1 câmera desconectada" : "1 fonte fora";
@@ -222,13 +204,12 @@
   const SHORT: Record<SourceKind, string> = { phone: "Celular", pc: "Webcam", screen: "Tela", window: "Janela", browser: "Navegador" };
   const sourceRow = (c: { id: string; name: string }) => ({
     c,
-    slot: slotOf(c.id),
     web: browsers.byCamera(c.id),
     used: inScenes(c.id) ? usedIn(usesCam(c.id)) : "",
     pcSound: !inNet && (sourceKind(c.id) === "window" || sourceKind(c.id) === "screen"),
   });
 
-  // Em quais telões uma vaga (ou a projeção) está no ar agora.
+  // Em quais telões uma entrada (ou a projeção) está no ar agora.
   function usedIn(test: (sc: SceneDef) => boolean) {
     if (!s) return "";
     const names = screens.list
@@ -240,14 +221,14 @@
       .map((o) => o.name);
     return names.length ? `No ar em: ${names.join(", ")}` : "";
   }
-  const usesCam = (id: string) => (sc: SceneDef) => !!s && sc.layers.some(usesCamera(s.scene_set, id));
+  const usesCam = (id: string) => (sc: SceneDef) => sc.layers.some(usesCamera(id));
   const inScenes = (id: string) => !!s && s.scene_set.scenes.some(usesCam(id));
   const usesProjection = (sc: SceneDef) => sc.layers.some((l) => l.visible && l.type === "projection");
 
   // O som que a cena traz. No ar: o que está saindo agora; fora dele: o que vai sair quando entrar.
   function sceneSound(sc: SceneDef, onAir: boolean): SourceLevel {
-    const ids = s ? sc.layers.filter((l) => l.visible && l.type === "camera").map((l) => cameraOf(s.scene_set, l)) : [];
-    const own = ids.flatMap((id) => (id ? (sourceSound(id) ?? []) : []));
+    const ids = sc.layers.filter((l) => l.visible).map(cameraOf);
+    const own = ids.flatMap((id) => (id ? (inputSound(id) ?? []) : []));
     const media = [mediaChannel(false), mediaChannel(true)].flatMap((m) => m ?? []);
     if (onAir) {
       const out = [...media, ...own].filter((x) => !x.status.dim && x.level > 0.02).sort((a, b) => b.level - a.level)[0];
@@ -411,26 +392,27 @@
         </div>
       </div>
       <div class="sources">
-        {#each s.cameras.map(sourceRow) as { c, slot, web, used, pcSound } (c.id)}
+        {#each s.cameras.map(sourceRow) as { c, web, used, pcSound } (c.id)}
           <div class="src" role="group" aria-label={c.name} oncontextmenu={(e) => openMenu(e, sourceOptions(c.id))}>
             <div class="top">
               <span class="feed"><CameraFeed id={c.id} live={live.perf.live_thumbnails} cover /></span>
               <div class="info">
                 <b title={c.name}>{c.name}</b>
                 <span class="muted small" title={web ? shortUrl(web.state?.url || web.url) : SOURCE_DETAIL[sourceKind(c.id)]}>
-                  {SHORT[sourceKind(c.id)]} · {slot >= 0 ? slotLabel(slot) : "sem vaga"}{#if used}{" · "}<span class="onair" title={used}>no ar</span>{:else if !inScenes(c.id)}{" · "}<span title="Escolha uma vaga no ⋯ ou ponha numa cena (Editar cena › Adicionar)">em nenhuma cena</span>{/if}
+                  {SHORT[sourceKind(c.id)]}{#if used}{" · "}<span class="onair" title={used}>no ar</span>{:else if !inScenes(c.id)}{" · "}<span title="Ponha numa cena em Editar cena › Adicionar">em nenhuma cena</span>{/if}
                 </span>
               </div>
               {#if browserIdOf(c.id) && canTurnOff(c.id)}
                 <button class="sm" onclick={() => (pageOpen = browserIdOf(c.id))}>Mexer na página</button>
               {/if}
-              <button class="sm ghost more" aria-label={`Opções: ${c.name}`} title="Vaga da câmera, desligar" onclick={(e) => openMenuAt(e, sourceOptions(c.id))}>⋯</button>
+              {#if canTurnOff(c.id)}
+                <button class="sm ghost more" aria-label={`Opções: ${c.name}`} title="Opções" onclick={(e) => openMenuAt(e, sourceOptions(c.id))}>⋯</button>
+              {/if}
             </div>
             {#if pcSound}
-              {#each [sourceSound(c.id)] as x}
+              {#each [inputSound(c.id)] as x}
                 {#if x}<SoundBar level={x.level} status={x.status} name="Som" />{/if}
               {/each}
-              <SourceSound id={c.id} screen={sourceKind(c.id) === "screen"} />
             {/if}
           </div>
         {/each}
@@ -458,14 +440,6 @@
                     <span class="muted small" title={w.note ?? ""}>{waitingText(w)}</span>
                   </div>
                   <button class="sm ghost more" aria-label={`Opções: ${w.name}`} title="Opções" onclick={(e) => openMenuAt(e, waitingOptions(w))}>⋯</button>
-                </div>
-              </div>
-            {/each}
-            {#each lostSlots as l (l.i)}
-              <div class="src">
-                <div class="info">
-                  <b>{slotLabel(l.i)}</b>
-                  <span class="muted small">desconectada: volta sozinha quando reconectar</span>
                 </div>
               </div>
             {/each}
@@ -567,7 +541,7 @@
   .menu-veil { position: fixed; inset: 0; z-index: 20; }
   .addmenu { position: absolute; right: 0; top: calc(100% + 6px); z-index: 21; width: 300px; display: flex; flex-direction: column;
     padding: 6px; border-radius: 12px; background: var(--s2); border: 1px solid var(--bd); box-shadow: 0 12px 32px rgba(0, 0, 0, 0.45); }
-  .addmenu button { display: flex; align-items: center; gap: 12px; padding: 8px 10px; height: auto; background: none; text-align: left; border-radius: 8px; }
+  .addmenu button { justify-content: flex-start; display: flex; align-items: center; gap: 12px; padding: 8px 10px; height: auto; background: none; text-align: left; border-radius: 8px; }
   .addmenu button:hover, .addmenu button:focus-visible { background: var(--s3); }
   .am-tx { display: flex; flex-direction: column; gap: 2px; }
   .am-tx b { font-size: 13px; }

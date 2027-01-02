@@ -6,7 +6,7 @@ import { DEFAULT_STACK, raiseOf, restack, visualAir } from "./stack";
 import { BUILTIN_BACKGROUNDS } from "./backgrounds";
 import { DEFAULT_GENERAL, normalizeGeneral } from "./settings";
 import { splitVerse, verseChars } from "./bible";
-import { applySceneCommand, defaultSceneSet, fillSlots, runAutos } from "./scenes";
+import { applySceneCommand, defaultSceneSet, firstInput, runAutos } from "./scenes";
 import { applyInteractive, emptyInteractive, quizDue } from "./interactive";
 import { timerElapsed } from "./api";
 import { classifyGpu, recommend, type PerfSettings } from "./perf";
@@ -76,7 +76,7 @@ let state: LiveState = {
   },
 };
 
-fillSlots(state);
+firstInput(state);
 
 // ---------- Saídas (modo demonstração) ----------
 const OUTPUTS_KEY = "lumen-demo-outputs";
@@ -148,7 +148,7 @@ function publish() {
   const ws = state.stage.stats;
   if (singing && ws.worship_since == null) ws.worship_since = Date.now();
   if (!singing && ws.worship_since != null) { ws.worship_ms += Date.now() - ws.worship_since; ws.worship_since = null; }
-  fillSlots(state);
+  firstInput(state);
   state.revision++;
   state = structuredClone(state);
   listeners.forEach((l) => l(state));
@@ -829,7 +829,7 @@ export const mock = {
         state.cameras = state.cameras.filter((c) => c.id !== id);
         if (args?.on) state.cameras.push({ id, name: String(args?.name) });
         if (state.live_camera && !state.cameras.some((c) => c.id === state.live_camera)) state.live_camera = null;
-        fillSlots(state);
+        firstInput(state);
         publish();
         return null;
       }

@@ -124,9 +124,18 @@ scripts/versao.sh       Muda a versão em todos os arquivos (`correcao`, `novida
     (a mesma regra). Escurecer muda a cor da imagem, não o que nela é transparente (`Draw::dimmed`,
     `brightness` no CSS). O telão deixa carregadas as imagens da cena no ar, da prévia e das
     automações (`scene_photos`).
-  - Camada de câmera: uma fonte fixa (`source`: qualquer câmera, tela, janela ou página) ou uma
-    vaga (`slot`; `SLOTS = 3`). `SceneSet::camera_of` resolve. Câmera nova entra sozinha numa vaga
-    livre. `cameras_on_air` diz que fontes aparecem agora (cenas no ar + câmera no telão).
+  - **Entradas, como no OBS** (pedido do usuário; as "vagas de câmera" saíram): a camada de câmera
+    mostra a entrada `source`, e a mesma entrada pode estar em várias cenas; sem ela, "escolha a
+    entrada". Vagas guardadas até a 0.3.0 viram `source` ao abrir (`SceneSet::sane`). A primeira
+    entrada ligada entra nas câmeras se nenhuma tem entrada (`first_input`), para as cenas prontas
+    funcionarem sozinhas. `cameras_on_air` diz que fontes aparecem agora (cenas no ar + câmera no
+    telão).
+  - **Som de cada cena** (`SceneDef.audio`, "Som desta cena" no editor, `SceneSoundPick.svelte`):
+    canais marcados ("video", "music", "quiz", "web:<página>", "pc:<programa>"). Vazio: o som fica
+    como está. Com algo marcado e a cena no ar do telão principal, só o marcado sai para o público
+    (`LiveState::marked`, `heard`); o técnico continua ouvindo vídeo, música e programas (a página do
+    navegador tem um volume só: fora da marca, fica muda). Programa marcado entra na igreja sem
+    precisar da saída marcada na mesa. `None` no `save_scene` (app antigo) mantém o que havia.
   - Cada saída tem um `Bus` com prévia, no ar e transição.
   - Existem modelos prontos (`templates()`).
   - **"Usar cenas"** (`SceneSet.on`, `Command::UseScenes`; pedido do usuário): desligado, a tela
@@ -275,7 +284,7 @@ scripts/versao.sh       Muda a versão em todos os arquivos (`correcao`, `novida
   - **`inTauri`**: dentro do app, chama os comandos Tauri;
   - **`inNet`**: interface servida pela porta 7070 e aberta num navegador (TV, outro PC);
   - **demonstração**: `npm run dev` num navegador comum. Usa `mock.ts`, que **reproduz a lógica do
-    núcleo** em TypeScript (`applySceneCommand`, `runAutos`, `fillSlots` em `scenes.ts`;
+    núcleo** em TypeScript (`applySceneCommand`, `runAutos`, `firstInput` em `scenes.ts`;
     `applyInteractive` em `interactive.ts`). Ao mudar um comando no Rust, atualize o mock.
 - Roteamento em `App.svelte`:
   - `#/output` e `#/output/<id>`: telas de saída;
@@ -301,7 +310,7 @@ scripts/versao.sh       Muda a versão em todos os arquivos (`correcao`, `novida
   | `MediaView` | Mídia: abas Vídeos, Imagens, Áudios e Apresentações ("Usar como fundo da Bíblia" no menu de uma imagem); o olho abre o Visualizar (`MediaPreview`) | — |
   | `QuickSearch` | busca geral do Ctrl+K: Bíblia, músicas, mídia, apresentações, cenas, ações, configurações, telas | — |
   | `PresentationsView`, `ImportView` | Mídia › Apresentações: lista e painel de importar | 09 |
-  | `ScenesView`, `SceneEditor` | cenas; "Adicionar fonte" abre os tipos e a janela de configurar (`AddSource`); à esquerda Prévia, Transição e No ar e, embaixo, as cenas; à direita o som (`SceneMixer`: uma linha por canal em uso) e as fontes em lista curta (vaga e desligar no "⋯"; as que estão fora num aviso só). Cada cartão de cena tem a barra de som mesmo em silêncio, e o selo só quando há problema ("fora do ar", "sem saída"; regras em `channels.svelte.ts`; barra cinza = chega, mas não sai para o público). Fontes com som próprio (janela e tela) mostram barra e estado na lista (`SoundBar`). Sem prancha para o som | 14, 15 |
+  | `ScenesView`, `SceneEditor` | cenas; "Adicionar fonte" abre os tipos e a janela de configurar (`AddSource`); à esquerda Prévia, Transição e No ar e, embaixo, as cenas; à direita o som (`SceneMixer`: uma linha por canal em uso) e as fontes em lista curta (desligar no "⋯"; as que estão fora num aviso só). Cada cartão de cena tem a barra de som mesmo em silêncio, e o selo só quando há problema ("fora do ar", "sem saída"; regras em `channels.svelte.ts`; barra cinza = chega, mas não sai para o público). Fontes com som próprio (janela e tela) mostram barra e estado na lista (`SoundBar`). Sem prancha para o som | 14, 15 |
   | `InteractiveView` | interativos, **uma coisa por vez** (pedido do usuário; a prancha mostra tudo junto): os três cartões à esquerda, as opções do escolhido no meio, a prévia à direita (no quiz, também QR e link público); abre no que está no telão, senão nenhum escolhido (o quiz fica em `QuizPanel`: 10 modelos e o banco de 160 perguntas de `src/lib/quizbank.ts`, quiz rápido sorteado, Manual/Automático, sala de espera) | 10 (a sala de espera não tem prancha; segue o estilo da 10) |
   | `PluginsView` | plugins | 04 |
   | `ScreensView` | telas e saídas | — |
@@ -579,10 +588,9 @@ scripts/versao.sh       Muda a versão em todos os arquivos (`correcao`, `novida
     duração, senão a saída pula a cada volta. Aparelho desligado, repetido ou igual ao da igreja não
     abre player (`extra_plays`). **Medidor:** filtro `astats` da libmpv, lido só com alguma tela
     olhando (`meter::watched`, comando `sound_levels`, `levels.svelte.ts`, `Meter.svelte`).
-    **Som da janela capturada** (`mixer::SourceSound`, `SourceSound.svelte` em Cenas › Fontes): como no
-    OBS, o som do programa segue a fonte (só quando aparece, sempre ou nunca), com entrada e saída de
-    meio segundo. O programa é achado pelo nome da janela (`same_program`) ou escolhido; numa tela
-    inteira, só escolhido. Sai o som do programa inteiro, não de uma aba. O técnico ouve sempre.
+    **Som da janela capturada:** o programa é achado pelo nome da janela (`same_program`) e aparece
+    primeiro no "Som desta cena". Sai o som do programa inteiro, não de uma janela ou aba. Não existe
+    mais a escolha "só quando aparece" na fonte (pedido do usuário: quem manda é a cena).
     **Som na cena** (`SceneDef.sound`): a cena no ar do telão principal abaixa ou cala a música;
   - **som do navegador** (`lumen_render::route`, Linux): o Electron toca numa saída de mentira do
     PipeWire (`lumen_navegador`), e um `pw-loopback` leva a cada saída marcada. Quem abre é a thread

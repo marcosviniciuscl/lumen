@@ -4,6 +4,15 @@ O Windows tem a sua lista do que falta conferir: [WINDOWS.md](WINDOWS.md).
 
 Leia antes o `AGENTS.md` (regras, estrutura, comandos).
 
+## Entradas e som nas cenas (01/01/2027)
+
+Pedido do usuário: como no OBS, só entradas e cenas, e o som de cada cena marcado nela. Saíram as
+vagas de câmera e a escolha "só quando aparece" das fontes. App 0.9.15 (ajuste rápido sem vagas).
+
+Falta conferir no programa aberto: as cenas guardadas continuam com as mesmas câmeras; marcar um som
+numa cena e trocar de cena (o resto fica mudo na igreja e volta); janela com live: o som dela só com a
+cena marcada.
+
 ## Controle para iPhone, pelo navegador (01/01/2027)
 
 Ao vivo, Bíblia, Mídia e Cenas em `http://<computador>:7070/controle`, com o QR em Controle remoto. Sem

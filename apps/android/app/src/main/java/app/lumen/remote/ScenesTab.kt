@@ -441,10 +441,7 @@ private fun QuickAdjust(client: LumenClient, s: LiveState, sc: SceneDef, out: Ou
     var proj by remember { mutableStateOf(sc.layers.any { it.type == "projection" && it.visible }) }
     var logo by remember { mutableStateOf(sc.layers.any { it.type == "logo" && it.visible && it.w < 50 }) }
     val first = sc.layers.firstOrNull { it.type == "camera" }
-    val slot = first?.slot ?: 0
-    // Camada com fonte fixa: a escolha muda só esta cena; com vaga, muda a vaga.
-    val fixed = first?.source != null
-    var camera by remember { mutableStateOf(first?.let { s.sceneSet.cameraOf(it) } ?: s.sceneSet.slots.getOrNull(slot)) }
+    var camera by remember { mutableStateOf(first?.let { s.sceneSet.cameraOf(it) }) }
 
     ModalBottomSheet(onDismissRequest = onClose, sheetState = sheet, containerColor = C.s1) {
         Column(Modifier.verticalScroll(rememberScrollState()).padding(20.dp, 0.dp, 20.dp, 24.dp), verticalArrangement = Arrangement.spacedBy(12.dp)) {
@@ -466,7 +463,7 @@ private fun QuickAdjust(client: LumenClient, s: LiveState, sc: SceneDef, out: Ou
                 }
             }
             if (s.cameras.isNotEmpty()) {
-                SectionLabel(if (fixed) "Câmera desta cena" else "Câmera da vaga ${if (slot == 0) "principal" else "${slot + 1}"}", modifier = Modifier.padding(top = 8.dp))
+                SectionLabel("Câmera desta cena", modifier = Modifier.padding(top = 8.dp))
                 Row(Modifier.horizontalScroll(rememberScrollState()), horizontalArrangement = Arrangement.spacedBy(10.dp)) {
                     s.cameras.forEach { c ->
                         val on = camera == c.id
@@ -495,8 +492,7 @@ private fun QuickAdjust(client: LumenClient, s: LiveState, sc: SceneDef, out: Ou
             Row(horizontalArrangement = Arrangement.spacedBy(10.dp), modifier = Modifier.padding(top = 4.dp)) {
                 FlatButton("Cancelar", Modifier.weight(0.7f).height(46.dp)) { onClose() }
                 FlatButton("Aplicar na prévia", Modifier.weight(1f).height(46.dp), primary = true) {
-                    if (!fixed && camera != s.sceneSet.slots.getOrNull(slot)) client.send(cmd("set_camera_slot", "slot" to slot, "camera" to camera))
-                    val next = rebuild(sc, layout, name, proj, logo, if (fixed) camera else null)
+                    val next = rebuild(sc, layout, name, proj, logo, camera)
                     client.send(cmd("save_scene", "scene" to LumenJson.encodeToJsonElement(next)))
                     client.send(cmd("scene_preview", "output" to out.id, "scene" to sc.id))
                     onClose()

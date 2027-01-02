@@ -134,7 +134,7 @@
         const info = await api.browserSave({ id: "", name, url, muted: false, volume: 100 });
         await api.browserSetOn(info.id, true);
       }
-      live.showInfo("Fonte adicionada. Ponha numa cena em Editar cena › Adicionar, ou escolha uma vaga no cartão dela.");
+      live.showInfo("Fonte adicionada. Ponha numa cena em Editar cena › Adicionar.");
       close();
     } catch (e) {
       live.showError(String(e));
@@ -169,7 +169,7 @@
 
     <div class="as-body">
       {#if kind === "phone"}
-        <p>No celular, abra o app <b>Lumen</b> e toque em <b>Câmera do celular</b> (aba Mais). Ele aparece em Fontes sozinho, já numa vaga livre.</p>
+        <p>No celular, abra o app <b>Lumen</b> e toque em <b>Câmera do celular</b> (aba Mais). Ele aparece em Fontes sozinho; ponha-o numa cena em Editar cena › Adicionar.</p>
         {#if phones.length}
           <span class="label">Conectados agora</span>
           {#each phones as c (c.id)}<div class="row"><Icon name="phone" size={16} /> {c.name}</div>{/each}

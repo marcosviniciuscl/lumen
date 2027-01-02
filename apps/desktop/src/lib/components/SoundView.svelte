@@ -9,7 +9,7 @@
   import { screens } from "../screens.svelte";
   import { sound } from "../sound.svelte";
   import { busOf, type SceneDef, type SceneSound } from "../scenes";
-  import { after, CHURCH, outColor, outProblem, programOf, soundOuts, TECH, withOut, withoutOut, withProgram, withRoute, type ChannelId, type SoundOut } from "../mixer";
+  import { after, CHURCH, markedNow, outColor, outProblem, programOf, soundOuts, TECH, withOut, withoutOut, withProgram, withRoute, type ChannelId, type SoundOut } from "../mixer";
   import type { GeneralSettings } from "../api";
   import Fader from "./Fader.svelte";
   import Icon from "./Icon.svelte";
@@ -47,9 +47,9 @@
   type Row = { id: string; icon: string; name: string; note: string; volume: number; muted: boolean; level: number;
     /** Por onde sai. `route` liga ou desliga uma saída; sem ela, as saídas são fixas. */
     routes: string[]; route?: (out: string) => void;
-    /** O som segue uma janela capturada: sai na igreja mesmo sem marcar. */
-    follows?: boolean;
-    /** A janela está fora do telão: agora só o técnico ouve. */
+    /** Marcado na cena no ar: a igreja entra sozinha. */
+    picked?: boolean;
+    /** A cena no ar não o marcou: agora só o técnico ouve. */
     held?: boolean;
     set: (v: number) => void; mute: () => void; forget?: () => void };
   const rows = $derived.by<Row[]>(() => {
@@ -61,7 +61,8 @@
     });
     const to = (c: ChannelId) => ({ routes: snd.routes[c], route: (o: string) => save(withRoute(g, c, o)) });
     const video = s.live_media?.kind === "video" ? s.live_media : null;
-    return [
+    const marked = markedNow(s);
+    const list: Row[] = [
       { id: "video", icon: "video", name: "Vídeo", note: video ? (video.name ?? video.file) : "nenhum no ar",
         volume: s.playback.volume, muted: s.playback.muted, level: levels.video, ...media(false), ...to("video") },
       { id: "music", icon: "music", name: "Música", note: s.live_audio ? (s.live_audio.name ?? s.live_audio.file) : "nenhuma tocando",
@@ -76,6 +77,9 @@
         volume: snd.preview_volume, muted: snd.preview_muted, level: levels.preview, routes: [TECH],
         set: (v) => save({ sound: { ...snd, preview_volume: v } }), mute: () => save({ sound: { ...snd, preview_muted: !snd.preview_muted } }) },
     ];
+    // A cena no ar marcou outros sons: vídeo, música e quiz ficam só no técnico.
+    const out = (id: string) => !!marked && ["video", "music", "quiz"].includes(id) && !marked.includes(id);
+    return list.map((r) => (out(r.id) ? { ...r, held: true, note: "fora pela cena" } : r));
   });
 
   // Os programas do computador: os abertos agora e os que já foram ajustados.
@@ -88,11 +92,13 @@
       const p = programOf(g, name);
       const now = pc.programs.find((x) => x.name === name);
       const links = pc.follows.filter((f) => f.program === name);
-      const plain = p.routes.every((r) => r === TECH);
+      const marked = live.state && markedNow(live.state);
+      const picked = !!marked?.includes(`pc:${name}`);
+      const out = !!marked && !picked;
       return {
-        id: `pc:${name}`, icon: "monitor", name, follows: links.length > 0, held: links.length > 0 && !links.some((f) => f.on),
-        note: links.length ? (links.some((f) => f.on) ? "saindo agora" : links.every((f) => f.when === "never") ? "só o técnico" : "fora do telão") : now ? "aberto" : "fechado", volume: p.volume, muted: p.muted, level: now?.level ?? 0,
-        routes: links.length && plain ? [...p.routes, CHURCH] : p.routes,
+        id: `pc:${name}`, icon: "monitor", name, picked, held: out,
+        note: out ? "fora pela cena" : picked ? "marcado na cena" : links.length ? "janela capturada" : now ? "aberto" : "fechado", volume: p.volume, muted: p.muted, level: now?.level ?? 0,
+        routes: picked && !p.routes.includes(CHURCH) ? [...p.routes, CHURCH] : p.routes,
         route: (o) => save(withProgram(g, { ...p, routes: p.routes.includes(o) ? p.routes.filter((x) => x !== o) : [...p.routes, o] })),
         set: (v) => save(withProgram(g, { ...p, volume: v })),
         mute: () => save(withProgram(g, { ...p, muted: !p.muted })),
@@ -102,8 +108,8 @@
   });
 
   const goes = (r: Row, o: SoundOut) => r.routes.includes(o.id);
-  // A igreja entra sozinha no som que segue uma janela.
-  const implied = (r: Row, o: SoundOut) => !!r.follows && !!g && o.id === CHURCH && programOf(g, r.name).routes.every((x) => x === TECH);
+  // Marcado na cena no ar, a igreja entra sozinha.
+  const implied = (r: Row, o: SoundOut) => !!r.picked && !!g && o.id === CHURCH && !programOf(g, r.name).routes.includes(CHURCH);
   // Não sai em lugar nenhum: nada marcado, ou só saídas que não tocam agora.
   const nowhere = (r: Row) => !!r.route && !outs.some((o) => goes(r, o) && !outProblem(o, outs, sound.devices));
   const at = (key: string, v: number) => dragging[key] ?? v;
@@ -175,7 +181,7 @@
       <span>{r.route ? "Sai em" : "Só sai em"}</span>
       {#each outs.filter((o) => r.route || goes(r, o)) as o (o.id)}
         <button class="snd-chip" style:--c={outColor(outs, o.id)} aria-pressed={goes(r, o)} disabled={!r.route || implied(r, o)}
-          title={implied(r, o) ? "Segue a janela capturada. Mude em Cenas › Fontes" : !r.route ? "O Visualizar só toca na saída do técnico" : goes(r, o) ? `Sai em ${o.name}` : `Não sai em ${o.name}`}
+          title={implied(r, o) ? "Marcado na cena que está no ar" : !r.route ? "O Visualizar só toca na saída do técnico" : goes(r, o) ? `Sai em ${o.name}` : `Não sai em ${o.name}`}
           onclick={() => r.route?.(o.id)}><i></i><span>{o.name}</span></button>
       {/each}
     </div>

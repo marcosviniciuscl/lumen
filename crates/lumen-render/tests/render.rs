@@ -497,8 +497,7 @@ fn scene_output(g: Arc<Gpu>, layers: Vec<SceneLayer>) -> (Output, LiveState) {
     let mut st = state();
     st.cameras = vec![lumen_core::model::Camera { id: "cel".into(), name: "Celular".into() }];
     st.scene_set.on = true;
-    st.scene_set.slots = vec![Some("cel".into()), None, None];
-    st.scene_set.scenes = vec![SceneDef { id: "a".into(), name: "A".into(), layers, auto: vec![], template: None, sound: Default::default() }];
+    st.scene_set.scenes = vec![SceneDef { id: "a".into(), name: "A".into(), layers, auto: vec![], template: None, sound: Default::default(), audio: None }];
     st.buses = vec![Bus { output: "main".into(), program: "a".into(), preview: "a".into(), transition_ms: 0, last_ms: 0, held: None }];
     (o, st)
 }
@@ -511,7 +510,7 @@ fn near(c: [u8; 4], want: [u8; 3], tol: i32) -> bool {
 #[test]
 fn scene_camera_beside_projection() {
     let Some(g) = gpu() else { return };
-    let cam = scene_layer("cam", LayerKind::Camera { slot: 0, source: None }, 0.0, 0.0, 50.0, 100.0);
+    let cam = scene_layer("cam", LayerKind::Camera { source: Some("cel".into()), slot: 0 }, 0.0, 0.0, 50.0, 100.0);
     let proj = scene_layer("proj", LayerKind::Projection, 50.0, 25.0, 50.0, 50.0);
     let (mut o, st) = scene_output(g, vec![cam, proj]);
     o.set_state(st);
@@ -533,7 +532,7 @@ fn scene_camera_beside_projection() {
 fn scene_camera_mirror_and_crop() {
     let Some(g) = gpu() else { return };
     // Espelhada: o azul vai para a esquerda.
-    let mut cam = scene_layer("cam", LayerKind::Camera { slot: 0, source: None }, 0.0, 0.0, 100.0, 100.0);
+    let mut cam = scene_layer("cam", LayerKind::Camera { source: Some("cel".into()), slot: 0 }, 0.0, 0.0, 100.0, 100.0);
     cam.mirror = true;
     let (mut o, st) = scene_output(g.clone(), vec![cam.clone()]);
     o.set_state(st);
@@ -553,7 +552,7 @@ fn scene_camera_mirror_and_crop() {
 #[test]
 fn scene_rounded_corners_and_shadow() {
     let Some(g) = gpu() else { return };
-    let mut cam = scene_layer("cam", LayerKind::Camera { slot: 0, source: None }, 25.0, 25.0, 50.0, 50.0);
+    let mut cam = scene_layer("cam", LayerKind::Camera { source: Some("cel".into()), slot: 0 }, 25.0, 25.0, 50.0, 50.0);
     cam.radius = 60;
     cam.shadow = Strength::Strong;
     cam.border = Strength::Strong;
@@ -583,7 +582,7 @@ fn scene_rounded_corners_and_shadow() {
 #[test]
 fn scene_without_projection_black_and_name() {
     let Some(g) = gpu() else { return };
-    let cam = scene_layer("cam", LayerKind::Camera { slot: 1, source: None }, 0.0, 0.0, 100.0, 100.0);
+    let cam = scene_layer("cam", LayerKind::Camera { source: None, slot: 0 }, 0.0, 0.0, 100.0, 100.0);
     let name = scene_layer("nome", LayerKind::Name, 5.0, 80.0, 40.0, 10.0);
     let (mut o, mut st) = scene_output(g, vec![cam, name]);
     st.scene_set.speaker = "Pr. João Silva".into();
@@ -608,7 +607,7 @@ fn scene_without_projection_black_and_name() {
 #[test]
 fn scene_switch_and_plain_projection() {
     let Some(g) = gpu() else { return };
-    let cam = scene_layer("cam", LayerKind::Camera { slot: 0, source: None }, 0.0, 0.0, 100.0, 100.0);
+    let cam = scene_layer("cam", LayerKind::Camera { source: Some("cel".into()), slot: 0 }, 0.0, 0.0, 100.0, 100.0);
     let (mut o, mut st) = scene_output(g.clone(), vec![cam]);
     st.scene_set.scenes.push(SceneDef {
         id: "b".into(),
@@ -617,6 +616,7 @@ fn scene_switch_and_plain_projection() {
         auto: vec![],
         template: None,
         sound: Default::default(),
+        audio: None,
     });
     o.set_state(st.clone());
     let img = o.render_rgba();
@@ -691,7 +691,7 @@ fn scene_images_stack_like_any_layer() {
     // Metade esquerda verde, metade direita transparente.
     image::RgbaImage::from_fn(100, 100, |x, _| if x < 50 { image::Rgba([0, 200, 0, 255]) } else { image::Rgba([0, 0, 0, 0]) }).save(dir.join("arte.png")).unwrap();
     let photo = |file: &str, dark| LayerKind::Photo { file: file.into(), zoom: 100, pan_x: 50.0, pan_y: 50.0, turn: 0, dark };
-    let cam = scene_layer("cam", LayerKind::Camera { slot: 0, source: None }, 0.0, 0.0, 50.0, 100.0);
+    let cam = scene_layer("cam", LayerKind::Camera { source: Some("cel".into()), slot: 0 }, 0.0, 0.0, 50.0, 100.0);
     let layers = vec![scene_layer("a", photo("fundo.png", 0), 0.0, 0.0, 100.0, 100.0), cam, scene_layer("b", photo("arte.png", 50), 25.0, 25.0, 50.0, 50.0)];
     let (_, st) = scene_output(g.clone(), layers);
     let cfg = lumen_core::stage::OutputConfig { scenes: true, ..Default::default() };
@@ -714,7 +714,7 @@ fn scene_images_stack_like_any_layer() {
 #[test]
 fn scene_caption_and_corner_logo() {
     let Some(g) = gpu() else { return };
-    let cam = scene_layer("cam", LayerKind::Camera { slot: 0, source: None }, 0.0, 0.0, 100.0, 100.0);
+    let cam = scene_layer("cam", LayerKind::Camera { source: Some("cel".into()), slot: 0 }, 0.0, 0.0, 100.0, 100.0);
     let mut cap = scene_layer("leg", LayerKind::Caption, 10.0, 72.0, 80.0, 20.0);
     cap.enter = Enter::SlideUp;
     let logo = scene_layer("logo", LayerKind::Logo, 78.0, 4.0, 18.0, 8.0);

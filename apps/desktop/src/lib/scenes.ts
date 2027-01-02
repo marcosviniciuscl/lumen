@@ -3,7 +3,6 @@
 import { layers } from "./stack";
 import type { LiveState } from "./api";
 
-export const SLOTS = 3;
 
 /** Foto da Mídia (em geral atrás de tudo). Os campos ausentes valem o padrão do Rust. */
 export type PhotoKind = {
@@ -22,7 +21,7 @@ export type PhotoKind = {
 export type LayerKind =
   /** Fonte fixa (`source`, id da câmera: celular, webcam, tela, janela, página…)
    * ou, sem ela, a câmera da vaga `slot`. */
-  | { type: "camera"; slot: number; source?: string | null }
+  | { type: "camera"; source?: string | null }
   | { type: "projection" }
   | { type: "caption" }
   | { type: "name" }
@@ -107,9 +106,11 @@ export type Held = { scene: string; base: string };
 export type Auto = { on: Trigger; output: string };
 /** O que acontece com a música enquanto a cena está no ar. */
 export type SceneSound = "keep" | "duck" | "mute";
-export type SceneDef = { id: string; name: string; layers: Layer[]; auto: Auto[]; template: string | null; sound?: SceneSound };
+export type SceneDef = {
+  /** Os sons que saem com a cena no telão ("video", "web:<id>", "pc:<programa>"…); vazio: como está. */
+  audio?: string[] | null; id: string; name: string; layers: Layer[]; auto: Auto[]; template: string | null; sound?: SceneSound };
 /** `on`: "Usar cenas". Desligado, os telões mostram só o que é projetado. */
-export type SceneSet = { on: boolean; rules: Rule[]; scenes: SceneDef[]; slots: (string | null)[]; speaker: string };
+export type SceneSet = { on: boolean; rules: Rule[]; scenes: SceneDef[]; speaker: string };
 export type Bus = { output: string; program: string; preview: string; transition_ms: number; last_ms: number; held?: Held };
 
 export type SceneCommand =
@@ -121,7 +122,6 @@ export type SceneCommand =
   | { type: "delete_scene"; id: string }
   | { type: "move_scene"; id: string; to: number }
   | { type: "restore_scene"; id: string }
-  | { type: "set_camera_slot"; slot: number; camera: string | null }
   | { type: "set_speaker"; name: string }
   | { type: "set_scene_rule"; rule: Rule }
   | { type: "use_scenes"; on: boolean };
@@ -135,18 +135,15 @@ export const layerLabel: Record<LayerKind["type"], string> = {
   background: "Fundo",
   photo: "Imagem",
 };
-export const slotLabel = (slot: number) => (slot === 0 ? "Câmera principal" : `Câmera ${slot + 1}`);
-/** Câmera que a camada mostra: a fonte fixa ou a da vaga. */
-export const cameraOf = (set: SceneSet, l: LayerKind) =>
-  l.type !== "camera" ? null : l.source ? l.source : (set.slots[l.slot] ?? null);
-/** Título da camada. Com a lista de câmeras, a fonte fixa aparece pelo nome. */
+/** A entrada que a camada mostra. */
+export const cameraOf = (l: LayerKind) => (l.type === "camera" ? (l.source ?? null) : null);
+/** Título da camada. Com a lista de entradas, a câmera aparece pelo nome. */
 export const layerTitle = (l: LayerKind, cameras: { id: string; name: string }[] = []) =>
   l.type !== "camera" ? layerLabel[l.type]
   : l.source ? (cameras.find((c) => c.id === l.source)?.name ?? "Fonte desligada")
-  : slotLabel(l.slot);
-/** A camada usa esta câmera (pela fonte fixa ou pela vaga em que ela está). */
-export const usesCamera = (set: SceneSet, id: string) => (l: Layer) =>
-  l.visible && l.type === "camera" && cameraOf(set, l) === id;
+  : "Câmera";
+/** A camada mostra esta entrada. */
+export const usesCamera = (id: string) => (l: Layer) => l.visible && l.type === "camera" && l.source === id;
 export const TRIGGERS: { id: Trigger; label: string; icon: string }[] = [
   { id: "bible", label: "Bíblia", icon: "book" },
   { id: "song", label: "Música", icon: "music" },
@@ -168,31 +165,31 @@ const nameTag = (x: number, y: number) => layer("nome", { type: "name" }, x, y, 
 
 /** Modelos que já vêm no Lumen (iguais aos do núcleo). */
 export function templates(): SceneDef[] {
-  const cam = (slot: number): LayerKind => ({ type: "camera", slot });
+  const cam = (): LayerKind => ({ type: "camera" });
   const def = (id: string, name: string, layers: Layer[]): SceneDef => ({ id, name, layers, auto: [], template: id });
   return [
     def("projecao", "Só projeção", [layer("projecao", { type: "projection" }, 0, 0, 100, 100)]),
     def("pastor-projecao", "Pastor + projeção", [
       layer("fundo", { type: "background" }, 0, 0, 100, 100),
-      layer("camera", cam(0), 2, 26.5, 47, 47, { radius: 16, shadow: "soft" }),
+      layer("camera", cam(), 2, 26.5, 47, 47, { radius: 16, shadow: "soft" }),
       layer("projecao", { type: "projection" }, 51, 26.5, 47, 47, { radius: 16, shadow: "soft" }),
       nameTag(3.5, 62),
     ]),
-    def("pastor", "Pastor", [layer("camera", cam(0), 0, 0, 100, 100), nameTag(4, 80)]),
-    def("camera-2", "Câmera lá fora", [layer("camera", cam(1), 0, 0, 100, 100)]),
+    def("pastor", "Pastor", [layer("camera", cam(), 0, 0, 100, 100), nameTag(4, 80)]),
+    def("camera-2", "Câmera lá fora", [layer("camera", cam(), 0, 0, 100, 100)]),
     def("projecao-canto", "Projeção + pastor no canto", [
       layer("projecao", { type: "projection" }, 0, 0, 100, 100),
-      layer("camera", cam(0), 71, 69, 26, 26, { radius: 14, shadow: "strong" }),
+      layer("camera", cam(), 71, 69, 26, 26, { radius: 14, shadow: "strong" }),
     ]),
     def("louvor", "Louvor (celular)", [
-      layer("camera", cam(2), 0, 0, 100, 100),
+      layer("camera", cam(), 0, 0, 100, 100),
       layer("legenda", { type: "caption" }, 6, 76, 88, 17),
     ]),
     def("logo", "Logo / intervalo", [layer("logo", { type: "logo" }, 0, 0, 100, 100)]),
   ];
 }
 
-export const defaultSceneSet = (): SceneSet => ({ on: false, rules: [], scenes: templates(), slots: Array(SLOTS).fill(null), speaker: "" });
+export const defaultSceneSet = (): SceneSet => ({ on: false, rules: [], scenes: templates(), speaker: "" });
 
 /** Prévia/ar da saída (ar = primeira cena quando nunca mexeram). */
 export function busOf(s: Pick<LiveState, "buses" | "scene_set">, output: string): Bus {
@@ -250,7 +247,6 @@ export function applySceneCommand(s: LiveState, cmd: { type: string } & Record<s
       for (const l of sc.layers) {
         l.w = clamp(l.w, 1, 200); l.h = clamp(l.h, 1, 200);
         if (l.type === "camera") {
-          l.slot = clamp(l.slot ?? 0, 0, SLOTS - 1);
           if (!l.source?.trim()) delete l.source;
         }
         if (l.type === "photo") {
@@ -291,7 +287,6 @@ export function applySceneCommand(s: LiveState, cmd: { type: string } & Record<s
       Object.assign(cur, { ...t, id: cur.id, auto: cur.auto });
       return true;
     }
-    case "set_camera_slot": set.slots[c.slot] = c.camera; return true;
     case "set_scene_rule":
       set.rules = set.rules.filter((r) => !(r.on === c.rule.on && r.output === c.rule.output));
       if (useful(c.rule)) set.rules.push(structuredClone(c.rule));
@@ -343,11 +338,9 @@ export function runAutos(before: LiveState, s: LiveState) {
   }
 }
 
-/** Câmera nova ocupa a primeira vaga livre. */
-export function fillSlots(s: LiveState) {
-  for (const c of s.cameras) {
-    if (s.scene_set.slots.includes(c.id)) continue;
-    const free = s.scene_set.slots.indexOf(null);
-    if (free >= 0) s.scene_set.slots[free] = c.id;
-  }
+/** A primeira entrada ligada entra nas câmeras que ainda não têm (igual ao `set_cameras` do núcleo). */
+export function firstInput(s: LiveState) {
+  const cams = s.scene_set.scenes.flatMap((sc) => sc.layers).filter((l) => l.type === "camera");
+  const first = s.cameras[0]?.id;
+  if (first && !cams.some((l) => l.source)) for (const l of cams) l.source = first;
 }

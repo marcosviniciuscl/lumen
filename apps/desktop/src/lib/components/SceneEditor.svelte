@@ -1,19 +1,20 @@
 <script lang="ts">
   // Editor de cena (prancha 15): camadas arrastáveis num quadro 1920×1080,
-  // layouts rápidos, vagas de câmera, automação e propriedades da camada.
+  // layouts rápidos, som da cena e propriedades da camada.
   import { api, inNet, type OutputConfig, type Slide, type WaitingSource } from "../api";
   import { live } from "../live.svelte";
   import { ownKeys } from "../controls.svelte";
   import { SOURCE_DETAIL, sourceKind } from "../sources";
   import { mediaUrl } from "../media";
   import {
-    NO_CROP, SLOTS, coversAll, hasCrop, isBackdrop, isBehind, layer, layerTitle, putPhoto, slotLabel, sourceBox, templates, withPhotos,
+    NO_CROP, cameraOf, coversAll, hasCrop, isBackdrop, isBehind, layer, layerTitle, putPhoto, sourceBox, templates, withPhotos,
     type Crop, type Enter, type Fit, type Layer, type LayerKind, type SceneDef, type Strength,
   } from "../scenes";
   import Icon from "./Icon.svelte";
   import { openMenu, type MenuEntry } from "../context.svelte";
   import PhotoPicker from "./PhotoPicker.svelte";
   import SceneRender from "./SceneRender.svelte";
+  import SceneSoundPick from "./SceneSoundPick.svelte";
   import Select from "./Select.svelte";
 
   let { scene, isNew, output, onclose }: { scene: SceneDef; isNew: boolean; output: OutputConfig | null; onclose: () => void } =
@@ -96,12 +97,13 @@
   }
 
   // ---- Layouts rápidos ----
-  const cam = (slot: number): LayerKind => ({ type: "camera", slot });
-  // A câmera principal dos layouts rápidos é a que a cena já usa (fonte ou vaga).
-  const cam0 = (): LayerKind => {
-    const c = draft.layers.find((l) => l.type === "camera");
-    return c?.type === "camera" ? (c.source ? { type: "camera", slot: c.slot, source: c.source } : cam(c.slot)) : cam(0);
+  // Os layouts rápidos usam as entradas que a cena já tem e, faltando, as outras ligadas.
+  const inputs = () => {
+    const mine = draft.layers.flatMap((l) => cameraOf(l) ?? []);
+    return [...new Set([...mine, ...s.cameras.map((c) => c.id)])];
   };
+  const cam = (i: number): LayerKind => ({ type: "camera", source: inputs()[i] ?? null });
+  const cam0 = (): LayerKind => cam(0);
   const proj: LayerKind = { type: "projection" };
   const bg = () => layer("fundo", { type: "background" }, 0, 0, 100, 100);
   const quick: { id: string; label: string; make: () => Layer[] }[] = [
@@ -124,10 +126,9 @@
   // ---- Camadas ----
   let addOpen = $state(false);
   type Addable = { label: string; kind: LayerKind; box: [number, number, number, number]; group?: string };
-  // Qualquer fonte ligada (celular, webcam, tela, janela, página), as vagas e o resto.
+  // Qualquer entrada ligada (celular, webcam, tela, janela, página) e o resto.
   const addable = $derived<Addable[]>([
-    ...s.cameras.map((c): Addable => ({ label: c.name, kind: { type: "camera", slot: 0, source: c.id }, box: [60, 55, 36, 36], group: "Fontes" })),
-    ...Array.from({ length: SLOTS }, (_, i): Addable => ({ label: `${slotLabel(i)} (vaga)`, kind: cam(i), box: [60, 55, 36, 36], group: "Vagas" })),
+    ...s.cameras.map((c): Addable => ({ label: c.name, kind: { type: "camera", source: c.id }, box: [60, 55, 36, 36], group: "Entradas" })),
     { label: "Projeção", kind: proj, box: [0, 0, 100, 100], group: "Outras camadas" },
     { label: "Legenda (letra/versículo)", kind: { type: "caption" }, box: [6, 76, 88, 17] },
     { label: "Nome do pregador", kind: { type: "name" }, box: [4, 80, 34, 9] },
@@ -242,8 +243,7 @@
           const off = s.cameras.some((c) => c.id === l.source) ? "" : waiting.some((w) => w.camera === l.source) ? " · esperando voltar" : " · desligada";
           return `${SOURCE_DETAIL[sourceKind(l.source)]}${off}`;
         }
-        const id = s.scene_set.slots[l.slot];
-        return `vaga → ${s.cameras.find((c) => c.id === id)?.name ?? "sem câmera"}`;
+        return "escolha a entrada";
       }
       case "projection": return "saída do Lumen";
       case "caption": return "letra ou versículo no ar";
@@ -254,29 +254,23 @@
     }
   };
   const srcIcon = (id: string) => ({ phone: "phone", pc: "video", screen: "monitor", window: "monitor", browser: "globe" })[sourceKind(id)];
-  // Fonte da camada de câmera: qualquer fonte ligada ou uma vaga.
+  // A entrada que a camada de câmera mostra.
   function sourceOptions(l: Layer) {
     if (l.type !== "camera") return [];
-    const opts = s.cameras.map((c) => ({ value: `src:${c.id}`, label: c.name }));
-    if (l.source && !s.cameras.some((c) => c.id === l.source)) opts.push({ value: `src:${l.source}`, label: `${layerTitle(l, named)} (desligada)` });
-    for (let i = 0; i < SLOTS; i++) {
-      const now = s.cameras.find((c) => c.id === s.scene_set.slots[i])?.name;
-      opts.push({ value: `slot:${i}`, label: `Vaga: ${slotLabel(i)}${now ? ` (agora: ${now})` : ""}` });
-    }
+    const opts = s.cameras.map((c) => ({ value: c.id, label: c.name }));
+    if (!l.source) opts.unshift({ value: "", label: "Escolha a entrada" });
+    else if (!s.cameras.some((c) => c.id === l.source)) opts.push({ value: l.source, label: `${layerTitle(l, named)} (desligada)` });
     return opts;
   }
   function setSource(v: string) {
     change(() => {
-      for (const l of group) {
-        if (l.type !== "camera") continue;
-        if (v.startsWith("src:")) l.source = v.slice(4);
-        else {
-          delete l.source;
-          l.slot = Number(v.slice(5));
-        }
-      }
+      for (const l of group) if (l.type === "camera") l.source = v || null;
     });
   }
+  /** Som marcado e música: da cena toda (o Desfazer vale também para eles). */
+  const setSound = (v: Partial<SceneDef>) => change(() => Object.assign(draft, v));
+  // As janelas desta cena, para o programa delas aparecer primeiro no som.
+  const windows = $derived(draft.layers.flatMap((l) => cameraOf(l) ?? []).filter((id) => sourceKind(id) === "window"));
   const kindIcon: Record<LayerKind["type"], string> = {
     camera: "video", projection: "monitor", caption: "type", name: "type", logo: "star", background: "layers", photo: "image",
   };
@@ -605,15 +599,7 @@
         {/each}
       </div>
 
-      <span class="label">Vagas de câmera</span>
-      <p class="muted small">As cenas usam vagas, não câmeras fixas. Troque a câmera de uma vaga e todas as cenas que a usam mudam juntas.</p>
-      {#each s.scene_set.slots as id, i}
-        <label class="field">{slotLabel(i)}
-          <Select value={id ?? ""} onchange={(v) => live.send({ type: "set_camera_slot", slot: i, camera: v || null })}
-            options={[{ value: "", label: "Nenhuma" }, ...s.cameras.map((c) => ({ value: c.id, label: c.name })),
-              ...(id && !s.cameras.some((c) => c.id === id) ? [{ value: id, label: "Desconectada" }] : [])]} />
-        </label>
-      {/each}
+      <SceneSoundPick scene={draft} {windows} onchange={setSound} />
       <label class="field">Nome do pregador
         <input value={s.scene_set.speaker} placeholder="Ex.: Pr. João Silva"
           onchange={(e) => live.send({ type: "set_speaker", name: e.currentTarget.value })} />
@@ -680,10 +666,10 @@
           <span class="muted small">{sel.type === "camera" ? "Camada de vídeo" : sel.type === "projection" ? "Saída do Lumen" : sel.type === "photo" ? (isBackdrop(draft.layers, sel) ? "Fundo da cena" : "Imagem da Mídia") : "Camada de texto e imagem"}</span>
         </div>
         {#if sel.type === "camera"}
-          <label class="field">Fonte
-            <Select value={sel.source ? `src:${sel.source}` : `slot:${sel.slot}`} onchange={setSource} options={sourceOptions(sel)} />
+          <label class="field">Entrada
+            <Select value={sel.source ?? ""} onchange={setSource} options={sourceOptions(sel)} />
           </label>
-          <p class="muted small">{sel.source ? "Esta camada mostra sempre esta fonte." : "A vaga mostra a câmera escolhida para ela; trocar a câmera da vaga muda todas as cenas que a usam."}</p>
+          <p class="muted small">A mesma entrada pode estar em várias cenas.</p>
         {/if}
         {#if sel.type === "background"}
           <button class="sm" onclick={() => (picking = { swap: sel?.id ?? null })}><Icon name="image" size={14} /> Usar uma imagem no lugar</button>
@@ -795,8 +781,8 @@
   .center { background: var(--s1); border-radius: 14px; padding: 18px 24px; display: flex; flex-direction: column; gap: 12px; overflow-y: auto; }
   .label { font-size: 11px; font-weight: 800; letter-spacing: 0.12em; color: var(--dim); text-transform: uppercase; margin-top: 8px; }
   .small { font-size: 12px; line-height: 1.45; margin: 0; }
-  .quick { display: grid; grid-template-columns: repeat(3, 1fr); gap: 8px; }
-  .q { height: auto; padding: 8px 6px; display: flex; flex-direction: column; align-items: center; gap: 6px; font-size: 11px;
+  .quick { display: grid; grid-template-columns: repeat(3, minmax(0, 1fr)); gap: 8px; }
+  .q { height: auto; white-space: normal; padding: 8px 4px; display: flex; flex-direction: column; align-items: center; gap: 6px; font-size: 11px;
     background: var(--s2); border-radius: 10px; color: var(--mu); }
   .q:hover { color: var(--tx); box-shadow: 0 0 0 2px var(--pr); }
   /* Desenho de cada layout: roxo = projeção, marrom = câmera, branco = legenda. */

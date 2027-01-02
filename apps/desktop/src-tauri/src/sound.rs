@@ -21,7 +21,8 @@ use std::sync::{Arc, Mutex};
 use std::time::{Duration, Instant};
 
 use lumen_core::interactive::{Cue, QuizCues, Showing};
-use lumen_core::mixer::{sink, Captured, Channel, Play, When};
+use lumen_core::mixer::{sink, Captured, Channel, Play};
+use lumen_core::scenes::heard;
 use lumen_core::model::{FooterKind, Layer, LiveState, MediaRef, OutputMode, Playback};
 use lumen_core::settings::GeneralSettings;
 use lumen_core::MediaKind;
@@ -210,19 +211,21 @@ impl Strip {
         }
     }
 
-    /// `main`: o som principal sai daqui (o do vídeo pode sair do telão). `gain`: da igreja e, por
-    /// cima de todas as saídas, o que a cena pede.
-    fn follow(&mut self, file: &str, m: &MediaRef, pb: &Playback, now: u64, main: bool, (church, scene): (f32, f32)) {
+    /// `main`: o som principal sai daqui (o do vídeo pode sair do telão). `gain`: da igreja; por cima
+    /// de todas as saídas, o que a cena pede para a música; e `open`, o quanto sai fora do técnico
+    /// (sons marcados na cena).
+    fn follow(&mut self, file: &str, m: &MediaRef, pb: &Playback, now: u64, main: bool, (church, scene, open): (f32, f32, f32)) {
         let (looped, duration_ms) = (m.looped, m.duration_ms);
         if main {
-            self.main.set_gain(church);
+            self.main.set_gain(church * open);
             self.main.set_scene(scene);
             self.main.follow(file, looped, pb, duration_ms, now);
         } else {
             self.main.stop();
         }
         for (p, t) in &mut self.extra {
-            t.set_gain(p.volume as f32 / 100.0);
+            let open = if p.id == lumen_core::mixer::TECH { 1.0 } else { open };
+            t.set_gain(p.volume as f32 / 100.0 * open);
             t.set_scene(scene);
             t.follow(file, looped, pb, duration_ms, now);
             t.chase(self.lead, pb.playing, looped.then_some(duration_ms as f64 / 1000.0));
@@ -328,6 +331,8 @@ fn run(app: AppHandle, api: Arc<Api>, mut g: GeneralSettings, rx: Receiver<Msg>)
     let mut route: Option<BrowserRoute> = None;
     // Quanto da música a cena no ar deixa (sobe e desce em cerca de 1 s).
     let mut scene = 1.0f32;
+    // Quanto do vídeo, da música e do quiz sai fora do técnico, conforme os sons marcados na cena.
+    let mut open = [1.0f32; 3];
     let mut ticked = Instant::now();
     // O telão principal segue as cenas? (Telas; só importa se alguma cena mexe no som)
     let mut follows = false;
@@ -336,11 +341,11 @@ fn run(app: AppHandle, api: Arc<Api>, mut g: GeneralSettings, rx: Receiver<Msg>)
     let mut saved = g.clone();
     let mut pc: Option<ComputerSound> = None;
     let mut pc_tried: Option<Instant> = None;
-    // Janelas capturadas: o som do programa delas segue a fonte no telão.
+    // Janelas capturadas: para o editor de cena mostrar primeiro o programa delas.
     let mut captured: Vec<Captured> = vec![];
-    let mut scene_outs: Vec<String> = vec![];
     let mut linked_at: Option<Instant> = None;
-    let gains: RefCell<HashMap<String, (f32, Instant)>> = RefCell::default();
+    // De cada programa: quanto sai fora do técnico e quanto entra na igreja por estar marcado.
+    let gains: RefCell<HashMap<String, (f32, f32, Instant)>> = RefCell::default();
     let mut faded = Instant::now();
     let mut fading;
     // Uma queda com a chave ligada deixou programas em outra saída: devolve conforme eles abrem.
@@ -395,31 +400,29 @@ fn run(app: AppHandle, api: Arc<Api>, mut g: GeneralSettings, rx: Receiver<Msg>)
             if linked_at.is_none_or(|t| t.elapsed() > Duration::from_secs(1)) {
                 linked_at = Some(Instant::now());
                 captured = crate::capture::captured(&app);
-                scene_outs = crate::screens::outputs(&app.state::<AppState>()).into_iter().filter(|o| o.scenes).map(|o| o.id).collect();
             }
-            // O som da janela capturada entra e sai suave com ela (cerca de meio segundo).
-            let air = lumen_core::scenes::cameras_on_air(&st, if st.scene_set.on { &scene_outs } else { &[] });
+            // Os sons marcados na cena entram e saem suaves (cerca de meio segundo).
+            let marked = st.marked("main").filter(|_| follows);
             let step = faded.elapsed().as_secs_f32() / 0.5;
             faded = Instant::now();
             p.apply(|name| {
-                let gain = g.let_out(name, &captured, &air).map(|on| {
-                    let want = f32::from(u8::from(on));
-                    let mut all = gains.borrow_mut();
-                    let now = all.entry(name.to_string()).or_insert((want, Instant::now()));
-                    // Um programa com vários sons pergunta várias vezes na mesma volta.
-                    if now.1 != faded {
-                        *now = (now.0 + (want - now.0).clamp(-step, step), faded);
-                    }
-                    now.0
-                });
-                program_legs(&g, name, &found, gain)
+                let id = format!("pc:{name}");
+                let want = (f32::from(u8::from(heard(marked, &id))), f32::from(u8::from(marked.is_some() && heard(marked, &id))));
+                let mut all = gains.borrow_mut();
+                let now = all.entry(name.to_string()).or_insert((want.0, want.1, Instant::now()));
+                // Um programa com vários sons pergunta várias vezes na mesma volta.
+                if now.2 != faded {
+                    *now = (near(now.0, want.0, step), near(now.1, want.1, step), faded);
+                }
+                program_legs(&g, name, &found, now.0, (want.1 > 0.0 || now.1 > 0.0).then_some(now.1))
             });
-            gains.borrow_mut().retain(|_, (_, at)| *at == faded);
-            fading = gains.borrow().values().any(|(v, _)| *v > 0.0 && *v < 1.0);
+            gains.borrow_mut().retain(|_, (_, _, at)| *at == faded);
+            let moving = |v: f32| v > 0.0 && v < 1.0;
+            fading = gains.borrow().values().any(|(a, b, _)| moving(*a) || moving(*b));
             p.listen();
             if let Ok(mut f) = FOLLOWS.lock() {
                 let names = p.programs(|_| 0);
-                let list = |n: &str| g.sources_of(n, &captured).into_iter().map(|(id, when)| Follow { program: n.to_string(), on: when == When::Always || (when == When::OnAir && air.contains(&id)), id, when }).collect::<Vec<_>>();
+                let list = |n: &str| g.sources_of(n, &captured).into_iter().map(|id| Follow { program: n.to_string(), id }).collect::<Vec<_>>();
                 *f = names.iter().flat_map(|n| list(&n.name)).collect();
             }
         } else {
@@ -432,7 +435,7 @@ fn run(app: AppHandle, api: Arc<Api>, mut g: GeneralSettings, rx: Receiver<Msg>)
             let volume = |n: &str| Some(g.program(n)).filter(|p| !p.muted).map_or(0, |p| p.volume);
             *l = (pc.is_some(), pc.as_ref().map(|p| p.programs(volume)).unwrap_or_default());
         }
-        let uses = st.scene_set.on && st.scene_set.scenes.iter().any(|s| s.sound.music() < 1.0);
+        let uses = st.scene_set.on && st.scene_set.scenes.iter().any(|s| s.sound.music() < 1.0 || s.audio.as_ref().is_some_and(|a| !a.is_empty()));
         if uses && asked.is_none_or(|t| t.elapsed() > LOOK) {
             asked = Some(Instant::now());
             follows = crate::screens::outputs(&app.state::<AppState>()).iter().any(|o| o.id == "main" && o.scenes);
@@ -443,7 +446,8 @@ fn run(app: AppHandle, api: Arc<Api>, mut g: GeneralSettings, rx: Receiver<Msg>)
         let rising = |on: bool, pb: &Playback| on && pb.playing && pb.position_at(now) < fade;
         let playing = (st.live_audio.is_some() && st.audio_playback.playing) || (st.live_media.is_some() && st.playback.playing);
         let wanted = scene_music(&st, follows);
-        let wait = if rising(st.live_audio.is_some(), &st.audio_playback) || rising(st.live_media.is_some(), &st.playback) || scene != wanted {
+        let wanted_open = opening(&st, follows);
+        let wait = if rising(st.live_audio.is_some(), &st.audio_playback) || rising(st.live_media.is_some(), &st.playback) || scene != wanted || open != wanted_open {
             33
         } else if fading {
             50
@@ -535,7 +539,11 @@ fn run(app: AppHandle, api: Arc<Api>, mut g: GeneralSettings, rx: Receiver<Msg>)
         let step = ticked.elapsed().as_secs_f32();
         ticked = Instant::now();
         let wanted = scene_music(&st, follows);
-        scene = if st.live_audio.is_some() { scene + (wanted - scene).clamp(-step, step) } else { wanted };
+        scene = if st.live_audio.is_some() { near(scene, wanted, step) } else { wanted };
+        let wanted_open = opening(&st, follows);
+        for (now, want) in open.iter_mut().zip(wanted_open) {
+            *now = near(*now, want, step);
+        }
 
         // O interativo aparece no telão (logo, fundo e preto o cobrem).
         let visible = matches!(st.mode, OutputMode::Normal | OutputMode::Clear);
@@ -561,16 +569,17 @@ fn run(app: AppHandle, api: Arc<Api>, mut g: GeneralSettings, rx: Receiver<Msg>)
                 tracing::debug!(target: "lumen::som", "som do quiz: {cue:?}");
                 let Some(i) = files.iter().position(|(c, _)| *c == cue).filter(|_| volume > 0) else { continue };
                 // Sem volume, toca mudo: é esta saída que mede.
-                fx.play(i, (volume as f32 * church(Channel::Quiz)).round() as u8);
+                fx.play(i, (volume as f32 * church(Channel::Quiz) * open[2]).round() as u8);
                 for (p, fx) in &mut more_effects {
-                    fx.play(i, (volume as u32 * p.volume as u32 / 100) as u8);
+                    let k = if p.id == lumen_core::mixer::TECH { 1.0 } else { open[2] };
+                    fx.play(i, (volume as f32 * p.volume as f32 / 100.0 * k).round() as u8);
                 }
             }
             fx.drain(Some(volume));
             more_effects.iter_mut().for_each(|(_, fx)| fx.drain(None));
         }
         match &st.live_audio {
-            Some(a) => music.follow(&path(&media_dir, a), a, &st.audio_playback, now, true, (church(Channel::Music), scene)),
+            Some(a) => music.follow(&path(&media_dir, a), a, &st.audio_playback, now, true, (church(Channel::Music), scene, open[1])),
             None => music.stop(),
         }
         let on = video_on(&st);
@@ -580,16 +589,33 @@ fn run(app: AppHandle, api: Arc<Api>, mut g: GeneralSettings, rx: Receiver<Msg>)
             tracing::debug!(target: "lumen::som", "som do vídeo: {}", if here { "sai por aqui (telão principal não toca)" } else { "não sai por aqui" });
         }
         match on {
-            Some(v) => video.follow(&path(&media_dir, v), v, &st.playback, now, here, (church(Channel::Video), 1.0)),
+            Some(v) => video.follow(&path(&media_dir, v), v, &st.playback, now, here, (church(Channel::Video), 1.0, open[0])),
             None => video.stop(),
         }
     }
 }
 
 /// Para onde vai um programa do computador: nome da caixa no PipeWire e volume.
-fn program_legs(g: &GeneralSettings, name: &str, found: &[String], follow: Option<f32>) -> Vec<Leg> {
-    let plays = g.program_plays(name, found, follow);
+fn program_legs(g: &GeneralSettings, name: &str, found: &[String], open: f32, join: Option<f32>) -> Vec<Leg> {
+    let plays = g.program_plays(name, found, open, join);
     plays.into_iter().filter_map(|p| Some((Some(sink(p.device.as_deref().filter(|d| wired(d))?).to_string()), p.volume))).collect()
+}
+
+/// Anda de `now` até `want`, no máximo `step` por vez.
+fn near(now: f32, want: f32, step: f32) -> f32 {
+    now + (want - now).clamp(-step, step)
+}
+
+/// Vídeo, música e quiz: 1 sai, 0 fica de fora pelos sons marcados na cena do telão principal.
+fn opening(st: &LiveState, follows: bool) -> [f32; 3] {
+    let marked = st.marked("main").filter(|_| follows);
+    ["video", "music", "quiz"].map(|c| f32::from(u8::from(heard(marked, c))))
+}
+
+/// Os sons marcados na cena no ar, se o telão principal segue as cenas.
+pub fn marked(app: &AppHandle, st: &LiveState) -> Option<Vec<String>> {
+    let list = st.marked("main")?.to_vec();
+    crate::screens::outputs(&app.state::<AppState>()).iter().any(|o| o.id == "main" && o.scenes).then_some(list)
 }
 
 /// Quanto da música sobra com a cena que está no telão principal.
@@ -656,15 +682,12 @@ pub fn sound_test(app: AppHandle, out: Option<String>) -> Result<(), String> {
     }
 }
 
-/// O som de um programa que segue uma fonte capturada.
+/// De que programa é o som de uma janela capturada (achado pelo nome).
 #[derive(Debug, Clone, Serialize)]
 pub struct Follow {
     program: String,
     /// Id da fonte no estado ao vivo.
     id: String,
-    when: When,
-    /// Saindo nas caixas agora.
-    on: bool,
 }
 
 static FOLLOWS: Mutex<Vec<Follow>> = Mutex::new(Vec::new());
@@ -742,5 +765,11 @@ mod tests {
         assert_eq!(scene_music(&st, true), 0.0, "antes da primeira troca, vale a primeira cena");
         st.scene_set.on = false;
         assert_eq!(scene_music(&st, true), 1.0, "com as cenas desligadas, nada muda");
+        st.scene_set.on = true;
+        st.scene_set.scenes[0].audio = Some(vec!["music".into()]);
+        assert_eq!(opening(&st, true), [0.0, 1.0, 0.0], "só o marcado sai");
+        assert_eq!(opening(&st, false), [1.0; 3]);
+        st.scene_set.scenes[0].audio = Some(vec![]);
+        assert_eq!(opening(&st, true), [1.0; 3], "nada marcado: como está");
     }
 }

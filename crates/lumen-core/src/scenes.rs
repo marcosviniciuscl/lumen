@@ -2,9 +2,10 @@
 //! retorno…) montam a imagem a partir de camadas (câmeras, projeção,
 //! legenda, nome do pregador, logo).
 //!
-//! - Uma camada de câmera mostra uma **fonte fixa** (`source`: celular, webcam,
-//!   tela, janela, página…, qualquer uma) ou uma **vaga** ("câmera principal",
-//!   "câmera 2"…): trocar a câmera de uma vaga muda todas as cenas que a usam.
+//! - Como no OBS, há **entradas** e cenas: uma camada de câmera mostra a entrada
+//!   `source` (celular, webcam, tela, janela, página…), e a mesma entrada pode
+//!   estar em várias cenas.
+//! - Cada cena pode marcar quais sons saem com ela no telão ([`SceneDef::audio`]).
 //! - Cada saída tem a sua **prévia** e o seu **ar** (como numa mesa de corte):
 //!   monta na prévia e manda ao ar com corte seco ou transição.
 //! - Uma cena pode entrar sozinha numa saída quando algo é projetado e outra quando ele sai
@@ -13,8 +14,6 @@
 
 use serde::{Deserialize, Serialize};
 
-/// Quantas vagas de câmera existem.
-pub const SLOTS: usize = 3;
 /// Limite de cenas e camadas (proteção contra dados absurdos).
 const MAX_SCENES: usize = 40;
 const MAX_LAYERS: usize = 16;
@@ -22,13 +21,13 @@ const MAX_LAYERS: usize = 16;
 #[derive(Debug, Clone, PartialEq, Serialize, Deserialize)]
 #[serde(tag = "type", rename_all = "snake_case")]
 pub enum LayerKind {
-    /// Câmera: a fonte `source` (id da câmera) ou, sem ela, a câmera da vaga
-    /// `slot` (0 = principal).
+    /// A entrada `source` (id da câmera); sem ela, ainda falta escolher.
     Camera {
-        #[serde(default)]
-        slot: u8,
         #[serde(default, skip_serializing_if = "Option::is_none")]
         source: Option<String>,
+        /// Vaga de câmera (até a 0.3.0): só se lê, para virar `source` ([`SceneSet::sane`]).
+        #[serde(default, skip_serializing)]
+        slot: u8,
     },
     /// O que o telão mostra (letra, Bíblia, mídia).
     Projection,
@@ -260,6 +259,11 @@ pub struct SceneDef {
     pub template: Option<String>,
     #[serde(default)]
     pub sound: SceneSound,
+    /// Os sons marcados para sair com a cena no telão ("video", "music", "quiz", "web:<página>",
+    /// "pc:<programa>"). Vazio: o som fica como está. `None` só vem de um app antigo, que não
+    /// conhece o campo: ao salvar, ficam os que havia.
+    #[serde(default, skip_serializing_if = "Option::is_none")]
+    pub audio: Option<Vec<String>>,
 }
 
 /// Configuração das cenas (fica salva).
@@ -273,7 +277,8 @@ pub struct SceneSet {
     pub scenes: Vec<SceneDef>,
     /// Automações: no máximo uma por conteúdo em cada saída.
     pub rules: Vec<Rule>,
-    /// Câmera de cada vaga (id da câmera).
+    /// Vagas de câmera (até a 0.3.0): só se leem, para as cenas guardadas virarem entradas.
+    #[serde(skip_serializing)]
     pub slots: Vec<Option<String>>,
     /// Nome mostrado pela camada "nome do pregador".
     pub speaker: String,
@@ -281,7 +286,7 @@ pub struct SceneSet {
 
 impl Default for SceneSet {
     fn default() -> Self {
-        Self { on: false, scenes: templates(), rules: vec![], slots: vec![None; SLOTS], speaker: String::new() }
+        Self { on: false, scenes: templates(), rules: vec![], slots: vec![], speaker: String::new() }
     }
 }
 
@@ -336,7 +341,7 @@ fn rounded(mut l: Layer, radius: u16, shadow: Strength) -> Layer {
 
 /// Modelos que já vêm no Lumen.
 pub fn templates() -> Vec<SceneDef> {
-    let cam = |slot| LayerKind::Camera { slot, source: None };
+    let cam = || LayerKind::Camera { source: None, slot: 0 };
     let def = |id: &str, name: &str, layers: Vec<Layer>| SceneDef {
         id: id.into(),
         name: name.into(),
@@ -344,6 +349,7 @@ pub fn templates() -> Vec<SceneDef> {
         auto: vec![],
         template: Some(id.into()),
         sound: SceneSound::Keep,
+        audio: None,
     };
     vec![
         def("projecao", "Só projeção", vec![layer("projecao", LayerKind::Projection, 0.0, 0.0, 100.0, 100.0)]),
@@ -352,7 +358,7 @@ pub fn templates() -> Vec<SceneDef> {
             "Pastor + projeção",
             vec![
                 layer("fundo", LayerKind::Background, 0.0, 0.0, 100.0, 100.0),
-                rounded(layer("camera", cam(0), 2.0, 26.5, 47.0, 47.0), 16, Strength::Soft),
+                rounded(layer("camera", cam(), 2.0, 26.5, 47.0, 47.0), 16, Strength::Soft),
                 rounded(layer("projecao", LayerKind::Projection, 51.0, 26.5, 47.0, 47.0), 16, Strength::Soft),
                 name_tag(3.5, 62.0),
             ],
@@ -360,21 +366,21 @@ pub fn templates() -> Vec<SceneDef> {
         def(
             "pastor",
             "Pastor",
-            vec![layer("camera", cam(0), 0.0, 0.0, 100.0, 100.0), name_tag(4.0, 80.0)],
+            vec![layer("camera", cam(), 0.0, 0.0, 100.0, 100.0), name_tag(4.0, 80.0)],
         ),
-        def("camera-2", "Câmera lá fora", vec![layer("camera", cam(1), 0.0, 0.0, 100.0, 100.0)]),
+        def("camera-2", "Câmera lá fora", vec![layer("camera", cam(), 0.0, 0.0, 100.0, 100.0)]),
         def(
             "projecao-canto",
             "Projeção + pastor no canto",
             vec![
                 layer("projecao", LayerKind::Projection, 0.0, 0.0, 100.0, 100.0),
-                rounded(layer("camera", cam(0), 71.0, 69.0, 26.0, 26.0), 14, Strength::Strong),
+                rounded(layer("camera", cam(), 71.0, 69.0, 26.0, 26.0), 14, Strength::Strong),
             ],
         ),
         def(
             "louvor",
             "Louvor (celular)",
-            vec![layer("camera", cam(2), 0.0, 0.0, 100.0, 100.0), layer("legenda", LayerKind::Caption, 6.0, 76.0, 88.0, 17.0)],
+            vec![layer("camera", cam(), 0.0, 0.0, 100.0, 100.0), layer("legenda", LayerKind::Caption, 6.0, 76.0, 88.0, 17.0)],
         ),
         def("logo", "Logo / intervalo", vec![layer("logo", LayerKind::Logo, 0.0, 0.0, 100.0, 100.0)]),
     ]
@@ -417,8 +423,7 @@ impl SceneSet {
             l.h = l.h.clamp(1.0, 200.0);
             l.radius = l.radius.min(540);
             l.enter_ms = l.enter_ms.min(3000);
-            if let LayerKind::Camera { slot, source } = &mut l.kind {
-                *slot = (*slot).min(SLOTS as u8 - 1);
+            if let LayerKind::Camera { source, .. } = &mut l.kind {
                 if source.as_ref().is_some_and(|x| x.trim().is_empty() || x.len() > 200) {
                     *source = None;
                 }
@@ -438,6 +443,15 @@ impl SceneSet {
         // Celular com o app antigo ainda manda as automações aqui.
         let old = std::mem::take(&mut scene.auto);
         let id = scene.id.clone();
+        if scene.audio.is_none() {
+            scene.audio = self.get(&id).and_then(|s| s.audio.clone());
+        }
+        if let Some(a) = &mut scene.audio {
+            a.retain(|x| !x.is_empty() && x.len() <= 200);
+            a.sort();
+            a.dedup();
+            a.truncate(32);
+        }
         match self.scenes.iter().position(|s| s.id == scene.id) {
             Some(i) => self.scenes[i] = scene,
             None if self.scenes.len() >= MAX_SCENES => return Err(format!("no máximo {MAX_SCENES} cenas")),
@@ -495,7 +509,18 @@ impl SceneSet {
     pub fn restore(&mut self, id: &str) -> bool {
         let Some(cur) = self.scenes.iter_mut().find(|s| s.id == id) else { return false };
         let Some(t) = cur.template.clone().and_then(|t| templates().into_iter().find(|x| x.id == t)) else { return false };
-        *cur = SceneDef { id: cur.id.clone(), sound: cur.sound, ..t };
+        // As entradas escolhidas continuam, na ordem das camadas.
+        let mut mine = cur.layers.iter().filter_map(|l| match &l.kind {
+            LayerKind::Camera { source, .. } => Some(source.clone()),
+            _ => None,
+        });
+        let mut layers = t.layers.clone();
+        for l in &mut layers {
+            if let LayerKind::Camera { source, .. } = &mut l.kind {
+                *source = mine.next().flatten();
+            }
+        }
+        *cur = SceneDef { id: cur.id.clone(), sound: cur.sound, audio: cur.audio.clone(), layers, ..t };
         true
     }
 
@@ -508,11 +533,33 @@ impl SceneSet {
         scene.filter(|_| self.on).map_or(SceneSound::Keep, |s| s.sound)
     }
 
-    /// Câmera que uma camada mostra: a fonte fixa ou a da vaga.
+    /// Os sons marcados na cena `program` (a primeira, antes de qualquer troca). `None`: nada
+    /// marcado, ou cenas desligadas: o som fica como está.
+    pub fn marked(&self, program: Option<&str>) -> Option<&[String]> {
+        let scene = match program {
+            Some(id) => self.get(id),
+            None => self.scenes.first(),
+        };
+        scene.filter(|_| self.on)?.audio.as_deref().filter(|a| !a.is_empty())
+    }
+
+    /// Nenhuma cena tem entrada escolhida: `id` entra em todas as câmeras.
+    pub fn first_input(&mut self, id: &str) {
+        let layers = || self.scenes.iter().flat_map(|s| &s.layers);
+        if layers().any(|l| self.camera_of(&l.kind).is_some()) {
+            return;
+        }
+        for l in self.scenes.iter_mut().flat_map(|s| &mut s.layers) {
+            if let LayerKind::Camera { source, .. } = &mut l.kind {
+                *source = Some(id.to_string());
+            }
+        }
+    }
+
+    /// A entrada que uma camada mostra.
     pub fn camera_of<'a>(&'a self, kind: &'a LayerKind) -> Option<&'a str> {
         match kind {
-            LayerKind::Camera { source: Some(id), .. } => Some(id),
-            LayerKind::Camera { slot, .. } => self.slots.get(*slot as usize)?.as_deref(),
+            LayerKind::Camera { source, .. } => source.as_deref(),
             _ => None,
         }
     }
@@ -524,9 +571,15 @@ impl SceneSet {
 
     /// Corrige dados antigos/estranhos ao carregar.
     pub fn sane(mut self) -> Self {
-        self.slots.resize(SLOTS, None);
         if self.scenes.is_empty() {
             self.scenes = templates();
+        }
+        // Cenas guardadas com vagas: cada camada passa a mostrar a câmera que a vaga tinha.
+        let slots = std::mem::take(&mut self.slots);
+        for l in self.scenes.iter_mut().flat_map(|s| &mut s.layers) {
+            if let LayerKind::Camera { source: source @ None, slot } = &mut l.kind {
+                *source = slots.get(*slot as usize).cloned().flatten();
+            }
         }
         for i in 0..self.scenes.len() {
             let (id, old) = (self.scenes[i].id.clone(), std::mem::take(&mut self.scenes[i].auto));
@@ -559,6 +612,19 @@ pub fn cameras_on_air(s: &crate::model::LiveState, scene_outputs: &[String]) -> 
         }
     }
     out
+}
+
+impl crate::model::LiveState {
+    /// Os sons marcados na cena que está no ar na saída `output` (ver [`SceneSet::marked`]).
+    pub fn marked(&self, output: &str) -> Option<&[String]> {
+        let program = self.buses.iter().find(|b| b.output == output).map(|b| b.program.as_str());
+        self.scene_set.marked(program)
+    }
+}
+
+/// O canal `channel` sai com esses sons marcados?
+pub fn heard(marked: Option<&[String]>, channel: &str) -> bool {
+    marked.is_none_or(|m| m.iter().any(|x| x == channel))
 }
 
 #[cfg(test)]
@@ -596,13 +662,15 @@ mod tests {
         let mut s = set.get("pastor").unwrap().clone();
         s.name = "  Pastor grande  ".into();
         s.layers[0].w = 9999.0;
-        s.layers[0].kind = LayerKind::Camera { slot: 9, source: Some(" ".into()) };
+        s.layers[0].kind = LayerKind::Camera { slot: 0, source: Some(" ".into()) };
+        s.audio = Some(vec!["music".into(), "".into(), "music".into()]);
         s.auto.push(Auto { on: Trigger::Bible, output: "fora".into() });
         set.save(s).unwrap();
         let got = set.get("pastor").unwrap();
         assert_eq!(got.name, "Pastor grande");
         assert_eq!(got.layers[0].w, 200.0);
-        assert_eq!(got.layers[0].kind, LayerKind::Camera { slot: 2, source: None });
+        assert_eq!(got.layers[0].kind, LayerKind::Camera { slot: 0, source: None });
+        assert_eq!(got.audio.as_deref(), Some(&["music".to_string()][..]));
         let rule = Rule { on: Trigger::Bible, output: "fora".into(), enter: Some("pastor".into()), leave: Leave::Stay };
         assert_eq!(set.rules, vec![rule], "automação do app antigo vira regra");
 
@@ -610,17 +678,27 @@ mod tests {
         let back = set.get("pastor").unwrap();
         assert_eq!(back.name, "Pastor");
         assert_eq!(set.rules.len(), 1, "restaurar mantém as automações");
+        assert_eq!(back.audio.as_deref(), Some(&["music".to_string()][..]), "e os sons marcados");
+        // Um app antigo salva sem o campo: ficam os que havia. Lista vazia limpa.
+        let mut old = back.clone();
+        old.audio = None;
+        set.save(old.clone()).unwrap();
+        assert!(set.get("pastor").unwrap().audio.is_some());
+        old.audio = Some(vec![]);
+        set.save(old).unwrap();
+        set.on = true;
+        assert_eq!(set.marked(Some("pastor")), None, "nada marcado: o som fica como está");
 
-        let bad = SceneDef { id: "x".into(), name: " ".into(), layers: vec![], auto: vec![], template: None, sound: SceneSound::Keep };
+        let bad = SceneDef { id: "x".into(), name: " ".into(), layers: vec![], auto: vec![], template: None, sound: SceneSound::Keep, audio: None };
         assert!(set.save(bad).is_err());
     }
 
     #[test]
     fn layer_json_is_flat() {
-        let l = layer("c", LayerKind::Camera { slot: 1, source: None }, 0.0, 0.0, 50.0, 50.0);
+        let l = layer("c", LayerKind::Camera { source: None, slot: 1 }, 0.0, 0.0, 50.0, 50.0);
         let j = serde_json::to_value(&l).unwrap();
         assert_eq!(j["type"], "camera");
-        assert_eq!(j["slot"], 1);
+        assert!(j.get("slot").is_none(), "a vaga antiga não é mais gravada");
         assert!(j.get("source").is_none(), "sem fonte fixa, nem aparece no JSON");
         let fixed: Layer = serde_json::from_value(serde_json::json!({"id":"c","type":"camera","source":"pc-tela-0","x":0,"y":0,"w":50,"h":50})).unwrap();
         assert_eq!(fixed.kind, LayerKind::Camera { slot: 0, source: Some("pc-tela-0".into()) });
@@ -634,7 +712,7 @@ mod tests {
         let l: Layer = serde_json::from_value(serde_json::json!({"id":"foto","type":"photo","file":"a.jpg","x":0,"y":0,"w":100,"h":100})).unwrap();
         assert_eq!(l.kind, LayerKind::Photo { file: "a.jpg".into(), zoom: 100, pan_x: 50.0, pan_y: 50.0, turn: 0, dark: 0 });
         let mut set = SceneSet::default();
-        let scene = |kind| SceneDef { id: "s".into(), name: "S".into(), layers: vec![layer("foto", kind, 0.0, 0.0, 100.0, 100.0)], auto: vec![], template: None, sound: SceneSound::Keep };
+        let scene = |kind| SceneDef { id: "s".into(), name: "S".into(), layers: vec![layer("foto", kind, 0.0, 0.0, 100.0, 100.0)], auto: vec![], template: None, sound: SceneSound::Keep, audio: None };
         set.save(scene(LayerKind::Photo { file: "a.jpg".into(), zoom: 9000, pan_x: -5.0, pan_y: 300.0, turn: 5, dark: 100 })).unwrap();
         assert_eq!(set.get("s").unwrap().layers[0].kind, LayerKind::Photo { file: "a.jpg".into(), zoom: 400, pan_x: 0.0, pan_y: 100.0, turn: 1, dark: 95 });
         assert_eq!(set.photos().collect::<Vec<_>>(), ["a.jpg"]);
@@ -659,9 +737,9 @@ mod tests {
     fn cameras_on_air_follow_the_scene_and_the_screen() {
         use crate::model::{LiveState, OutputMode};
         let mut s = LiveState::default();
-        s.scene_set.slots[0] = Some("cel".into());
         let mut web = layer("web", LayerKind::Camera { slot: 0, source: Some("pc-web-1".into()) }, 0.0, 0.0, 30.0, 30.0);
         let mut sc = s.scene_set.get("pastor").unwrap().clone();
+        sc.layers[0].kind = LayerKind::Camera { source: Some("cel".into()), slot: 0 };
         sc.layers.push(web.clone());
         s.scene_set.save(sc).unwrap();
         s.buses.push(Bus { output: "fora".into(), program: "pastor".into(), preview: "logo".into(), transition_ms: 0, last_ms: 0, held: None });
@@ -682,5 +760,28 @@ mod tests {
         assert_eq!(cameras_on_air(&s, &outs), vec!["pc-web-2".to_string()]);
         s.mode = OutputMode::Logo;
         assert!(cameras_on_air(&s, &outs).is_empty());
+    }
+
+    #[test]
+    fn the_first_input_fills_the_ready_scenes() {
+        let mut set = SceneSet::default().sane();
+        set.first_input("pc-dev-video0");
+        set.first_input("cel");
+        let got: Vec<_> = set.scenes.iter().flat_map(|s| &s.layers).filter_map(|l| set.camera_of(&l.kind)).collect();
+        assert!(!got.is_empty() && got.iter().all(|c| *c == "pc-dev-video0"), "só a primeira");
+    }
+
+    #[test]
+    fn saved_slots_become_inputs() {
+        let old = r#"{"on":true,"slots":["pc-dev-video0",null,"pc-web-abc"],"scenes":[{"id":"a","name":"A","layers":[
+            {"id":"1","type":"camera","slot":0,"x":0,"y":0,"w":50,"h":50},
+            {"id":"2","type":"camera","slot":1,"x":0,"y":0,"w":50,"h":50},
+            {"id":"3","type":"camera","slot":2,"x":0,"y":0,"w":50,"h":50},
+            {"id":"4","type":"camera","slot":0,"source":"pc-tela-0","x":0,"y":0,"w":50,"h":50}]}]}"#;
+        let set = serde_json::from_str::<SceneSet>(old).unwrap().sane();
+        let got: Vec<_> = set.scenes[0].layers.iter().map(|l| set.camera_of(&l.kind)).collect();
+        assert_eq!(got, [Some("pc-dev-video0"), None, Some("pc-web-abc"), Some("pc-tela-0")]);
+        let j = serde_json::to_string(&set).unwrap();
+        assert!(!j.contains("slot"), "gravado só com as entradas");
     }
 }

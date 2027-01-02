@@ -4,7 +4,7 @@ import { api, type BrowserInfo } from "./api";
 import { browsers } from "./browsers.svelte";
 import { levels } from "./levels.svelte";
 import { live } from "./live.svelte";
-import { CHURCH, outProblem, programOf, sceneMusic, soundOuts, sourceOf, TECH, withProgram } from "./mixer";
+import { CHURCH, heardNow, markedNow, outProblem, programOf, sceneMusic, soundOuts, TECH, withProgram } from "./mixer";
 import { browserIdOf, sourceKind } from "./sources";
 import { sound } from "./sound.svelte";
 
@@ -40,7 +40,7 @@ export function mediaChannel(audio: boolean): Channel | null {
   if (!g || !s) return null;
   const p = audio ? s.audio_playback : s.playback;
   const level = audio ? levels.music : levels.video;
-  const silenced = audio && sceneMusic(s) === 0;
+  const silenced = (audio && sceneMusic(s) === 0) || !heardNow(s, audio ? "music" : "video");
   return {
     id: audio ? "music" : "video", icon: audio ? "music" : "video", name: audio ? "Música" : "Vídeo",
     volume: p.volume, muted: p.muted, level: p.muted || silenced ? 0 : level,
@@ -53,14 +53,16 @@ export function mediaChannel(audio: boolean): Channel | null {
   };
 }
 
-/** Uma página ligada no navegador do Lumen: só toca no ar. */
+/** Uma página ligada no navegador do Lumen: toca no ar, ou quando a cena a marca. */
 function pageChannel(b: BrowserInfo): Channel {
   const g = live.general!;
   const muted = b.muted || g.sound.browser_muted;
-  const level = b.air && !muted && b.state?.audible ? levels.browser : 0;
+  const marked = live.state && markedNow(live.state);
+  const heard = marked ? marked.includes(`web:${b.id}`) : b.air;
+  const level = heard && !muted && b.state?.audible ? levels.browser : 0;
   return {
     id: `web:${b.id}`, icon: "globe", name: b.name, volume: b.volume, muted: b.muted, level,
-    status: status({ routes: g.sound.routes.browser, level, muted, held: !b.air }),
+    status: status({ routes: g.sound.routes.browser, level, muted, held: !heard }),
     set: (v) => void api.browserAudio(b.id, { volume: v, muted: v > 0 ? false : undefined }).catch(fail),
     mute: () => void api.browserAudio(b.id, { muted: !b.muted }).catch(fail),
   };
@@ -71,12 +73,13 @@ function programChannel(name: string): Channel {
   const g = live.general!;
   const p = programOf(g, name);
   const level = levels.computer.programs.find((x) => x.name === name)?.level ?? 0;
-  const links = levels.computer.follows.filter((f) => f.program === name);
-  // A igreja entra sozinha no som que segue uma janela capturada.
-  const routes = links.length && p.routes.every((r) => r === TECH) ? [...p.routes, CHURCH] : p.routes;
+  const marked = live.state && markedNow(live.state);
+  const picked = !!marked?.includes(`pc:${name}`);
+  // Marcado numa cena, entra na igreja sem precisar da saída marcada na mesa.
+  const routes = picked ? [...p.routes, CHURCH] : p.routes;
   return {
     id: `pc:${name}`, icon: "monitor", name, volume: p.volume, muted: p.muted, level: p.muted ? 0 : level,
-    status: status({ routes, level, muted: p.muted, held: links.length > 0 && !links.some((f) => f.on) }),
+    status: status({ routes, level, muted: p.muted, held: !!marked && !picked }),
     set: (v) => void live.patchGeneral(withProgram(g, { ...p, volume: v })),
     mute: () => void live.patchGeneral(withProgram(g, { ...p, muted: !p.muted })),
   };
@@ -89,9 +92,10 @@ export function channels(): Channel[] {
   if (!g || !s) return [];
   const list = [mediaChannel(false)!, mediaChannel(true)!];
   if (s.interactive.showing === "quiz") {
+    const out = !heardNow(s, "quiz");
     list.push({
-      id: "quiz", icon: "clock", name: "Quiz", volume: g.quiz_volume, muted: !g.quiz_sound, level: g.quiz_sound ? levels.quiz : 0,
-      status: status({ routes: g.sound.routes.quiz, level: levels.quiz, muted: !g.quiz_sound }),
+      id: "quiz", icon: "clock", name: "Quiz", volume: g.quiz_volume, muted: !g.quiz_sound, level: g.quiz_sound && !out ? levels.quiz : 0,
+      status: status({ routes: g.sound.routes.quiz, level: levels.quiz, muted: !g.quiz_sound, held: out }),
       set: (v) => void live.patchGeneral({ quiz_volume: v }),
       mute: () => void live.patchGeneral({ quiz_sound: !g.quiz_sound }),
     });
@@ -103,8 +107,8 @@ export function channels(): Channel[] {
 
 export type SourceLevel = { name: string; level: number; status: Status };
 
-/** O som de uma fonte de cena; `null`: fonte sem som (câmera, celular). */
-export function sourceSound(id: string): SourceLevel | null {
+/** O som de uma entrada de cena; `null`: entrada sem som (câmera, celular, tela inteira). */
+export function inputSound(id: string): SourceLevel | null {
   const g = live.general;
   if (!g) return null;
   const web = browserIdOf(id);
@@ -112,14 +116,8 @@ export function sourceSound(id: string): SourceLevel | null {
     const b = browsers.list?.sources.find((x) => x.id === web);
     return b ? pageChannel(b) : null;
   }
-  const kind = sourceKind(id);
-  if (kind !== "window" && kind !== "screen") return null;
-  const name = kind === "screen" ? "Tela" : "Janela";
-  if (!g.sound.computer) return { name, level: 0, status: no("off", "Direto no computador") };
-  const mine = sourceOf(g, id);
-  if (mine.when === "never") return { name, level: 0, status: no("off", "Só a imagem") };
+  if (sourceKind(id) !== "window") return null;
+  if (!g.sound.computer) return { name: "Janela", level: 0, status: no("off", "Direto no computador") };
   const link = levels.computer.follows.find((f) => f.id === id);
-  if (!link) return { name, level: 0, status: no("wait", kind === "screen" && !mine.program ? "Escolha o programa" : "Ainda não tocou") };
-  const c = programChannel(link.program);
-  return { name: link.program, level: c.level, status: link.on || c.muted ? c.status : no("wait", "Fora do ar") };
+  return link ? programChannel(link.program) : { name: "Janela", level: 0, status: no("wait", "Ainda não tocou") };
 }

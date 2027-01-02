@@ -869,7 +869,10 @@ impl Output {
                     if let Some(vid) = &mut self.video {
                         vid.open(&path, v.looped, crate::sound::start_ms(&pb, v.looped, v.duration_ms, now_ms));
                         vid.follow.fade_ms = self.set.sound_fade_ms as u64;
-                        vid.follow.gain = self.set.sound_volume as f32 / 100.0;
+                        // Cena no ar com sons marcados e sem o vídeo: ele continua, mudo.
+                        let marked = st.marked(&self.set.cfg.id).filter(|_| self.set.cfg.scenes);
+                        let open = lumen_core::scenes::heard(marked, "video");
+                        vid.follow.gain = if open { self.set.sound_volume as f32 / 100.0 } else { 0.0 };
                         vid.follow.main = self.set.audible.then_some((crate::sound::meter::VIDEO, &crate::sound::SCREEN));
                         vid.sync(&pb, v.looped, v.duration_ms, self.set.audible, now_ms);
                         vid.frame(&gpu, phys);

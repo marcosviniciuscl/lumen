@@ -63,29 +63,6 @@ pub struct ProgramSound {
     pub routes: Vec<String>,
 }
 
-/// Quando o som de uma janela capturada sai nas caixas.
-#[derive(Debug, Clone, Copy, PartialEq, Eq, Default, Serialize, Deserialize)]
-#[serde(rename_all = "snake_case")]
-pub enum When {
-    /// Só com a fonte no telão, como no OBS.
-    #[default]
-    OnAir,
-    Always,
-    Never,
-}
-
-/// O som de uma fonte capturada (janela ou tela).
-#[derive(Debug, Clone, PartialEq, Serialize, Deserialize)]
-pub struct SourceSound {
-    /// Id da câmera (`pc-janela-…`).
-    pub id: String,
-    #[serde(default)]
-    pub when: When,
-    /// O programa de quem é o som. `None`: o da janela, achado pelo nome.
-    #[serde(default)]
-    pub program: Option<String>,
-}
-
 /// Uma janela ou tela capturada agora. `app`: o programa dela (vazio numa tela).
 #[derive(Debug, Clone, PartialEq)]
 pub struct Captured {
@@ -123,8 +100,6 @@ pub struct SoundSettings {
     pub limit: u8,
     /// Os programas já ajustados. Um novo começa só no técnico (`program`).
     pub programs: Vec<ProgramSound>,
-    /// As fontes capturadas que a pessoa ajustou. Sem ajuste, uma janela é `OnAir`.
-    pub sources: Vec<SourceSound>,
 }
 
 impl Default for SoundSettings {
@@ -140,7 +115,6 @@ impl Default for SoundSettings {
             computer: false,
             limit: 3,
             programs: vec![],
-            sources: vec![],
         }
     }
 }
@@ -230,34 +204,21 @@ impl GeneralSettings {
         saved.unwrap_or_else(|| ProgramSound { name: name.into(), volume: 100, muted: false, routes: vec![TECH.into()] })
     }
 
-    /// As fontes capturadas que mandam no som de um programa, e quando cada uma o deixa sair.
-    pub fn sources_of(&self, program: &str, captured: &[Captured]) -> Vec<(String, When)> {
-        let rule = |c: &Captured| {
-            let s = self.sound.sources.iter().find(|s| s.id == c.id);
-            let mine = match s.and_then(|s| s.program.as_deref()) {
-                Some(p) => p == program,
-                None => !c.app.is_empty() && same_program(&c.app, program),
-            };
-            mine.then(|| (c.id.clone(), s.map(|s| s.when).unwrap_or_default()))
-        };
-        captured.iter().filter_map(rule).collect()
-    }
-
-    /// O programa pode sair nas caixas agora? `None`: nenhuma fonte manda nele. `air`: fontes no telão.
-    pub fn let_out(&self, program: &str, captured: &[Captured], air: &[String]) -> Option<bool> {
-        let l = self.sources_of(program, captured);
-        (!l.is_empty()).then(|| l.iter().any(|(id, w)| *w == When::Always || (*w == When::OnAir && air.contains(id))))
+    /// As janelas capturadas que são deste programa (achadas pelo nome).
+    pub fn sources_of(&self, program: &str, captured: &[Captured]) -> Vec<String> {
+        captured.iter().filter(|c| !c.app.is_empty() && same_program(&c.app, program)).map(|c| c.id.clone()).collect()
     }
 
     /// Onde um programa toca agora, com o volume dele já na conta. Como no `extra_plays`, nunca dobra
     /// um aparelho nem deixa o técnico sair na caixa da igreja.
     ///
-    /// `follow`: o som segue uma fonte capturada, e este é o quanto ele sai (0 a 1, para entrar e sair
-    /// suave). Vai às saídas marcadas ou, sem nenhuma além do técnico, à da igreja. O técnico ouve
-    /// sempre. Com 0 a saída continua na lista, aberta e muda, para o som entrar na hora.
-    pub fn program_plays(&self, name: &str, found: &[String], follow: Option<f32>) -> Vec<Play> {
+    /// Com sons marcados na cena no ar: `open` é o quanto ele sai fora do técnico (0 a 1, para entrar
+    /// e sair suave) e `join`, o quanto entra na igreja sem ter essa saída marcada na mesa. O técnico
+    /// ouve sempre. Com 0 a saída continua na lista, aberta e muda, para o som entrar na hora.
+    pub fn program_plays(&self, name: &str, found: &[String], open: f32, join: Option<f32>) -> Vec<Play> {
         let mut p = self.program(name);
-        if follow.is_some() && p.routes.iter().all(|r| r == TECH) {
+        let joins = join.is_some() && !p.routes.iter().any(|r| r == CHURCH);
+        if joins {
             p.routes.push(CHURCH.into());
         }
         if p.muted {
@@ -270,11 +231,12 @@ impl GeneralSettings {
         list.extend(self.plays(&p.routes, found, None));
         for l in &mut list {
             l.volume = (l.volume as u32 * p.volume.min(100) as u32 / 100) as u8;
-            if let Some(f) = follow.filter(|_| l.id != TECH) {
+            if l.id != TECH {
+                let f = if l.id == CHURCH && joins { join.unwrap_or_default() } else { open };
                 l.volume = (l.volume as f32 * f.clamp(0.0, 1.0)).round() as u8;
             }
         }
-        if follow.is_some() {
+        if joins || open < 1.0 {
             // A que não muda primeiro: no Windows, é ela que fica sendo a saída do programa.
             list.sort_by_key(|l| l.id != TECH);
         }
@@ -305,7 +267,7 @@ mod tests {
     fn new_programs_stay_out_of_the_church() {
         let found: Vec<String> = ["pipewire/p2", "pipewire/usb"].map(String::from).to_vec();
         let mut g = GeneralSettings { audio_device: Some("pipewire/p2".into()), ..Default::default() };
-        let plays = |g: &GeneralSettings, n| g.program_plays(n, &found, None).into_iter().map(|p| (p.id, p.volume)).collect::<Vec<_>>();
+        let plays = |g: &GeneralSettings, n| g.program_plays(n, &found, 1.0, None).into_iter().map(|p| (p.id, p.volume)).collect::<Vec<_>>();
         assert!(plays(&g, "Chrome").is_empty(), "sem técnico, um programa novo não toca");
         g.tech_device = Some("pipewire/p2".into());
         assert!(plays(&g, "Chrome").is_empty(), "técnico na caixa da igreja não toca");
@@ -339,29 +301,18 @@ mod tests {
     }
 
     #[test]
-    fn a_captured_window_brings_its_sound_along() {
+    fn a_marked_program_joins_the_church() {
         let mut g = GeneralSettings { audio_device: Some("pipewire/p2".into()), tech_device: Some("pipewire/usb".into()), ..Default::default() };
         let found = ["pipewire/p2".to_string(), "pipewire/usb".into()];
+        let vol = |g: &GeneralSettings, open, join| g.program_plays("Google Chrome", &found, open, join).iter().map(|p| (p.id.clone(), p.volume)).collect::<Vec<_>>();
+        // Novo: só o técnico. Marcado numa cena: a igreja também. Não marcado: o técnico continua.
+        assert_eq!(vol(&g, 1.0, None), [(TECH.to_string(), 100)]);
+        assert_eq!(vol(&g, 1.0, Some(0.5)), [(TECH.to_string(), 100), (CHURCH.to_string(), 50)]);
+        g.sound.programs.push(ProgramSound { name: "Google Chrome".into(), volume: 100, muted: false, routes: vec![CHURCH.into(), TECH.into()] });
+        assert_eq!(vol(&g, 0.0, None), [(TECH.to_string(), 100), (CHURCH.to_string(), 0)]);
         let cap = [Captured { id: "pc-janela-google-chrome".into(), app: "Google-chrome".into() }, Captured { id: "pc-tela-0".into(), app: String::new() }];
-        let air = ["pc-janela-google-chrome".to_string()];
-        assert_eq!(g.let_out("VLC media player", &cap, &air), None, "programa sem janela capturada não muda");
-        assert_eq!(g.let_out("Google Chrome", &cap, &[]), Some(false));
-        assert_eq!(g.let_out("Google Chrome", &cap, &air), Some(true));
-
-        // Fora do telão só o técnico ouve; no telão, a igreja também, sem marcar nada.
-        let vol = |g: &GeneralSettings, f| g.program_plays("Google Chrome", &found, f).iter().map(|p| (p.id.clone(), p.volume)).collect::<Vec<_>>();
-        assert_eq!(vol(&g, None), [(TECH.to_string(), 100)]);
-        assert_eq!(vol(&g, Some(0.0)), [(TECH.to_string(), 100), (CHURCH.to_string(), 0)]);
-        assert_eq!(vol(&g, Some(0.5)), [(TECH.to_string(), 100), (CHURCH.to_string(), 50)]);
-
-        let set = |g: &mut GeneralSettings, id: &str, when, program: Option<&str>| g.sound.sources = vec![SourceSound { id: id.into(), when, program: program.map(Into::into) }];
-        set(&mut g, "pc-janela-google-chrome", When::Always, None);
-        assert_eq!(g.let_out("Google Chrome", &cap, &[]), Some(true));
-        set(&mut g, "pc-janela-google-chrome", When::Never, None);
-        assert_eq!(g.let_out("Google Chrome", &cap, &air), Some(false));
-        // Tela inteira: só com o programa escolhido.
-        set(&mut g, "pc-tela-0", When::OnAir, Some("VLC media player"));
-        assert_eq!(g.let_out("VLC media player", &cap, &["pc-tela-0".into()]), Some(true));
+        assert_eq!(g.sources_of("Google Chrome", &cap), ["pc-janela-google-chrome"]);
+        assert!(g.sources_of("VLC media player", &cap).is_empty());
     }
 
     #[test]

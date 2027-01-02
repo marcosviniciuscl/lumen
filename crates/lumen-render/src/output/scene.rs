@@ -164,8 +164,7 @@ fn layer_title(kind: &LayerKind, cameras: &[Camera]) -> String {
         LayerKind::Camera { source: Some(id), .. } => {
             cameras.iter().find(|c| c.id == *id).map(|c| c.name.clone()).unwrap_or_else(|| "Fonte desligada".into())
         }
-        LayerKind::Camera { slot: 0, .. } => "Câmera principal".into(),
-        LayerKind::Camera { slot, .. } => format!("Câmera {}", slot + 1),
+        LayerKind::Camera { .. } => "Câmera".into(),
         _ => String::new(),
     }
 }
@@ -339,7 +338,7 @@ impl Output {
                     }
                 } else {
                     let title = layer_title(&l.kind, &st.cameras);
-                    let sub = if source.is_some() { "desligada" } else { "sem câmera" };
+                    let sub = if source.is_some() { "desligada" } else { "escolha a entrada" };
                     let key = format!("nocam:{title}:{sub}");
                     self.scene_cpu(key, src, op, clip, out, used, |c, w, h| paint_nocam(c, w, h, &title, sub));
                 }
@@ -401,7 +400,7 @@ impl Output {
     }
 }
 
-/// Câmera desligada ou sem câmera na vaga (`.nocam`).
+/// Entrada desligada ou ainda não escolhida (`.nocam`).
 fn paint_nocam(c: &mut Canvas, w: f32, h: f32, title: &str, sub: &str) {
     c.linear(0.0, 0.0, w, h, 0.0, 160.0, &[(0.0, hex("#2a2418")), (1.0, hex("#14161d"))]);
     let col = rgba(255, 255, 255, 0.55);

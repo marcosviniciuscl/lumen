@@ -21,17 +21,12 @@ export type SoundSettings = {
   limit: number;
   /** Programas já ajustados; um novo começa só no técnico. */
   programs: ProgramSound[];
-  /** Quando sai o som de cada janela capturada; sem ajuste, só com ela no telão. */
-  sources: SourceSound[];
 };
-export type When = "on_air" | "always" | "never";
-/** `program`: de quem é o som (`null`: o da janela, achado pelo nome). */
-export type SourceSound = { id: string; when: When; program: string | null };
 export type ProgramSound = { name: string; volume: number; muted: boolean; routes: string[] };
 /** O que o programa conta: `programs` são os abertos no som agora. */
 export type ComputerInfo = { supported: boolean; on: boolean; programs: { name: string; level: number }[];
-  /** Programas cujo som segue uma fonte capturada (`id`); `on`: saindo nas caixas agora. */
-  follows: { program: string; id: string; when: When; on: boolean }[] };
+  /** De que programa é o som de cada janela capturada (`id`). */
+  follows: { program: string; id: string }[] };
 
 export const defaultSound = (): SoundSettings => ({
   outs: [
@@ -46,7 +41,6 @@ export const defaultSound = (): SoundSettings => ({
   computer: false,
   limit: 3,
   programs: [],
-  sources: [],
 });
 
 /** As saídas com o aparelho de cada uma: o da igreja e o do técnico são os das configurações gerais. */
@@ -96,12 +90,6 @@ export function withRoute(g: GeneralSettings, c: ChannelId, id: string): Partial
 export const programOf = (g: GeneralSettings, name: string): ProgramSound =>
   g.sound.programs.find((p) => p.name === name) ?? { name, volume: 100, muted: false, routes: [TECH] };
 
-export const sourceOf = (g: GeneralSettings, id: string): SourceSound =>
-  g.sound.sources.find((s) => s.id === id) ?? { id, when: "on_air", program: null };
-
-export const withSource = (g: GeneralSettings, s: SourceSound): Partial<GeneralSettings> =>
-  ({ sound: { ...g.sound, sources: [...g.sound.sources.filter((x) => x.id !== s.id), s] } });
-
 export function withProgram(g: GeneralSettings, p: ProgramSound): Partial<GeneralSettings> {
   const has = g.sound.programs.some((x) => x.name === p.name);
   const programs = has ? g.sound.programs.map((x) => (x.name === p.name ? p : x)) : [...g.sound.programs, p];
@@ -135,6 +123,15 @@ export function outColor(outs: SoundOut[], id: string): string {
 /** Medidor depois de mais um volume: 60 dB na escala toda, na curva da libmpv. */
 export const after = (level: number, volume: number) =>
   level > 0 && volume > 0 ? Math.max(0, level + Math.log10(volume / 100)) : 0;
+
+/** Os sons marcados na cena no ar; `null`: nada marcado, o som fica como está. */
+export function markedNow(s: LiveState): string[] | null {
+  if (!s.scene_set.on) return null;
+  const a = s.scene_set.scenes.find((x) => x.id === busOf(s, "main").program)?.audio;
+  return a?.length ? a : null;
+}
+/** O canal sai com a cena que está no ar? */
+export const heardNow = (s: LiveState, id: string) => markedNow(s)?.includes(id) ?? true;
 
 /** Quanto da música a cena no ar deixa (igual ao `SceneSound::music` do Rust). */
 export function sceneMusic(s: LiveState): number {

@@ -46,7 +46,7 @@
   const scale = $derived(width / 1920);
 
   const camId = (l: Layer) => {
-    const id = cameraOf(s.scene_set, l);
+    const id = cameraOf(l);
     return id && s.cameras.some((c) => c.id === id) ? id : null;
   };
   // Tamanho da projeção dentro da caixa, conforme o enquadramento.
@@ -131,7 +131,7 @@
                   <CameraFeed id={camId(l)!} live={cameras} cover={l.fit !== "fit"} />
                 </div>
               {:else}
-                <div class="nocam"><Icon name="camera" size={64} /><span>{layerTitle(l, s.cameras)}</span><small>{l.source ? "desligada" : "sem câmera"}</small></div>
+                <div class="nocam"><Icon name="camera" size={64} /><span>{layerTitle(l, s.cameras)}</span><small>{l.source ? "desligada" : "escolha a entrada"}</small></div>
               {/if}
             {:else if l.type === "caption"}
               {#if slide?.text.trim()}

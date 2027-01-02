@@ -107,6 +107,8 @@ struct Inner {
     pages: HashMap<String, Page>,
     /// Muda a cada Electron novo (o leitor de um antigo não mexe em nada).
     gen: u64,
+    /// Os sons marcados na cena no ar, para saber quando mudam.
+    marked: Option<Vec<String>>,
 }
 
 #[derive(Default)]
@@ -523,7 +525,13 @@ fn audio_msg(app: &AppHandle, d: &BrowserDef, air: bool) -> Value {
 /// O volume (0 a 1) e o mudo da página, com os do canal Navegador da tela de Som.
 fn page_sound(app: &AppHandle, d: &BrowserDef, air: bool) -> (f64, bool) {
     let s = crate::load_general(&app.state::<AppState>().engine.db()).sound;
-    (d.volume as f64 * s.browser_volume.min(100) as f64 / 10_000.0, d.muted || s.browser_muted || !air)
+    // Com sons marcados na cena, vale a marca; sem nada marcado, toca a que está no telão.
+    let st = app.state::<AppState>().engine.snapshot();
+    let heard = match crate::sound::marked(app, &st) {
+        Some(m) => m.contains(&format!("web:{}", d.id)),
+        None => air,
+    };
+    (d.volume as f64 * s.browser_volume.min(100) as f64 / 10_000.0, d.muted || s.browser_muted || !heard)
 }
 
 /// O canal Navegador da tela de Som mudou.
@@ -570,8 +578,14 @@ pub fn start(app: &AppHandle) {
 fn follow_air(app: &AppHandle, s: &lumen_core::model::LiveState) {
     let air = on_air(app, s);
     let defs = defs(app);
+    let marked = crate::sound::marked(app, s);
     let mut changed = false;
+    let mut remark = false;
     if let Ok(mut inner) = app.state::<Browsers>().0.lock() {
+        if inner.marked != marked {
+            inner.marked = marked;
+            remark = true;
+        }
         let mut msgs = vec![];
         for (id, p) in inner.pages.iter_mut() {
             let now = air.contains(&capture::camera_id(&key(id)));
@@ -590,6 +604,10 @@ fn follow_air(app: &AppHandle, s: &lumen_core::model::LiveState) {
                 sc.send(m);
             }
         }
+    }
+    // Outra cena marcou outras páginas: o som muda mesmo de quem continuou no ar (ou fora dele).
+    if remark {
+        mix_changed(app);
     }
     if changed {
         emit(app);
