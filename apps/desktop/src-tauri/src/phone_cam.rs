@@ -6,11 +6,11 @@ use std::io::{Read, Write};
 use std::process::{Child, Command, Stdio};
 use std::sync::atomic::{AtomicBool, Ordering::Relaxed};
 use std::sync::mpsc::{sync_channel, SyncSender, TrySendError};
-use std::sync::{Arc, OnceLock};
+use std::sync::{Arc, Mutex, OnceLock};
 use std::time::{Duration, Instant};
 
 use lumen_frames::Raw;
-use lumen_server::{Bytes, VideoFormat, VideoSink};
+use lumen_server::{Bytes, SrtOffer, VideoFormat, VideoSink};
 
 use crate::raw::{Feed, Preview};
 
@@ -51,10 +51,13 @@ struct PhoneCam {
 struct Run {
     /// Decodifica na placa NVIDIA.
     gpu: bool,
-    child: Child,
-    tx: SyncSender<Bytes>,
+    child: Arc<Mutex<Child>>,
+    /// Os quadros que chegam pelo WebSocket. Por SRT o ffmpeg recebe direto, e não há.
+    tx: Option<SyncSender<Bytes>>,
     /// Pulando até um quadro inteiro (o primeiro, ou depois de atrasar).
     skip: bool,
+    /// Desligado de propósito: não abre de novo.
+    stop: Arc<AtomicBool>,
     ended: Arc<AtomicBool>,
     seen: Arc<AtomicBool>,
     since: Option<Instant>,
@@ -63,14 +66,23 @@ struct Run {
 impl VideoSink for PhoneCam {
     fn start(&mut self, f: VideoFormat) -> bool {
         self.format = Some(f);
-        self.open(nvidia())
+        self.open(nvidia(), None)
+    }
+
+    fn listen(&mut self, f: VideoFormat) -> Option<SrtOffer> {
+        self.format = Some(f);
+        self.run = None;
+        // Uma porta livre; o ffmpeg a abre em seguida.
+        let port = std::net::UdpSocket::bind("0.0.0.0:0").ok()?.local_addr().ok()?.port();
+        let offer = SrtOffer { port, key: lumen_core::pairing::new_secret() };
+        self.open(nvidia(), Some(&offer)).then_some(offer)
     }
 
     fn push(&mut self, frame: Bytes) {
         // A placa não deu conta deste vídeo: passa para o processador.
-        if self.run.as_ref().is_some_and(|r| r.gpu && r.ended.load(Relaxed) && !r.seen.load(Relaxed)) {
+        if self.run.as_ref().is_some_and(|r| r.gpu && r.tx.is_some() && r.ended.load(Relaxed) && !r.seen.load(Relaxed)) {
             tracing::warn!("câmera do celular: a placa NVIDIA não abriu o vídeo, vai no processador");
-            self.open(false);
+            self.open(false, None);
         }
         if let Some(r) = &mut self.run {
             r.push(frame);
@@ -87,10 +99,10 @@ impl VideoSink for PhoneCam {
 }
 
 impl PhoneCam {
-    fn open(&mut self, gpu: bool) -> bool {
+    fn open(&mut self, gpu: bool, srt: Option<&SrtOffer>) -> bool {
         self.run = None;
         let Some(f) = self.format else { return false };
-        match Run::open(f, self.feed.clone(), gpu) {
+        match Run::open(f, self.feed.clone(), gpu, srt) {
             Ok(r) => self.run = Some(r),
             Err(e) => tracing::warn!("câmera do celular: o ffmpeg não abriu: {e}"),
         }
@@ -98,76 +110,114 @@ impl PhoneCam {
     }
 }
 
+/// O ffmpeg que lê o H.264 de `input` e solta a imagem sem compressão.
+fn ffmpeg(f: VideoFormat, input: &str, gpu: bool) -> Command {
+    let turn = match f.rotation {
+        90 => "transpose=1,",
+        180 => "hflip,vflip,",
+        270 => "transpose=2,",
+        _ => "",
+    };
+    // As cores da câmera do Android: BT.601, de 0 a 255, diga o arquivo o que disser.
+    // O que sai da placa é NV12, que converte devagar para BGR: passa antes por YUV420P.
+    let planar = if gpu { "format=nv12,format=yuv420p," } else { "" };
+    let filter = format!("{planar}{turn}scale=in_range=pc:in_color_matrix=bt601,format=bgr0");
+    let mut cmd = lumen_core::tools::command("ffmpeg");
+    cmd.args(["-hide_banner", "-loglevel", "error", "-fflags", "nobuffer", "-flags", "low_delay"])
+        .args(if gpu { &["-hwaccel", "cuda"][..] } else { &[] })
+        // Sem threads por quadro: cada uma atrasa um quadro.
+        .args(["-thread_type", "slice", "-probesize", "32", "-analyzeduration", "0", "-f", "h264", "-i", input])
+        .args(["-an", "-vf", &filter, "-fps_mode", "passthrough", "-flush_packets", "1", "-f", "rawvideo", "pipe:1"])
+        .stdin(Stdio::piped())
+        .stdout(Stdio::piped())
+        .stderr(Stdio::null());
+    cmd
+}
+
 impl Run {
-    fn open(f: VideoFormat, feed: Arc<Feed>, gpu: bool) -> std::io::Result<Self> {
+    fn open(f: VideoFormat, feed: Arc<Feed>, mut gpu: bool, srt: Option<&SrtOffer>) -> std::io::Result<Self> {
         let (w, h) = if f.rotation % 180 == 90 { (f.height, f.width) } else { (f.width, f.height) };
-        let turn = match f.rotation {
-            90 => "transpose=1,",
-            180 => "hflip,vflip,",
-            270 => "transpose=2,",
-            _ => "",
+        // Por SRT o próprio ffmpeg escuta, e o que demorar mais de 120 ms é largado.
+        let input = match srt {
+            Some(o) => format!("srt://0.0.0.0:{}?mode=listener&latency=120000&passphrase={}", o.port, o.key),
+            None => "pipe:0".into(),
         };
-        // As cores da câmera do Android: BT.601, de 0 a 255, diga o arquivo o que disser.
-        // O que sai da placa é NV12, que converte devagar para BGR: passa antes por YUV420P.
-        let planar = if gpu { "format=nv12,format=yuv420p," } else { "" };
-        let filter = format!("{planar}{turn}scale=in_range=pc:in_color_matrix=bt601,format=bgr0");
-        let mut cmd = Command::new(lumen_core::tools::program("ffmpeg"));
-        cmd.args(["-hide_banner", "-loglevel", "error", "-fflags", "nobuffer", "-flags", "low_delay"])
-            .args(if gpu { &["-hwaccel", "cuda"][..] } else { &[] })
-            // Sem threads por quadro: cada uma atrasa um quadro.
-            .args(["-thread_type", "slice", "-probesize", "32", "-analyzeduration", "0", "-f", "h264", "-i", "pipe:0"])
-            .args(["-an", "-vf", &filter, "-fps_mode", "passthrough", "-flush_packets", "1", "-f", "rawvideo", "pipe:1"])
-            .stdin(Stdio::piped())
-            .stdout(Stdio::piped())
-            .stderr(Stdio::null());
-        #[cfg(windows)]
-        {
-            use std::os::windows::process::CommandExt;
-            cmd.creation_flags(0x0800_0000); // sem janela de console
-        }
-        let mut child = cmd.spawn()?;
-        let (Some(mut input), Some(mut output)) = (child.stdin.take(), child.stdout.take()) else {
+        let mut child = ffmpeg(f, &input, gpu).spawn()?;
+        let (Some(mut to), Some(mut output)) = (child.stdin.take(), child.stdout.take()) else {
             return Err(std::io::Error::other("sem entrada ou saída"));
         };
-        tracing::debug!(target: "lumen::camera", "câmera do celular em H.264: {}×{}, girar {}°", f.width, f.height, f.rotation);
-        let (tx, rx) = sync_channel::<Bytes>(QUEUE);
-        let (ended, seen) = (Arc::new(AtomicBool::new(false)), Arc::new(AtomicBool::new(false)));
-        std::thread::Builder::new().name("camera-entra".into()).spawn(move || {
-            for b in rx {
-                if input.write_all(&b).and_then(|_| input.write_all(&NEXT_FRAME)).and_then(|_| input.flush()).is_err() {
-                    return;
-                }
+        tracing::debug!(target: "lumen::camera", "câmera do celular em H.264{}: {}×{}, girar {}°", if srt.is_some() { " por SRT" } else { "" }, f.width, f.height, f.rotation);
+        let tx = match srt {
+            Some(_) => None,
+            None => {
+                let (tx, rx) = sync_channel::<Bytes>(QUEUE);
+                std::thread::Builder::new().name("camera-entra".into()).spawn(move || {
+                    for b in rx {
+                        if to.write_all(&b).and_then(|_| to.write_all(&NEXT_FRAME)).and_then(|_| to.flush()).is_err() {
+                            return;
+                        }
+                    }
+                })?;
+                Some(tx)
             }
-        })?;
-        let (e, s) = (ended.clone(), seen.clone());
+        };
+        let child = Arc::new(Mutex::new(child));
+        let (stop, ended, seen) = (Arc::new(AtomicBool::new(false)), Arc::new(AtomicBool::new(false)), Arc::new(AtomicBool::new(false)));
+        let (running, stopped, e, s) = (child.clone(), stop.clone(), ended.clone(), seen.clone());
+        let again = srt.is_some();
         std::thread::Builder::new().name("camera-sai".into()).spawn(move || {
             let stride = w as usize * 4;
+            // Seguidas sem nenhuma imagem: depois de algumas, desiste.
+            let mut empty = 0;
             loop {
-                let mut data = vec![0; stride * h as usize];
-                if output.read_exact(&mut data).is_err() {
+                let mut got = false;
+                loop {
+                    let mut data = vec![0; stride * h as usize];
+                    if output.read_exact(&mut data).is_err() {
+                        break;
+                    }
+                    got = true;
+                    s.store(true, Relaxed);
+                    feed.push(Arc::new(Raw { w, h, stride, start: 0, data }));
+                }
+                empty = if got { 0 } else { empty + 1 };
+                // Por SRT, o ffmpeg fecha quando o celular desconecta: abre outro para ele voltar.
+                if !again || empty > 5 {
                     break;
                 }
-                s.store(true, Relaxed);
-                feed.push(Arc::new(Raw { w, h, stride, start: 0, data }));
+                gpu &= got;
+                std::thread::sleep(Duration::from_millis(300));
+                let Ok(mut child) = running.lock() else { break };
+                if stopped.load(Relaxed) {
+                    break;
+                }
+                let _ = child.wait();
+                let Ok(mut new) = ffmpeg(f, &input, gpu).spawn() else { break };
+                let Some(out) = new.stdout.take() else { break };
+                (*child, output) = (new, out);
             }
             e.store(true, Relaxed);
         })?;
-        Ok(Self { gpu, child, tx, skip: true, ended, seen, since: None })
+        Ok(Self { gpu, child, tx, skip: true, stop, ended, seen, since: None })
     }
 
     fn push(&mut self, frame: Bytes) {
+        let Some(tx) = &self.tx else { return };
         if self.skip && !whole(&frame) {
             return;
         }
         self.since.get_or_insert_with(Instant::now);
-        self.skip = matches!(self.tx.try_send(frame), Err(TrySendError::Full(_)));
+        self.skip = matches!(tx.try_send(frame), Err(TrySendError::Full(_)));
     }
 }
 
 impl Drop for Run {
     fn drop(&mut self) {
-        let _ = self.child.kill();
-        let _ = self.child.wait();
+        if let Ok(mut child) = self.child.lock() {
+            self.stop.store(true, Relaxed);
+            let _ = child.kill();
+            let _ = child.wait();
+        }
     }
 }
 
@@ -205,7 +255,7 @@ mod tests {
         let (tx, rx) = watch::channel(Bytes::new());
         let mut cam = decoder()("cel-teste", tx);
         // Girado 90° no sentido horário: o vermelho de cima vai para a direita.
-        assert!(cam.start(VideoFormat { width: 640, height: 360, rotation: 90 }));
+        assert!(cam.start(VideoFormat { width: 640, height: 360, rotation: 90, srt: false }));
         let mut r = crate::raw::open("cel-teste").unwrap();
         let (mut got, mut late, mut last) = (0, Duration::ZERO, None);
         for (i, f) in frames.iter().enumerate() {
@@ -247,13 +297,13 @@ mod tests {
         let (tx, _rx) = watch::channel(Bytes::new());
         let mut cam = PhoneCam {
             feed: Arc::new(Feed::on("cel-placa", tx, Preview::new(false))),
-            format: Some(VideoFormat { width: 640, height: 360, rotation: 0 }),
+            format: Some(VideoFormat { width: 640, height: 360, rotation: 0, srt: false }),
             run: None,
         };
-        assert!(cam.open(true));
+        assert!(cam.open(true, None));
         let r = cam.run.as_mut().unwrap();
         // Como se a placa tivesse fechado o ffmpeg sem entregar imagem.
-        let _ = r.child.kill();
+        let _ = r.child.lock().unwrap().kill();
         let t = Instant::now();
         while !r.ended.load(Relaxed) {
             assert!(t.elapsed() < Duration::from_secs(5));
@@ -265,11 +315,43 @@ mod tests {
         assert!(!cam.run.as_ref().unwrap().gpu && !cam.failed());
     }
 
+    /// Por SRT, como o celular: a imagem chega, e depois de cair ele consegue voltar.
+    #[test]
+    fn srt_reaches_the_telao_and_survives_a_reconnection() {
+        let Some(frames) = frames() else { return eprintln!("sem ffmpeg, pulando") };
+        let dir = tempfile::tempdir().unwrap();
+        let video = dir.path().join("v.h264");
+        std::fs::write(&video, frames.concat()).unwrap();
+        let (tx, _rx) = watch::channel(Bytes::new());
+        let mut cam = decoder()("cel-srt", tx);
+        let offer = cam.listen(VideoFormat { width: 640, height: 360, rotation: 0, srt: true }).unwrap();
+        let mut r = crate::raw::open("cel-srt").unwrap();
+        let url = format!("srt://127.0.0.1:{}?mode=caller&latency=120000&pkt_size=1316&passphrase={}", offer.port, offer.key);
+        for turn in 0..2 {
+            let mut send = Command::new("ffmpeg")
+                .args(["-hide_banner", "-loglevel", "error", "-re", "-f", "h264", "-i"])
+                .arg(&video)
+                .args(["-c", "copy", "-f", "h264", &url])
+                .spawn()
+                .unwrap();
+            let (t, mut got) = (Instant::now(), 0);
+            while got < 20 {
+                assert!(t.elapsed() < Duration::from_secs(12), "vez {turn}: {got} quadros");
+                got += usize::from(matches!(r.poll(), Some(Frame::Raw(_))));
+                std::thread::sleep(Duration::from_millis(5));
+            }
+            let _ = send.wait();
+            std::thread::sleep(Duration::from_secs(1));
+            while r.poll().is_some() {}
+        }
+        assert!(!cam.failed());
+    }
+
     #[test]
     fn garbage_is_reported_as_failed() {
         let (tx, _rx) = watch::channel(Bytes::new());
         let mut cam = decoder()("cel-lixo", tx);
-        if !cam.start(VideoFormat { width: 640, height: 360, rotation: 0 }) {
+        if !cam.start(VideoFormat { width: 640, height: 360, rotation: 0, srt: false }) {
             return eprintln!("sem ffmpeg, pulando");
         }
         let t = Instant::now();

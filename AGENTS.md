@@ -227,6 +227,10 @@ scripts/versao.sh       Muda a versão em todos os arquivos (`correcao`, `novida
   `/camera/publish`: o servidor principal confia em quem chega por `127.0.0.1`, e o celular chegaria
   assim. Não ponha outras rotas lá. O app tenta o cabo antes do Wi-Fi e troca sozinho quando ele
   aparece. O pacote leva o `adb` (`tauri.linux.conf.json`).
+- **Câmera por SRT:** o WebSocket `/camera/publish` continua sendo o registro e a autorização. O
+  Lumen anuncia `"srt":true`, o app manda o formato com `"srt":true` e recebe porta e senha; o ffmpeg
+  escuta (`phone_cam.rs`, `listen`) e reabre quando o celular cai. O app põe a marca de "quadro novo"
+  em cada quadro. Sem porta, sem ligação ou pelo cabo, os quadros vão pelo WebSocket.
 - `present.rs`: apresentações (PowerPoint/PDF) guardadas na mídia (tabela `presentations`, imagens em
   `<mídia>/apresentacoes/<uuid>/`). `convert` chama LibreOffice e poppler; usado pelo app e pelo
   servidor. `ShowPresentation` projeta (item com `source` `"presentation:<id>"`, reaproveitado).

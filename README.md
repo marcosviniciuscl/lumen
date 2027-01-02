@@ -184,6 +184,8 @@ navegador, sem instalar nada:
   app continua pelo Wi-Fi.
 - **Na tela da câmera:** à direita ficam o **flash** (aceso enquanto transmite), o **zoom** e o
   **cadeado**, que trava foco, brilho e cor no que está no meio da imagem, para ela não "piscar".
+- **SRT:** pelo Wi-Fi, a câmera do celular vai por SRT (UDP, cifrado): o que se perde é pedido de
+  novo, e um engasgo não atrasa o resto. Se a rede não deixar passar, ela segue pelo jeito direto.
 - **Placa NVIDIA:** se o computador tiver uma, é ela que decodifica a câmera do celular; se não der,
   o processador assume sozinho.
 - **Qualidade da câmera:** **Auto** (padrão) muda a taxa sozinha conforme a rede, sem piscar. Leve,

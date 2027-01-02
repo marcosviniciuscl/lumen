@@ -211,6 +211,17 @@ pub trait VideoSink: Send {
     fn push(&mut self, frame: Bytes);
     /// Não está conseguindo abrir o vídeo.
     fn failed(&self) -> bool;
+    /// Passa a esperar o vídeo por SRT (UDP), em vez dos quadros pelo WebSocket. `None`: não dá.
+    fn listen(&mut self, _format: VideoFormat) -> Option<SrtOffer> {
+        None
+    }
+}
+
+/// Onde o celular manda o vídeo por SRT: a porta deste computador e a senha.
+#[derive(Clone, Debug, PartialEq, Eq, serde::Serialize)]
+pub struct SrtOffer {
+    pub port: u16,
+    pub key: String,
 }
 
 /// O que o celular avisa antes do primeiro quadro.
@@ -221,6 +232,9 @@ pub struct VideoFormat {
     /// Quanto girar para ficar em pé (graus, sentido horário).
     #[serde(default)]
     pub rotation: u32,
+    /// O celular quer mandar por SRT.
+    #[serde(default)]
+    pub srt: bool,
 }
 
 impl VideoFormat {
@@ -1309,7 +1323,7 @@ async fn publish(mut socket: WebSocket, st: AppState, id: String, name: String, 
     st.cameras_changed();
     // O app começa em JPEG e passa a H.264 quando o computador diz que abre (o Lumen antigo não diz
     // nada). Não abriu: volta ao JPEG.
-    const YES: &str = r#"{"h264":true}"#;
+    const YES: &str = r#"{"h264":true,"srt":true}"#;
     const NO: &str = r#"{"h264":false}"#;
     let mut video: Option<Box<dyn VideoSink>> = None;
     if st.decoder.is_some() && socket.send(Message::Text(YES.into())).await.is_err() {
@@ -1336,9 +1350,18 @@ async fn publish(mut socket: WebSocket, st: AppState, id: String, name: String, 
                 Some(Ok(Message::Text(t))) => {
                     let Some(f) = serde_json::from_str::<VideoFormat>(&t).ok().filter(VideoFormat::valid) else { continue };
                     let Some(open) = &st.decoder else { continue };
-                    if !video.get_or_insert_with(|| open(&id, frames.clone())).start(f) {
+                    let sink = video.get_or_insert_with(|| open(&id, frames.clone()));
+                    let answer = if f.srt {
+                        // Sem porta: o celular segue por este WebSocket (e manda o formato de novo).
+                        Some(serde_json::json!({ "link": sink.listen(f) }).to_string())
+                    } else if sink.start(f) {
+                        None
+                    } else {
                         video = None;
-                        if socket.send(Message::Text(NO.into())).await.is_err() { break; }
+                        Some(NO.to_string())
+                    };
+                    if let Some(a) = answer {
+                        if socket.send(Message::Text(a.into())).await.is_err() { break; }
                     }
                 }
                 Some(Ok(Message::Close(_))) | None | Some(Err(_)) => break,
@@ -2305,6 +2328,9 @@ mod tests {
             fn failed(&self) -> bool {
                 self.1
             }
+            fn listen(&mut self, f: VideoFormat) -> Option<SrtOffer> {
+                (f.width == 1280).then(|| SrtOffer { port: 4000, key: "senha".into() })
+            }
         }
         let log = Arc::new(Mutex::new(vec![]));
         let l = log.clone();
@@ -2320,8 +2346,13 @@ mod tests {
             t
         };
         let (mut cam, _) = connect_async(format!("ws://{}/camera/publish?token={token}&id=cel1&name=A", here(&server))).await.unwrap();
-        assert_eq!(cam.next().await.unwrap().unwrap(), TMsg::Text(r#"{"h264":true}"#.into()));
+        assert_eq!(cam.next().await.unwrap().unwrap(), TMsg::Text(r#"{"h264":true,"srt":true}"#.into()));
         cam.send(TMsg::Binary(vec![0, 0, 0, 1, 0x65].into())).await.unwrap(); // antes do formato: ignorado
+        // Por SRT: a porta e a senha, ou nada, e o celular segue por aqui.
+        cam.send(TMsg::Text(r#"{"width":1280,"height":720,"srt":true}"#.into())).await.unwrap();
+        assert_eq!(cam.next().await.unwrap().unwrap(), TMsg::Text(r#"{"link":{"key":"senha","port":4000}}"#.into()));
+        cam.send(TMsg::Text(r#"{"width":640,"height":360,"srt":true}"#.into())).await.unwrap();
+        assert_eq!(cam.next().await.unwrap().unwrap(), TMsg::Text(r#"{"link":null}"#.into()));
         cam.send(TMsg::Text(r#"{"width":99999,"height":720}"#.into())).await.unwrap();
         cam.send(TMsg::Text(r#"{"width":1280,"height":720,"rotation":90}"#.into())).await.unwrap();
         cam.send(TMsg::Binary(vec![0, 0, 0, 1, 0x65, 1].into())).await.unwrap();

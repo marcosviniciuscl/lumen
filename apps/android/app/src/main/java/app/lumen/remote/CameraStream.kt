@@ -14,6 +14,9 @@ import kotlinx.coroutines.flow.StateFlow
 import kotlinx.coroutines.flow.asStateFlow
 import kotlinx.coroutines.launch
 import kotlinx.serialization.json.booleanOrNull
+import kotlinx.serialization.json.intOrNull
+import kotlinx.serialization.json.contentOrNull
+import kotlinx.serialization.json.JsonObject
 import kotlinx.serialization.json.jsonObject
 import kotlinx.serialization.json.jsonPrimitive
 import okhttp3.Request
@@ -30,6 +33,9 @@ import java.util.concurrent.atomic.AtomicInteger
  * cada quadro vira um JPEG. Se a rede estiver lenta, pula quadros em vez de acumular atraso (o telão
  * mostra sempre o mais novo).
  */
+/** Marca de "quadro novo" do H.264, a mesma que o Lumen põe nos quadros do WebSocket. */
+private val NEXT_FRAME = byteArrayOf(0, 0, 0, 1, 9, 0xF0.toByte())
+
 class CameraStream(private val client: LumenClient, private val id: String, private val name: String) : ImageAnalysis.Analyzer {
     enum class Status { Connecting, Live, Offline, Denied }
     /** [Worst]: nem baixando mais a qualidade resolve. */
@@ -61,11 +67,23 @@ class CameraStream(private val client: LumenClient, private val id: String, priv
     @Volatile private var h264 = false
     /** O chip deste celular não conseguiu: fica no JPEG. */
     private var noChip = false
+    /** O computador recebe por SRT. */
+    @Volatile private var srtThere = false
+    /** A ligação SRT, quando o computador já disse a porta. */
+    @Volatile private var srt: SrtLink? = null
+    /** O formato já foi avisado e a porta do SRT ainda não chegou. */
+    @Volatile private var asked = false
+    /** O SRT não passou nesta rede (UDP bloqueado): segue pelo WebSocket. */
+    @Volatile private var noSrt = false
     /** Conexão nova: começa de novo com um quadro inteiro. */
     @Volatile private var restart = false
     private var encoder: CameraEncoder? = null
     private val lock = Any()
     private var due = 0L
+    /** O tamanho pedido para a ligação SRT. */
+    private var shape = ""
+    /** A ligação SRT de agora chegou a subir. */
+    @Volatile private var everUp = false
     private val sent = AtomicInteger()
     private var windowStart = 0L
     private val out = ByteArrayOutputStream(256 * 1024)
@@ -99,10 +117,14 @@ class CameraStream(private val client: LumenClient, private val id: String, priv
         _cable.value = usb
         val req = Request.Builder().url(client.cameraUrl(id, name, usb)).build()
         h264 = false
+        srtThere = false
+        dropSrt()
         ws = client.httpClient.newWebSocket(req, object : WebSocketListener() {
             override fun onMessage(webSocket: WebSocket, text: String) {
                 val m = runCatching { LumenJson.parseToJsonElement(text).jsonObject }.getOrNull() ?: return
+                m["srt"]?.jsonPrimitive?.booleanOrNull?.let { srtThere = it }
                 m["h264"]?.jsonPrimitive?.booleanOrNull?.let { h264 = it }
+                if ("link" in m) offer(webSocket, m["link"] as? JsonObject)
             }
 
             override fun onOpen(webSocket: WebSocket, response: Response) {
@@ -118,10 +140,37 @@ class CameraStream(private val client: LumenClient, private val id: String, priv
         })
     }
 
+    /** A porta e a senha do SRT que o computador abriu; `null`: ele não conseguiu. */
+    private fun offer(from: WebSocket, link: JsonObject?) {
+        if (from !== ws || closed) return
+        val port = link?.get("port")?.jsonPrimitive?.intOrNull
+        val key = link?.get("key")?.jsonPrimitive?.contentOrNull
+        srt?.close()
+        srt = null
+        if (port == null || key == null) noSrt = true
+        else srt = SrtLink(client.computer.address, port, key) { failed ->
+            if (failed === srt) {
+                // Nunca conectou: a rede não deixa. Conectou e caiu: pede outra porta.
+                if (!everUp) noSrt = true
+                dropSrt()
+                restart = true
+            }
+        }
+        everUp = false
+        asked = false
+    }
+
+    private fun dropSrt() {
+        srt?.close()
+        srt = null
+        asked = false
+    }
+
     /** [from] antigo (trocado pelo cabo) não conta. */
     private fun dropped(from: WebSocket, denied: Boolean) {
         if (from !== ws) return
         ws = null
+        dropSrt()
         if (closed) return
         _status.value = if (denied) Status.Denied else Status.Offline
         scope.launch {
@@ -134,6 +183,7 @@ class CameraStream(private val client: LumenClient, private val id: String, priv
         closed = true
         ws?.close(1000, null)
         ws = null
+        dropSrt()
         scope.cancel()
         synchronized(lock) { closeEncoder() }
     }
@@ -151,7 +201,9 @@ class CameraStream(private val client: LumenClient, private val id: String, priv
                 // Rede não deu conta dos quadros anteriores: pula este, antes de comprimir.
                 val limit = if (chip) bitrate / 8 / 4 else 400_000
                 due = maxOf(due + step, now)
-                if (socket.queueSize() > limit) {
+                val link = srt
+                link?.let { if (it.ready) everUp = true }
+                if (socket.queueSize() + (link?.queued() ?: 0) > limit) {
                     skipped++
                     return@synchronized
                 }
@@ -181,14 +233,31 @@ class CameraStream(private val client: LumenClient, private val id: String, priv
         val w = img.width and 1.inv()
         val h = img.height and 1.inv()
         val turn = img.imageInfo.rotationDegrees
+        val useSrt = srtThere && !noSrt && !_cable.value
+        // Esperando a porta do SRT, ou a ligação subir: sem compressor por enquanto.
+        if (useSrt && (asked || srt?.ready == false)) return
         try {
             val now = encoder
-            if (now == null || restart || now.width != w || now.height != h || now.rotation != turn || now.bitrate != bitrate) {
+            if (now == null || restart || (useSrt && srt == null) || now.width != w || now.height != h || now.rotation != turn || now.bitrate != bitrate) {
                 restart = false
                 closeEncoder()
-                socket.send("""{"width":$w,"height":$h,"rotation":$turn}""")
+                val format = """{"width":$w,"height":$h,"rotation":$turn"""
+                if (!useSrt) socket.send("$format}")
+                else if (srt == null || shape != format) {
+                    // O computador abre a porta e responde; o compressor começa quando ela ligar.
+                    // Mudar só a taxa não pede outra porta.
+                    dropSrt()
+                    shape = format
+                    asked = true
+                    restart = true
+                    socket.send("$format,\"srt\":true}")
+                    return
+                }
                 encoder = CameraEncoder(w, h, turn, bitrate, rate) { frame ->
-                    if (socket.send(frame.toByteString())) sent.incrementAndGet()
+                    val link = srt
+                    // A marca de "quadro novo" faz o computador soltar o quadro na hora.
+                    if (link != null) link.send(frame + NEXT_FRAME) { sent.incrementAndGet() }
+                    else if (socket.send(frame.toByteString())) sent.incrementAndGet()
                 }
             }
             encoder?.encode(img)

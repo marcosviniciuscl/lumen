@@ -74,6 +74,11 @@ fn random_u128() -> u128 {
     uuid::Uuid::new_v4().as_u128()
 }
 
+/// Senha de uso único (a transmissão SRT da câmera).
+pub fn new_secret() -> String {
+    format!("{:032x}", random_u128())
+}
+
 pub fn new_pin() -> String {
     format!("{:04}", random_u128() % 10_000)
 }

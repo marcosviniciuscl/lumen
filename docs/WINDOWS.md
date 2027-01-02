@@ -60,3 +60,9 @@ funciona no Linux? Anote aqui no mesmo commit.**
 
 No Windows falta levar o `adb.exe` (e as DLLs dele) no instalador, em `vendor/windows`, e conferir o
 driver USB do fabricante do celular, que alguns aparelhos exigem.
+
+## Câmera por SRT
+
+O ffmpeg do instalador precisa ter `libsrt` (o do BtbN tem; conferir). Na primeira transmissão o
+firewall do Windows deve perguntar se o ffmpeg pode receber pela rede: testar e, se preciso, criar a
+regra no instalador.
