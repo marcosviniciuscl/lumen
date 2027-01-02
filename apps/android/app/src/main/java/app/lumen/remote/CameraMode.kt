@@ -70,6 +70,8 @@ import java.util.concurrent.Executors
 
 /** Qualidade da transmissão: em H.264 (quadros/s e bits por segundo) e no jeito antigo, em JPEG. */
 enum class Quality(val label: String, val size: Size, val fps: Int, val bitrate: Int, val jpegFps: Int, val jpeg: Int) {
+    /** Padrão: a taxa muda sozinha conforme a rede ([AutoRate]). */
+    Auto("Auto", Size(1280, 720), 30, 4_000_000, 15, 70),
     Low("Leve", Size(854, 480), 24, 1_500_000, 12, 60),
     Mid("Normal", Size(1280, 720), 30, 4_000_000, 15, 70),
     High("Alta", Size(1920, 1080), 30, 8_000_000, 15, 75),
@@ -147,12 +149,13 @@ private fun CameraLive(client: LumenClient, locked: Boolean, onLeave: () -> Unit
     val owner = LocalLifecycleOwner.current
     val state by client.state.collectAsStateWithLifecycle()
     var back by rememberSaveable { mutableStateOf(true) }
-    var quality by rememberSaveable { mutableStateOf(Quality.Mid) }
+    var quality by rememberSaveable { mutableStateOf(Quality.Auto) }
     val camId = remember { Saved.cameraId(ctx) }
     val stream = remember { CameraStream(client, camId, Build.MODEL ?: "Celular") }
     val status by stream.status.collectAsStateWithLifecycle()
     val fps by stream.fps.collectAsStateWithLifecycle()
     val cable by stream.cable.collectAsStateWithLifecycle()
+    val weak by stream.weak.collectAsStateWithLifecycle()
     val preview = remember { PreviewView(ctx).apply { keepScreenOn = true } }
     val executor = remember { Executors.newSingleThreadExecutor() }
     // Girar o celular muda a orientação da imagem que sai.
@@ -260,6 +263,22 @@ private fun CameraLive(client: LumenClient, locked: Boolean, onLeave: () -> Unit
         ) {
             // Só câmera nunca passa pelo controle, onde aparece a versão nova do app.
             if (locked && !onAir) Box(Modifier.widthIn(max = 460.dp)) { UpdateBanner(client) }
+            if (weak != CameraStream.Weak.No && status == CameraStream.Status.Live) {
+                Row(
+                    Modifier.background(Color.Black.copy(alpha = 0.7f), RoundedCornerShape(12.dp)).padding(horizontal = 14.dp, vertical = 4.dp),
+                    verticalAlignment = Alignment.CenterVertically,
+                    horizontalArrangement = Arrangement.spacedBy(10.dp),
+                ) {
+                    val text = when {
+                        quality != Quality.Auto -> "Rede fraca para a qualidade ${quality.label}"
+                        weak == CameraStream.Weak.Yes -> "Rede fraca: baixando a qualidade"
+                        cable -> "O cabo não está dando conta"
+                        else -> "Rede muito fraca: ligue o cabo USB ou chegue perto do roteador"
+                    }
+                    Text(text, color = C.warn, fontSize = 13.sp, modifier = Modifier.padding(vertical = 8.dp))
+                    if (quality != Quality.Auto) TextButton(onClick = { quality = Quality.Auto }) { Text("Usar Auto") }
+                }
+            }
             Row(horizontalArrangement = Arrangement.spacedBy(6.dp)) {
                 Quality.entries.forEach { q ->
                     FilterChip(

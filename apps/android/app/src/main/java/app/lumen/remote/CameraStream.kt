@@ -32,6 +32,8 @@ import java.util.concurrent.atomic.AtomicInteger
  */
 class CameraStream(private val client: LumenClient, private val id: String, private val name: String) : ImageAnalysis.Analyzer {
     enum class Status { Connecting, Live, Offline, Denied }
+    /** [Worst]: nem baixando mais a qualidade resolve. */
+    enum class Weak { No, Yes, Worst }
 
     private val scope = CoroutineScope(SupervisorJob() + Dispatchers.IO)
     private val _status = MutableStateFlow(Status.Connecting)
@@ -46,7 +48,15 @@ class CameraStream(private val client: LumenClient, private val id: String, priv
 
     @Volatile private var ws: WebSocket? = null
     @Volatile private var closed = false
-    @Volatile var quality = Quality.Mid
+    @Volatile var quality = Quality.Auto
+    private val auto = AutoRate()
+    private var skipped = 0
+    private var weakSeconds = 0
+    private val _weak = MutableStateFlow(Weak.No)
+    /** A rede não está dando conta (para a tela sugerir o que fazer). */
+    val weak: StateFlow<Weak> = _weak.asStateFlow()
+    private val bitrate get() = if (quality == Quality.Auto) auto.bitrate else quality.bitrate
+    private val rate get() = if (quality == Quality.Auto) auto.fps else quality.fps
     /** O computador abre H.264 (ele diz ao conectar). */
     @Volatile private var h264 = false
     /** O chip deste celular não conseguiu: fica no JPEG. */
@@ -135,23 +145,36 @@ class CameraStream(private val client: LumenClient, private val id: String, priv
             synchronized(lock) {
                 if (closed) return
                 val chip = h264 && !noChip
-                val step = 1000L / (if (chip) quality.fps else quality.jpegFps)
+                val step = 1000L / (if (chip) rate else quality.jpegFps)
                 // Folga de 5 ms: a câmera não entrega os quadros em intervalos exatos.
                 if (now < due - 5) return
                 // Rede não deu conta dos quadros anteriores: pula este, antes de comprimir.
-                val limit = if (chip) quality.bitrate / 8 / 4 else 400_000
-                if (socket.queueSize() > limit) return
+                val limit = if (chip) bitrate / 8 / 4 else 400_000
                 due = maxOf(due + step, now)
+                if (socket.queueSize() > limit) {
+                    skipped++
+                    return@synchronized
+                }
                 if (chip) video(socket, img) else {
                     closeEncoder()
                     photo(socket, img)
                 }
             }
-            if (now - windowStart >= 1000) {
-                _fps.value = sent.getAndSet(0)
-                windowStart = now
-            }
+            if (now - windowStart >= 1000) second(now)
         }
+    }
+
+    /** Uma vez por segundo: os quadros por segundo e o quanto a rede aguentou. */
+    private fun second(now: Long) {
+        val done = sent.getAndSet(0)
+        val lost = synchronized(lock) { skipped.also { skipped = 0 } }
+        _fps.value = done
+        windowStart = now
+        val bad = if (quality == Quality.Auto) auto.second(done, lost) else lost > 0 && lost * 5 >= done + lost
+        // Dois segundos ruins para avisar, e o aviso fica um pouco depois de melhorar.
+        weakSeconds = if (bad) minOf(weakSeconds + 1, 6) else maxOf(weakSeconds - 1, 0)
+        val worst = quality == Quality.Low || (quality == Quality.Auto && auto.atBottom)
+        _weak.value = if (weakSeconds < 2) Weak.No else if (worst) Weak.Worst else Weak.Yes
     }
 
     private fun video(socket: WebSocket, img: ImageProxy) {
@@ -160,11 +183,11 @@ class CameraStream(private val client: LumenClient, private val id: String, priv
         val turn = img.imageInfo.rotationDegrees
         try {
             val now = encoder
-            if (now == null || restart || now.width != w || now.height != h || now.rotation != turn || now.bitrate != quality.bitrate) {
+            if (now == null || restart || now.width != w || now.height != h || now.rotation != turn || now.bitrate != bitrate) {
                 restart = false
                 closeEncoder()
                 socket.send("""{"width":$w,"height":$h,"rotation":$turn}""")
-                encoder = CameraEncoder(w, h, turn, quality.bitrate, quality.fps) { frame ->
+                encoder = CameraEncoder(w, h, turn, bitrate, rate) { frame ->
                     if (socket.send(frame.toByteString())) sent.incrementAndGet()
                 }
             }

@@ -182,6 +182,8 @@ navegador, sem instalar nada:
   **Depuração USB** e aceite o aviso ao ligar o cabo. Com ela, o computador autorizado consegue
   controlar o aparelho: no celular de um voluntário, peça permissão e desligue depois. O controle do
   app continua pelo Wi-Fi.
+- **Qualidade da câmera:** **Auto** (padrão) muda a taxa sozinha conforme a rede, sem piscar. Leve,
+  Normal e Alta ficam fixas; com a rede fraca, o app avisa e oferece a Auto.
 - **Câmera ao vivo:** no app, ícone de câmera. O celular transmite o vídeo (H.264) pelo Wi-Fi
   (meta de 30 quadros por segundo em 720p, sem som) e aparece em **Mídia › Câmeras**; "Projetar" põe no nível 1. Se o
   celular desconectar, a câmera sai do telão sozinha. Serve para mostrar quem está falando, uma
