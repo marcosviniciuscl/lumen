@@ -129,7 +129,7 @@ impl Flow {
     }
 
     /// Espera a ligação subir ([`Self::restart`]).
-    pub(crate) fn wait_link(&self) {
+    pub fn wait_link(&self) {
         self.hold.store(true, Relaxed);
         self.weak.store(false, Relaxed);
     }
@@ -169,6 +169,8 @@ struct Say {
     /// O SRT ou o WebRTC não passou nesta rede: manda por aqui.
     direct: bool,
     webrtc: Option<Offer>,
+    /// A imagem não apareceu, e por quê: vai para o registro.
+    problem: Option<String>,
 }
 
 #[derive(Deserialize)]
@@ -293,6 +295,10 @@ async fn serve(mut socket: WebSocket, st: AppState, q: ScreenQuery, mut video: S
                 }
                 if say.key {
                     flow.restart();
+                }
+                if let Some(why) = say.problem {
+                    let why: String = why.chars().filter(|c| !c.is_control()).take(300).collect();
+                    tracing::warn!("tela “{}”: o celular não mostrou a imagem: {why}", q.id);
                 }
                 if say.direct && !matches!(path, Path::Direct) {
                     tracing::debug!(target: "lumen::telao", "tela “{}”: a rede não deixou o UDP, vai pelo WebSocket", q.id);

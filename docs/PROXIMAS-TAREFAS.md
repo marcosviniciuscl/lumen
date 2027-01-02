@@ -10,6 +10,12 @@ App 0.9.23: a Apresentação do modo tela recebe o telão em H.264 (cabo USB, SR
 lugar da página web. Qualidade Auto, 720p ou 1080p em Telas e saídas. Saíram do Mais o Culto e a
 contagem regressiva (pedido do usuário). Testado só no computador, sem um celular de verdade.
 
+App 0.9.24: no primeiro teste o celular ficou em "Conectando ao telão…". No computador, o desenho parava
+ao mudar de tamanho (e podia parar já no começo); consertado, com teste. No celular, o registro indica que
+o player recusou a imagem, sem dizer por quê: agora ele tenta três jeitos (chip sem espera, chip comum,
+processador), troca de caminho sozinho se em 7 s nada aparecer e manda o motivo ao registro do Lumen
+("o celular não mostrou a imagem").
+
 Falta conferir no Moto E32: se o vídeo abre e quanto atrasa; puxar e ligar o cabo; SRT e WebRTC;
 Auto com Wi-Fi fraco; tela parada por muito tempo; cena com vídeo e câmera; o peso no computador com
 o telão aberto.

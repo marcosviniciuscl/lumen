@@ -2,6 +2,8 @@ package app.lumen.remote
 
 import android.content.Context
 import android.media.MediaCodec
+import android.media.MediaCodecInfo
+import android.media.MediaCodecList
 import android.media.MediaFormat
 import android.os.Build
 import android.os.Handler
@@ -117,11 +119,16 @@ class ScreenStream(private val context: Context, private val client: LumenClient
     private var last = 0
     /** Perdeu um quadro: só continua a partir de um inteiro. */
     private var broken = true
+    private var way = 0
     private var asked = 0L
     /** Ligações seguidas que acabaram sem nenhum quadro. */
     private var empty = 0
     private var framed = false
-    private var linkTimer: Job? = null
+    private var watchdog: Job? = null
+    /** Para contar ao computador por que a imagem não apareceu. */
+    private var got = 0
+    private var gotKeys = 0
+    private var why: String? = null
     private var keyTimer: Job? = null
 
     fun start() = synchronized(lock) {
@@ -223,6 +230,9 @@ class ScreenStream(private val context: Context, private val client: LumenClient
         dropLinks()
         broken = true
         _info.value = Info(Status.Connecting, if (cable) "cable" else path)
+        got = 0
+        gotKeys = 0
+        watch()
         when {
             path == "direct" -> {}
             noUdp -> direct()
@@ -232,11 +242,9 @@ class ScreenStream(private val context: Context, private val client: LumenClient
                 srt = SrtScreen(client.computer.address, port, key, onUp = { from -> synchronized(lock) { if (from === srt) up() } },
                     onFrame = { from, p -> synchronized(lock) { if (from === srt) ScreenFrame.read(p)?.let(::frame) } },
                     onDown = { from -> synchronized(lock) { if (from === srt) lost(from.wasUp) } })
-                waitLink { srt?.wasUp == true }
             }
             path == "webrtc" -> {
                 rtc = runCatching { webrtc() }.getOrNull() ?: return direct()
-                waitLink { rtc?.wasUp == true }
             }
             else -> direct()
         }
@@ -247,7 +255,7 @@ class ScreenStream(private val context: Context, private val client: LumenClient
         return RtcScreen(context, onOffer = { from, sdp ->
             val offer = buildJsonObject { putJsonObject("webrtc") { put("offer", sdp); put("host", host) } }
             later(from) { ws?.send(offer.toString()) }
-        }, onUp = { from -> later(from) { live(0) } }, onSize = { from, h -> later(from) { live(h) } },
+        }, onUp = { from -> later(from) { framed = true } }, onSize = { from, h -> later(from) { live(h) } },
             onDown = { from -> later(from) { lost(from.wasUp) } }).also { it.show(renderer) }
     }
 
@@ -258,8 +266,9 @@ class ScreenStream(private val context: Context, private val client: LumenClient
 
     private fun live(height: Int) {
         framed = true
-        val old = _info.value
-        _info.value = Info(Status.Live, "webrtc", if (height > 0) height else old.height)
+        watchdog?.cancel()
+        val now = Info(Status.Live, _info.value.path, height)
+        if (_info.value != now) _info.value = now
     }
 
     /** O SRT ligou: pede o primeiro quadro. */
@@ -273,10 +282,21 @@ class ScreenStream(private val context: Context, private val client: LumenClient
         if (!wasUp) direct() else ws?.cancel()
     }
 
-    private fun waitLink(isUp: () -> Boolean) {
-        linkTimer = scope?.launch {
-            delay(8000)
-            synchronized(lock) { if (!isUp()) direct() }
+    /** Sem imagem em alguns segundos: do SRT ou do WebRTC, passa para o caminho direto; dele, para a página. */
+    private fun watch() {
+        watchdog?.cancel()
+        watchdog = scope?.launch {
+            delay(7000)
+            synchronized(lock) {
+                if (_info.value.status != Status.Connecting || ws == null) return@launch
+                val told = "${_info.value.path}, $got quadros ($gotKeys inteiros), " + (why ?: if (surface == null) "sem onde desenhar" else "sem erro")
+                ws?.send(buildJsonObject { put("problem", "$told · ${Build.MODEL}, Android ${Build.VERSION.RELEASE}") }.toString())
+                if (srt != null || rtc != null) return@launch direct()
+                val old = ws
+                ws = null
+                old?.close(1000, null)
+                _info.value = Info(Status.Page)
+            }
         }
     }
 
@@ -287,8 +307,7 @@ class ScreenStream(private val context: Context, private val client: LumenClient
     }
 
     private fun dropLinks() {
-        linkTimer?.cancel()
-        linkTimer = null
+        watchdog?.cancel()
         srt?.close()
         srt = null
         rtc?.close()
@@ -311,6 +330,8 @@ class ScreenStream(private val context: Context, private val client: LumenClient
 
     private fun frame(f: ScreenFrame) {
         framed = true
+        got++
+        if (f.key) gotKeys++
         val gap = f.seq != last + 1
         last = f.seq
         if (f.key) broken = false else if (gap) broken = true
@@ -323,19 +344,38 @@ class ScreenStream(private val context: Context, private val client: LumenClient
         var d = decoder
         if (f.key && (d == null || d.failed || d.width != f.width || d.height != f.height)) {
             d?.close()
-            d = runCatching { ScreenDecoder(f.width, f.height, to, ::seen) }.getOrNull()
+            d = player(f, to)
             decoder = d
         }
         if (d == null || d.failed || !d.add(f)) {
             // O player parou, ou não dá conta: recomeça de um quadro inteiro.
+            d?.error?.let {
+                why = it
+                way = (way + 1) % ScreenDecoder.Way.entries.size
+            }
             d?.close()
+            if (_info.value.status == Status.Live) {
+                _info.value = _info.value.copy(status = Status.Connecting)
+                watch()
+            }
             decoder = null
             broken = true
             askKey()
-            return
         }
-        val now = Info(Status.Live, _info.value.path, f.height)
-        if (_info.value != now) _info.value = now
+    }
+
+    /** Abre o player; o aparelho que recusar um jeito tenta o seguinte, e fica nele. */
+    private fun player(f: ScreenFrame, to: Surface): ScreenDecoder? {
+        while (way < ScreenDecoder.Way.entries.size) {
+            val w = ScreenDecoder.Way.entries[way]
+            runCatching {
+                return ScreenDecoder(w, f.width, f.height, to, ::seen) { from -> scope?.launch { synchronized(lock) { if (from === decoder) live(from.height) } } }
+            }.onFailure { why = "$w: ${it.javaClass.simpleName} ${it.message.orEmpty()}" }
+            way++
+        }
+        // Nenhum abriu: da próxima vez começa de novo (o erro pode ter sido passageiro).
+        way = 0
+        return null
     }
 
     private fun seen(seq: Int) {
@@ -344,14 +384,22 @@ class ScreenStream(private val context: Context, private val client: LumenClient
 }
 
 /** O player: o chip do celular abre o H.264 e desenha na hora, sem guardar quadros. */
-private class ScreenDecoder(val width: Int, val height: Int, surface: Surface, private val onIn: (Int) -> Unit) {
+private class ScreenDecoder(
+    way: Way, val width: Int, val height: Int, surface: Surface,
+    private val onIn: (Int) -> Unit, private val onShown: (ScreenDecoder) -> Unit,
+) {
+    /** O chip sem guardar quadros; o chip como ele quiser; o processador. */
+    enum class Way { Fast, Chip, Software }
+
+    private val codec = if (way == Way.Software) MediaCodec.createByCodecName(software()) else MediaCodec.createDecoderByType(AVC)
     private val thread = HandlerThread("lumen-tela").apply { start() }
-    private val codec = MediaCodec.createDecoderByType("video/avc")
     private val frames = ArrayDeque<ScreenFrame>()
     private val inputs = ArrayDeque<Int>()
     private var closed = false
-    @Volatile var failed = false
+    private var shown = false
+    @Volatile var error: String? = null
         private set
+    val failed get() = error != null
 
     init {
         try {
@@ -363,15 +411,21 @@ private class ScreenDecoder(val width: Int, val height: Int, surface: Surface, p
 
                 override fun onOutputBufferAvailable(c: MediaCodec, index: Int, info: MediaCodec.BufferInfo) {
                     runCatching { c.releaseOutputBuffer(index, true) }
+                    if (!shown) { shown = true; onShown(this@ScreenDecoder) }
                 }
 
-                override fun onError(c: MediaCodec, e: MediaCodec.CodecException) { failed = true }
+                override fun onError(c: MediaCodec, e: MediaCodec.CodecException) { error = "$way: ${e.diagnosticInfo}" }
                 override fun onOutputFormatChanged(c: MediaCodec, format: MediaFormat) {}
             }, Handler(thread.looper))
-            val format = MediaFormat.createVideoFormat("video/avc", width, height).apply {
+            val format = MediaFormat.createVideoFormat(AVC, width, height).apply {
                 setInteger(MediaFormat.KEY_MAX_INPUT_SIZE, width * height)
-                setInteger(MediaFormat.KEY_PRIORITY, 0)
-                if (Build.VERSION.SDK_INT >= 30) setInteger(MediaFormat.KEY_LOW_LATENCY, 1)
+                if (way == Way.Fast) {
+                    setInteger(MediaFormat.KEY_PRIORITY, 0)
+                    // Pedido a quem não tem, alguns aparelhos recusam o player inteiro.
+                    val fast = Build.VERSION.SDK_INT >= 30 &&
+                        codec.codecInfo.getCapabilitiesForType(AVC).isFeatureSupported(MediaCodecInfo.CodecCapabilities.FEATURE_LowLatency)
+                    if (fast) setInteger(MediaFormat.KEY_LOW_LATENCY, 1)
+                }
             }
             codec.configure(format, surface, null, 0)
             codec.start()
@@ -400,8 +454,8 @@ private class ScreenDecoder(val width: Int, val height: Int, surface: Surface, p
                 try {
                     f.into(codec.getInputBuffer(index)!!)
                     codec.queueInputBuffer(index, 0, f.size, System.nanoTime() / 1000, if (f.key) MediaCodec.BUFFER_FLAG_KEY_FRAME else 0)
-                } catch (_: Exception) {
-                    failed = true
+                } catch (e: Exception) {
+                    error = "${e.javaClass.simpleName} ${e.message.orEmpty()}"
                     return
                 }
                 f
@@ -419,5 +473,14 @@ private class ScreenDecoder(val width: Int, val height: Int, surface: Surface, p
         runCatching { codec.stop() }
         runCatching { codec.release() }
         thread.quitSafely()
+    }
+
+    private companion object {
+        const val AVC = "video/avc"
+
+        fun software(): String = MediaCodecList(MediaCodecList.ALL_CODECS).codecInfos.first { c ->
+            !c.isEncoder && c.supportedTypes.any { it.equals(AVC, true) } &&
+                (c.name.startsWith("c2.android.") || c.name.startsWith("OMX.google."))
+        }.name
     }
 }

@@ -138,8 +138,10 @@ impl Encoder {
                 .args(["-color_trc", "bt709", "-c:v", "libx264", "-preset", "ultrafast", "-tune", "zerolatency", "-threads", "2"])
                 .args(["-maxrate", &rate.to_string()]);
         }
+        // No Wi-Fi, quadro inteiro pequeno: um grande vai de uma vez e, com a rede fraca, não chega inteiro.
+        let burst = rate / if flow.cable() { 5 } else { 12 };
         // Quadro inteiro só quando o celular pede (um compressor novo): parado, quase não usa a rede.
-        cmd.args(["-profile:v", "main", "-bf", "0", "-g", "9000", "-b:v", &rate.to_string(), "-bufsize", &(rate / 5).to_string()])
+        cmd.args(["-profile:v", "main", "-bf", "0", "-g", "9000", "-b:v", &rate.to_string(), "-bufsize", &burst.to_string()])
             .args(["-fps_mode", "passthrough", "-flush_packets", "1", "-flvflags", "no_duration_filesize", "-f", "flv", "pipe:1"]);
         let mut child = cmd.stdin(Stdio::piped()).stdout(Stdio::piped()).stderr(Stdio::null()).spawn()?;
         let missing = || std::io::Error::other("sem canal");
@@ -418,6 +420,8 @@ fn run(
     let mut pushed = Instant::now();
     let (mut dirty, mut next, mut wait) = (true, Instant::now(), Duration::ZERO);
     let (mut sent, mut skipped, mut second) = (0, 0, Instant::now());
+    // Quadros inteiros pedidos neste segundo: pedir sem parar é sinal de que não chegam.
+    let mut keys = 0;
     loop {
         let got = match notes.recv_timeout(wait) {
             Ok(n) => Some(n),
@@ -445,8 +449,8 @@ fn run(
             continue;
         }
         if second.elapsed() >= Duration::from_secs(1) {
-            rate.second(sent, skipped, flow.weak());
-            (sent, skipped, second) = (0, 0, Instant::now());
+            rate.second(sent, skipped, flow.weak() || keys > 0);
+            (sent, skipped, second, keys) = (0, 0, Instant::now(), 0);
         }
         // O compressor morreu: pela placa sem nenhum quadro, passa para o processador.
         if let Some(e) = enc.as_ref().filter(|e| e.ended.load(Relaxed)) {
@@ -473,6 +477,7 @@ fn run(
         }
         if flow.take_key() {
             enc = None;
+            keys += 1;
         }
         if enc.is_none() {
             match Encoder::open(level, rate.chip, frames.clone(), flow.clone()) {
@@ -488,7 +493,8 @@ fn run(
             (pic, unsent, again) = (Some(Arc::new(p)), true, SETTLE.0);
         }
         let now = Instant::now();
-        if !unsent && again > 0 && flow.waiting() <= ahead && now >= pushed + SETTLE.1 {
+        // Sem imagem ainda (acabou de abrir, ou mudou de tamanho), não há o que repetir.
+        if !unsent && again > 0 && pic.is_some() && flow.waiting() <= ahead && now >= pushed + SETTLE.1 {
             (unsent, again) = (true, again - 1);
         }
         if let (true, Some(p), Some(e)) = (unsent, &pic, &enc) {
@@ -519,7 +525,7 @@ fn run(
         if copy.reading() || unsent {
             wait = Duration::from_millis(2);
         } else {
-            if again > 0 {
+            if again > 0 && pic.is_some() {
                 wait = wait.min((pushed + SETTLE.1).saturating_duration_since(now));
             }
             // Algo mudou e ainda não deu a hora do próximo quadro.
@@ -653,6 +659,46 @@ mod tests {
             until(40, false);
         }
         assert!(flow.waiting() <= AHEAD.1 + 3, "{} na fila", flow.waiting());
+        notes.send(Note::Stop).unwrap();
+        t.join().unwrap();
+    }
+
+    /// Demorou para ligar, e depois a qualidade Auto sobe para 1080p: a imagem continua.
+    #[test]
+    fn keeps_going_when_the_size_changes() {
+        if !ffmpeg() || !chip().load(Relaxed) {
+            return;
+        }
+        let Ok(gpu) = Gpu::new(lumen_render::instance(), None).map(Arc::new) else { return };
+        let engine = Engine::new(Db::open_in_memory().unwrap());
+        let out = Output::new(gpu.clone(), Settings { mirror_fps: 0, ..Default::default() }, Box::new(|_| None));
+        let (tx, mut rx) = channel::channel(32);
+        let (notes, inbox) = mpsc::channel();
+        let flow = Arc::new(Flow::new(false));
+        flow.wait_link();
+        let (first, pace) = (engine.snapshot(), flow.clone());
+        let t = std::thread::spawn(move || run("cel-a", out, gpu, ScreenQuality::Auto, first, inbox, tx, pace));
+        std::thread::sleep(Duration::from_millis(500));
+        assert!(rx.try_recv().is_err(), "ainda não ligou");
+        flow.restart();
+        let (start, mut heights, mut last) = (Instant::now(), vec![], Instant::now());
+        let mut n = 0;
+        while start.elapsed() < Duration::from_secs(13) {
+            n += 1;
+            let mode = if n % 2 == 0 { lumen_core::model::OutputMode::Black } else { lumen_core::model::OutputMode::Logo };
+            engine.apply(Command::SetMode { mode }).unwrap();
+            notes.send(Note::State(engine.snapshot())).unwrap();
+            std::thread::sleep(Duration::from_millis(40));
+            while let Ok(f) = rx.try_recv() {
+                flow.saw(f.seq);
+                last = Instant::now();
+                if heights.last() != Some(&f.height) {
+                    heights.push(f.height);
+                }
+            }
+        }
+        assert!(last.elapsed() < Duration::from_secs(1), "parou há {:?}, {heights:?}", last.elapsed());
+        assert_eq!(heights, [720, 1080]);
         notes.send(Note::Stop).unwrap();
         t.join().unwrap();
     }

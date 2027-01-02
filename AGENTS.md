@@ -241,8 +241,9 @@ scripts/versao.sh       Muda a versão em todos os arquivos (`correcao`, `novida
   Apresentação. O computador diz o caminho: `cable`/`direct` (os quadros vão pelo próprio WebSocket),
   `srt` ou `webrtc` (segue `remote.camera_link`, que vale nos dois sentidos). O celular confirma cada
   quadro (`{"seen":n}`), pede um inteiro (`{"key":true}`) e avisa se o UDP não passou
-  (`{"direct":true}`). No SRT cada quadro leva a marca `LMN1` e o tamanho. Recusa (403, 404, 409):
-  o app abre a página, como as TVs. Os retornos do pregador e do técnico continuam na página.
+  (`{"direct":true}`). No SRT cada quadro leva a marca `LMN1` e o tamanho. Sem imagem em 7 s, o app
+  troca de caminho, conta o motivo (`{"problem":…}`, vai para o registro) e, por fim, abre a página,
+  como as TVs. Recusa (403, 404, 409): a página, direto. Os retornos do pregador e do técnico continuam na página.
 - **Controle do celular:** pelo mesmo WebSocket da imagem, o app manda `{"status":…}` a cada 2 s e
   o computador manda `{"control":…}` (`lumen-server/src/phone.rs`, comandos `phone_list` e
   `phone_control`, painel `components/PhoneControl.svelte`, no app `CameraSession.kt` e

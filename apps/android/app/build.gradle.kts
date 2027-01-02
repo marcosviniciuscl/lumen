@@ -26,7 +26,7 @@ android {
         minSdk = 26
         targetSdk = 34
         versionCode = autoVersionCode
-        versionName = "0.9.23"
+        versionName = "0.9.24"
         // Só processadores de celular: as bibliotecas de vídeo (SRT e WebRTC) dobrariam o APK.
         ndk { abiFilters += listOf("arm64-v8a", "armeabi-v7a") }
     }
