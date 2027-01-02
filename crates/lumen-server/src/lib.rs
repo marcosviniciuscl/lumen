@@ -247,6 +247,10 @@ pub enum NetEvent {
     PinRefused { name: String },
 }
 
+/// Foto projetada do celular: tamanho máximo e quanto se espera por ela.
+const MAX_PHOTO: u64 = 200 * 1024 * 1024;
+const PHOTO_WAIT: std::time::Duration = std::time::Duration::from_secs(120);
+
 /// Tamanho máximo de um arquivo enviado pelo celular.
 pub const MAX_UPLOAD: u64 = 4 * 1024 * 1024 * 1024;
 /// Tamanho máximo de um quadro da câmera.
@@ -614,6 +618,22 @@ impl AppState {
     }
 
     /// `gate`, registrando a decisão no modo de depuração.
+    /// Aplica o comando de um celular, conforme a função dele.
+    fn run(&self, token: &Option<String>, screen: &Option<String>, cmd: Command, out: &mut Vec<ServerMsg>) {
+        match self.gate_logged(token, screen, cmd) {
+            Gate::Apply(cmd) => {
+                if let Err(e) = self.engine.apply(cmd) {
+                    out.push(ServerMsg::Error { message: e.to_string() });
+                }
+            }
+            Gate::Pending(cmd) => match self.engine.apply(cmd) {
+                Ok(()) => out.push(ServerMsg::Notice { text: "Enviado. Vai ao ar quando o computador aprovar.".into() }),
+                Err(e) => out.push(ServerMsg::Error { message: e.to_string() }),
+            },
+            Gate::Deny(message) => out.push(ServerMsg::Error { message }),
+        }
+    }
+
     fn gate_logged(&self, token: &Option<String>, screen: &Option<String>, cmd: Command) -> Gate {
         let what = tracing::enabled!(target: "lumen::rede", tracing::Level::DEBUG)
             .then(|| lumen_core::engine::describe_command(&cmd));
@@ -768,15 +788,73 @@ fn media_verb(cmd: &Command) -> Option<&'static str> {
     })
 }
 
-/// Vídeo que fica no celular: guarda o endereço e põe o nome no lugar, antes de o comando ir ao
+/// Foto projetada do celular: o telão precisa dela inteira, então o computador a busca lá e guarda
+/// uma cópia passageira. Devolve o comando com o nome da cópia (vazio se não deu).
+async fn fetch_photo(dir: Option<PathBuf>, from: IpAddr, source: String, name: String) -> Command {
+    let mut file = String::new();
+    if let (Some(dir), Some(url)) = (dir, lumen_core::remote::register(from, &source).and_then(|f| lumen_core::remote::url(&f))) {
+        let ext = url.rsplit('/').next().filter(|e| MediaKind::from_path(&format!("x.{e}")) == Some(MediaKind::Image));
+        let copy = format!("{}{}.{}", lumen_core::remote::TEMP_PREFIX, uuid::Uuid::new_v4().simple(), ext.unwrap_or("jpg"));
+        let path = dir.join(&copy);
+        match tokio::time::timeout(PHOTO_WAIT, download(&url, &path)).await {
+            Ok(Ok(())) => {
+                if let Some(old) = lumen_core::remote::keep_temp(&copy) {
+                    let _ = tokio::fs::remove_file(dir.join(old)).await;
+                }
+                file = copy;
+            }
+            failed => {
+                tracing::warn!("foto do celular não chegou: {failed:?}");
+                let _ = tokio::fs::remove_file(&path).await;
+            }
+        }
+    }
+    Command::ShowRemote { kind: MediaKind::Image, source: file, name: lumen_core::engine::clip(&name, 120), duration_ms: 0 }
+}
+
+/// Baixa `http://endereço/caminho` (o servidor do app) para `path`.
+async fn download(url: &str, path: &std::path::Path) -> std::io::Result<()> {
+    use tokio::io::{AsyncBufReadExt, AsyncReadExt, AsyncWriteExt};
+    let bad = |m: &str| std::io::Error::other(m.to_string());
+    let (host, rest) = url.strip_prefix("http://").and_then(|u| u.split_once('/')).ok_or_else(|| bad("endereço"))?;
+    let mut sock = tokio::io::BufReader::new(tokio::net::TcpStream::connect(host).await?);
+    sock.write_all(format!("GET /{rest} HTTP/1.1\r\nHost: {host}\r\nConnection: close\r\n\r\n").as_bytes()).await?;
+    let mut line = String::new();
+    sock.read_line(&mut line).await?;
+    if line.split_whitespace().nth(1) != Some("200") {
+        return Err(bad("o celular não entregou"));
+    }
+    let mut size = None;
+    loop {
+        line.clear();
+        if sock.read_line(&mut line).await? == 0 || line.trim().is_empty() {
+            break;
+        }
+        if let Some((k, v)) = line.split_once(':') {
+            if k.eq_ignore_ascii_case("content-length") {
+                size = v.trim().parse::<u64>().ok();
+            }
+        }
+    }
+    let size = size.filter(|s| (1..=MAX_PHOTO).contains(s)).ok_or_else(|| bad("tamanho"))?;
+    let mut file = tokio::fs::File::create(path).await?;
+    let got = tokio::io::copy(&mut sock.take(size), &mut file).await?;
+    file.flush().await?;
+    if got != size {
+        return Err(bad("chegou pela metade"));
+    }
+    Ok(())
+}
+
+/// Vídeo ou música que fica no celular: guarda o endereço e põe o nome no lugar, antes de o comando ir ao
 /// registro, aos pedidos de aprovação e ao estado.
 fn own_video(cmd: Command, from: IpAddr) -> Command {
     match cmd {
         Command::ShowRemote { kind, source, name, duration_ms } => {
-            // Foto e música já chegaram como cópia; o motor confere o nome.
+            // A foto é buscada antes (`fetch_photo`); o motor confere o nome.
             let source = match kind {
-                MediaKind::Video => lumen_core::remote::register(from, &source).unwrap_or_default(),
-                _ => source,
+                MediaKind::Image => source,
+                _ => lumen_core::remote::register(from, &source).unwrap_or_default(),
             };
             Command::ShowRemote { kind, source, name: lumen_core::engine::clip(&name, 120), duration_ms }
         }
@@ -996,9 +1074,6 @@ struct UploadQuery {
     name: String,
     #[serde(default)]
     background: bool,
-    /// Foto ou música só para projetar agora: não entra na biblioteca.
-    #[serde(default)]
-    temporary: bool,
     /// O celular já sabe a duração e o tamanho (a barra do vídeo funciona
     /// antes de o computador abrir o arquivo).
     #[serde(default)]
@@ -1073,9 +1148,7 @@ async fn upload(State(st): State<AppState>, Query(q): Query<UploadQuery>, body: 
         return fail(StatusCode::UNSUPPORTED_MEDIA_TYPE, msg);
     };
     let ext = q.name.rsplit('.').next().unwrap_or("bin").to_lowercase();
-    let temporary = q.temporary && kind != MediaKind::Video;
-    let prefix = if temporary { lumen_core::remote::TEMP_PREFIX } else { "" };
-    let file = format!("{prefix}{}.{ext}", uuid::Uuid::new_v4().simple());
+    let file = format!("{}.{ext}", uuid::Uuid::new_v4().simple());
     let path = dir.join(&file);
     let result = receive(body, &path, MAX_UPLOAD).await;
     let size = match result {
@@ -1085,12 +1158,6 @@ async fn upload(State(st): State<AppState>, Query(q): Query<UploadQuery>, body: 
             return fail(code, msg);
         }
     };
-    if temporary {
-        if let Some(old) = lumen_core::remote::keep_temp(&file) {
-            let _ = tokio::fs::remove_file(dir.join(old)).await;
-        }
-        return Json(serde_json::json!({ "temporary": file })).into_response();
-    }
     let name = media::display_name(&q.name);
     let added = {
         let db = st.engine.db();
@@ -1421,8 +1488,21 @@ async fn client(socket: WebSocket, st: AppState, screen: Option<String>, mut tok
         return;
     }
 
+    // Foto sendo buscada no celular: sem travar a conexão, e o pedido seguinte a cancela.
+    let (fetched_tx, mut fetched) = tokio::sync::mpsc::unbounded_channel::<Command>();
+    let mut fetching: Option<tokio::task::JoinHandle<()>> = None;
+
     loop {
         tokio::select! {
+            Some(cmd) = fetched.recv() => {
+                let mut out = Vec::new();
+                st.run(&token, &screen, cmd, &mut out);
+                let mut failed = false;
+                for msg in &out {
+                    if tx.send(encode(msg)).await.is_err() { failed = true; break; }
+                }
+                if failed { break; }
+            }
             changed = updates.changed() => {
                 if changed.is_err() { break; }
                 let state = updates.borrow_and_update().clone();
@@ -1502,18 +1582,22 @@ async fn client(socket: WebSocket, st: AppState, screen: Option<String>, mut tok
                             out.push(ServerMsg::Error { message: NOT_PAIRED.into() });
                             out.push(ServerMsg::Auth { required: true, paired: false, role: None });
                         }
-                        Ok(cmd) => match st.gate_logged(&token, &screen, own_video(cmd, from)) {
-                            Gate::Apply(cmd) => {
-                                if let Err(e) = st.engine.apply(cmd) {
-                                    out.push(ServerMsg::Error { message: e.to_string() });
+                        Ok(cmd) => {
+                            if matches!(cmd, Command::SetMediaLayer { .. } | Command::ShowRemote { .. } | Command::ClearMedia | Command::ClearLive) {
+                                if let Some(old) = fetching.take() {
+                                    old.abort();
                                 }
                             }
-                            Gate::Pending(cmd) => match st.engine.apply(cmd) {
-                                Ok(()) => out.push(ServerMsg::Notice { text: "Enviado. Vai ao ar quando o computador aprovar.".into() }),
-                                Err(e) => out.push(ServerMsg::Error { message: e.to_string() }),
-                            },
-                            Gate::Deny(message) => out.push(ServerMsg::Error { message }),
-                        },
+                            match cmd {
+                                Command::ShowRemote { kind: MediaKind::Image, source, name, .. } => {
+                                    let (dir, done) = (st.media_dir.clone(), fetched_tx.clone());
+                                    fetching = Some(tokio::spawn(async move {
+                                        let _ = done.send(fetch_photo(dir, from, source, name).await);
+                                    }));
+                                }
+                                cmd => st.run(&token, &screen, own_video(cmd, from), &mut out),
+                            }
+                        }
                         Err(e) => {
                             tracing::debug!(target: "lumen::rede", "comando inválido de {}: {e} · {}", st.device_label(&token, &screen), lumen_core::engine::clip(&text, 300));
                             out.push(ServerMsg::Error { message: format!("comando inválido: {e}") })
@@ -1923,14 +2007,28 @@ mod tests {
         let known = request(&engine, "known_media", files).unwrap();
         assert_eq!(known[0]["id"], items[0].id);
         assert!(known[1].is_null() && known[2].is_null(), "{known}");
+    }
 
-        // Foto só para projetar: chega como cópia passageira, fora da biblioteca.
-        let temp = http(here(&server), &format!("POST /upload?token={token}&name=foto.jpg&temporary=true HTTP/1.1"), b"jpg").await;
-        assert!(temp.starts_with("HTTP/1.1 200"), "{temp}");
-        let file = temp.split("\"temporary\":\"").nth(1).and_then(|t| t.split('"').next()).expect("nome da cópia");
-        assert!(lumen_core::remote::is_temp(file) && dir.path().join(file).is_file(), "{file}");
-        assert_eq!(engine.db().list_media(Default::default(), "").unwrap().len(), 1);
-        assert_eq!(*got.lock().unwrap(), vec![items[0].id], "não avisa que chegou mídia");
+    #[tokio::test]
+    async fn fetches_the_photo_the_phone_projects() {
+        use tokio::io::{AsyncReadExt, AsyncWriteExt};
+        let phone = tokio::net::TcpListener::bind("127.0.0.1:0").await.unwrap();
+        let port = phone.local_addr().unwrap().port();
+        tokio::spawn(async move {
+            let (mut s, _) = phone.accept().await.unwrap();
+            let _ = s.read(&mut [0; 512]).await;
+            s.write_all(b"HTTP/1.1 200 OK\r\nContent-Length: 4\r\nConnection: close\r\n\r\nfoto").await.unwrap();
+        });
+        let dir = tempfile::tempdir().unwrap();
+        let ip = "127.0.0.1".parse().unwrap();
+        let cmd = fetch_photo(Some(dir.path().into()), ip, format!(":{port}/v/abc/png"), "Batismo".into()).await;
+        let Command::ShowRemote { source, .. } = &cmd else { panic!() };
+        assert!(source.ends_with(".png") && lumen_core::remote::is_temp(source), "{source}");
+        assert_eq!(std::fs::read(dir.path().join(source)).unwrap(), b"foto");
+        Engine::new(Db::open_in_memory().unwrap()).apply(cmd).unwrap();
+        // Celular fora da rede: o motor recusa, e o app copia o arquivo.
+        let gone = fetch_photo(Some(dir.path().into()), ip, ":1999/v/abc/png".into(), "x".into()).await;
+        assert!(Engine::new(Db::open_in_memory().unwrap()).apply(gone).is_err());
     }
 
     #[tokio::test]

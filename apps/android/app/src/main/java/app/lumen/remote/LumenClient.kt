@@ -385,20 +385,6 @@ class LumenClient(
         progress: (Float) -> Unit,
     ): MediaItem = LumenJson.decodeFromString<MediaItem>(sendFile(resolver, uri, "&background=$background", file, progress))
 
-    /**
-     * Foto ou música só para projetar agora, sem entrar na Mídia do computador. Devolve o nome da
-     * cópia; um Lumen antigo guarda como mídia comum e devolve a mídia.
-     */
-    suspend fun uploadTemporary(
-        resolver: android.content.ContentResolver,
-        file: PhoneMedia,
-        progress: (Float) -> Unit,
-    ): Pair<String?, MediaItem?> {
-        val text = sendFile(resolver, file.uri, "&temporary=true", file, progress)
-        val temp = LumenJson.parseToJsonElement(text).jsonObject["temporary"]?.jsonPrimitive?.content
-        return temp to if (temp == null) LumenJson.decodeFromString<MediaItem>(text) else null
-    }
-
     private suspend fun sendFile(
         resolver: android.content.ContentResolver,
         uri: android.net.Uri,

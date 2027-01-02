@@ -15,7 +15,8 @@ class PhoneVideoTest {
     fun servesTheWholeVideoAndPieces() {
         val bytes = ByteArray(300_000) { (it * 31 % 251).toByte() }
         val f = File.createTempFile("video", ".mp4").apply { writeBytes(bytes); deleteOnExit() }
-        val server = videoServer("v/abc", "video/mp4", f.length()) { FileInputStream(f) }
+        val video = Served("video/mp4", f.length()) { FileInputStream(f) }
+        val server = mediaServer { if (it == "v/abc") video else null }
         server.start(wait = false)
         try {
             val port = runBlocking { server.engine.resolvedConnectors().first().port }

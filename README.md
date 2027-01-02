@@ -166,14 +166,15 @@ navegador, sem instalar nada:
 ### Do celular para o telão
 
 - **Mídia do celular:** no app, aba Mídia › **Do celular**, aparecem as fotos, vídeos e músicas do
-  aparelho (Arquivos abre outras pastas). **Toque** num arquivo, ou em **Projetar**: ele entra no telão
-  **sem ser guardado no computador** (o vídeo é lido do celular pelo Wi-Fi; foto e música vão numa cópia
-  apagada depois). O que já está no computador (mesmo nome e tamanho, com um ✓ verde) abre de lá. O app
-  abre **Tocando agora** com barra, −10/+10 s, tocar/pausar, volume e "Parar e limpar a tela".
+  aparelho (Arquivos abre outras pastas). **Toque** num arquivo, ou em **Projetar**: ele entra no ar
+  **direto do celular, sem ser guardado no computador** (vídeo e música são lidos pelo Wi-Fi enquanto
+  tocam; a foto o computador busca uma vez). O que já está no computador (mesmo nome e tamanho, com um
+  ✓ verde) abre de lá. O app abre **Tocando agora** com barra, −10/+10 s, tocar/pausar, volume e "Parar
+  e limpar a tela".
 - **Guardar no computador:** **segure** o arquivo e toque em **Só enviar**. Com vários selecionados,
   "Projetar" envia todos: o primeiro vai ao ar e os outros entram no culto.
-- **Vídeo lido do celular:** fique no Wi-Fi até acabar; se a rede cair, ele espera e segue de onde
-  parou. Para um vídeo importante, prefira **Só enviar** antes.
+- **Vídeo ou música lidos do celular:** fique no Wi-Fi até acabar; se a rede cair, eles esperam e
+  seguem de onde pararam. Para algo importante, prefira **Só enviar** antes.
 - **Câmera ao vivo:** no app, ícone de câmera. O celular transmite o vídeo (H.264) pelo Wi-Fi
   (meta de 30 quadros por segundo em 720p, sem som) e aparece em **Mídia › Câmeras**; "Projetar" põe no nível 1. Se o
   celular desconectar, a câmera sai do telão sozinha. Serve para mostrar quem está falando, uma

@@ -234,7 +234,7 @@ fun NowPlayingScreen(client: LumenClient, s: LiveState, onBack: () -> Unit) {
             } else if (t != null) {
                 val m = t.media
                 title = t.title
-                val local = direct?.takeIf { m.onPhone } ?: client.uploads.phoneFileOf(m.id)
+                val local = direct?.takeIf { m.onPhone && it.kind == m.kind } ?: client.uploads.phoneFileOf(m.id)
                 when {
                     m.kind == "audio" -> Box(
                         Modifier.fillMaxSize().background(Brush.linearGradient(listOf(C.pr.copy(alpha = 0.5f), C.s2))),
@@ -272,7 +272,7 @@ fun NowPlayingScreen(client: LumenClient, s: LiveState, onBack: () -> Unit) {
             ) {
                 Row(verticalAlignment = Alignment.CenterVertically, horizontalArrangement = Arrangement.spacedBy(10.dp)) {
                     Icon(Icons.Filled.CloudUpload, null, tint = C.prL)
-                    Text(if (j.temporary) "Enviando para o telão" else "Salvando no computador", fontWeight = FontWeight.SemiBold, modifier = Modifier.weight(1f))
+                    Text("Salvando no computador", fontWeight = FontWeight.SemiBold, modifier = Modifier.weight(1f))
                     Text("${(j.progress * 100).toInt()}%", color = C.prL, fontWeight = FontWeight.ExtraBold)
                 }
                 LinearProgressIndicator(

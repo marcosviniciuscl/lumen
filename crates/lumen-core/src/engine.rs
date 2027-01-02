@@ -82,9 +82,9 @@ pub enum Command {
         #[serde(default)]
         sound: bool,
     },
-    /// Projeta, com som, uma mídia do celular que não entra na biblioteca (`remote`). Vídeo:
-    /// `source` vem como `:porta/caminho` e o servidor troca pelo nome registrado. Foto e música:
-    /// o nome da cópia passageira que o celular acabou de enviar.
+    /// Projeta, com som, uma mídia do celular que não entra na biblioteca (`remote`). O celular
+    /// manda `source` como `:porta/caminho`; o servidor troca pelo nome registrado (vídeo e música,
+    /// lidos de lá enquanto tocam) ou pelo da cópia que buscou (foto).
     ShowRemote {
         #[serde(default = "video_kind")]
         kind: MediaKind,
@@ -485,12 +485,17 @@ impl Engine {
     fn wait_for_phone(&self, now: u64) {
         let Some(w) = crate::remote::wait(now) else { return };
         self.tx.send_if_modified(|s| {
-            let ours = s.live_media.as_ref().is_some_and(|m| crate::remote::is_remote(&m.file));
             // Pausou ou pulou depois do recado: vale o comando.
-            if !ours || !s.playback.playing || s.playback.at_ms != w.at_ms {
+            let ours = |m: &Option<MediaRef>, pb: &Playback| {
+                m.as_ref().is_some_and(|m| crate::remote::is_remote(&m.file)) && pb.playing && pb.at_ms == w.at_ms
+            };
+            if ours(&s.live_media, &s.playback) {
+                s.playback = Playback { position_ms: w.position_ms, at_ms: now, ..s.playback };
+            } else if ours(&s.live_audio, &s.audio_playback) {
+                s.audio_playback = Playback { position_ms: w.position_ms, at_ms: now, ..s.audio_playback };
+            } else {
                 return false;
             }
-            s.playback = Playback { position_ms: w.position_ms, at_ms: now, ..s.playback };
             s.revision += 1;
             true
         });
@@ -1466,8 +1471,8 @@ fn apply_to_state(s: &mut LiveState, cmd: Command, new_item: Option<ServiceItem>
         }
         Command::ShowRemote { kind, source, name, duration_ms } => {
             let known = match kind {
-                MediaKind::Video => crate::remote::url(&source).is_some(),
-                _ => crate::remote::is_temp(&source),
+                MediaKind::Image => crate::remote::is_temp(&source),
+                _ => crate::remote::url(&source).is_some(),
             };
             if !known {
                 return Err(Error::NotFound("mídia do celular (projete de novo pelo app)".into()));
@@ -1838,13 +1843,18 @@ mod tests {
         let show = |kind, source: &str| Command::ShowRemote { kind, source: source.into(), name: "Do celular".into(), duration_ms: 0 };
         assert!(e.apply(show(MediaKind::Image, "celular-outra.jpg")).is_err(), "só a cópia que chegou agora");
         crate::remote::keep_temp("celular-a.jpg");
-        crate::remote::keep_temp("celular-b.mp3");
+        let song = crate::remote::register("192.168.0.7".parse().unwrap(), ":40123/v/som").unwrap();
         e.apply(show(MediaKind::Image, "celular-a.jpg")).unwrap();
-        e.apply(show(MediaKind::Audio, "celular-b.mp3")).unwrap();
+        e.apply(show(MediaKind::Audio, &song)).unwrap();
         let s = e.snapshot();
         assert_eq!(s.live_media.unwrap().file, "celular-a.jpg", "a música toca sem tirar a foto");
-        assert_eq!(s.live_audio.unwrap().file, "celular-b.mp3");
+        assert_eq!(s.live_audio.unwrap().file, song);
         assert!(s.audio_playback.playing);
+        // Wi-Fi caiu: o relógio da música também espera.
+        let at = s.audio_playback.at_ms;
+        crate::remote::waiting(5_000, at);
+        e.tick(now_ms());
+        assert_eq!(e.snapshot().audio_playback.position_ms, 5_000);
     }
 
     #[test]

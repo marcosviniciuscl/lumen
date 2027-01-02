@@ -46,81 +46,110 @@ import kotlinx.coroutines.withTimeoutOrNull
 import java.io.FileInputStream
 import java.io.InputStream
 import java.util.UUID
+import java.util.concurrent.ConcurrentHashMap
 
-/** O vídeo no ar está num celular (este ou outro): o computador não tem o arquivo. */
+/** O vídeo ou a música no ar está num celular (este ou outro): o computador não tem o arquivo. */
 val MediaRef.onPhone get() = file.startsWith("celular:")
 
 /**
- * Projetar direto do celular: o vídeo fica aqui e o computador o lê pelo Wi-Fi enquanto toca
- * (servidor HTTP do Ktor; avançar e voltar pedem só o pedaço que falta). Um vídeo por vez.
+ * Projetar direto do celular: o arquivo fica aqui e o computador o lê pelo Wi-Fi (servidor HTTP do
+ * Ktor). Vídeo e música são lidos enquanto tocam (avançar e voltar pedem só o pedaço que falta); a
+ * foto o computador busca uma vez.
  */
 object PhoneVideo {
-    /** O que está sendo entregue, para a tela e a notificação. */
+    /** O vídeo ou a música que está sendo entregue, para a tela e a notificação. */
     private val _current = MutableStateFlow<PhoneMedia?>(null)
     val current: StateFlow<PhoneMedia?> = _current.asStateFlow()
 
     private val scope = CoroutineScope(SupervisorJob() + Dispatchers.IO)
+    private val files = ConcurrentHashMap<String, Served>()
     private var server: EmbeddedServer<*, *>? = null
+    private var port = 0
+    /** Espera o último pedido entrar no telão. */
     private var watch: Job? = null
+    /** Fecha o servidor quando nada daqui estiver no ar. */
+    private var keeper: Job? = null
     private var from: LumenClient? = null
 
     /** [otherwise]: o que fazer se não der para projetar daqui. */
     fun project(ctx: Context, client: LumenClient, file: PhoneMedia, otherwise: () -> Unit = {}) {
         val app = ctx.applicationContext
         watch?.cancel()
+        keeper?.cancel()
         from = client
         // O computador corta nomes muito compridos; aqui o nome tem que ser o mesmo.
         val name = file.name.substringBeforeLast('.').take(80)
         watch = scope.launch {
+            var refusedHere = false
             try {
-                val path = "v/" + UUID.randomUUID().toString().replace("-", "")
-                val port = serve(app.contentResolver, file, path)
-                _current.value = file
-                withContext(Dispatchers.Main) {
-                    ContextCompat.startForegroundService(app, Intent(app, PhoneVideoService::class.java))
+                val photo = file.kind == "image"
+                // Na foto, o fim do caminho diz o formato da cópia.
+                val ext = if (photo) "/" + file.name.substringAfterLast('.').lowercase().filter { it.isLetterOrDigit() } else ""
+                val path = "v/" + UUID.randomUUID().toString().replace("-", "") + ext
+                files[path] = served(app.contentResolver, file)
+                val at = serve()
+                if (!photo) {
+                    _current.value = file
+                    withContext(Dispatchers.Main) {
+                        ContextCompat.startForegroundService(app, Intent(app, PhoneVideoService::class.java))
+                    }
                 }
                 client.clearError()
                 val refused = client.refusals.value
+                val before = onAir(client.state.value, file.kind)?.file
                 client.send(
-                    cmd("show_remote", "source" to ":$port/$path", "name" to name, "duration_ms" to file.durationMs),
+                    cmd("show_remote", "kind" to file.kind, "source" to ":$at/$path", "name" to name, "duration_ms" to file.durationMs),
                 )
-                val entered = untilOver(client, name, refused)
-                finish(app)
-                if (entered == false) {
-                    client.reportError("Não deu para projetar direto: copiando para o computador")
-                    otherwise()
-                }
+                refusedHere = !entered(client, file.kind, name, before, refused)
             } catch (e: kotlinx.coroutines.CancellationException) {
                 throw e
             } catch (e: Exception) {
                 client.reportError("Copiando para o computador: ${e.message ?: "não deu para projetar direto"}")
-                finish(app)
                 otherwise()
             }
+            if (refusedHere) {
+                client.reportError("Não deu para projetar direto: copiando para o computador")
+                otherwise()
+            }
+            keep(app, client)
         }
     }
+
+    /** O que está no telão (ou tocando), do tipo pedido. */
+    private fun onAir(s: LiveState?, kind: String) = if (kind == "audio") s?.liveAudio else s?.liveMedia
 
     /**
-     * Espera entrar no telão (pode esperar a aprovação do computador) e depois sair dele.
-     * `false`: o computador recusou; `null`: não entrou a tempo.
+     * Espera entrar no ar (pode depender da aprovação do computador). `false`: o computador recusou
+     * (ou é uma versão sem esta função).
      */
-    private suspend fun untilOver(client: LumenClient, name: String, refused: Int): Boolean? {
-        fun here(s: LiveState?) = s?.liveMedia?.let { it.onPhone && it.name == name } == true
-        // Uma recusa antes de entrar: o computador não quis (ou é uma versão sem esta função).
-        val entered = withTimeoutOrNull(WAIT_TO_START_MS) {
-            combine(client.state, client.refusals) { s, n -> if (here(s)) true else if (n != refused) false else null }.first { it != null }
+    private suspend fun entered(client: LumenClient, kind: String, name: String, before: String?, refused: Int): Boolean =
+        withTimeoutOrNull(WAIT_TO_START_MS) {
+            combine(client.state, client.refusals) { s, n ->
+                val m = onAir(s, kind)
+                if (m != null && m.name == name && m.file != before && m.file.startsWith("celular")) true
+                else if (n != refused) false
+                else null
+            }.first { it != null }
+        } != false
+
+    private fun keep(app: Context, client: LumenClient) {
+        keeper?.cancel()
+        keeper = scope.launch {
+            client.state.first { it != null && it.liveMedia?.onPhone != true && it.liveAudio?.onPhone != true }
+            // A última parte ainda pode estar indo (a troca com fade).
+            delay(2000)
+            finish(app)
         }
-        if (entered != true) return entered
-        client.state.first { it != null && !here(it) }
-        // A última parte ainda pode estar indo (a troca com fade).
-        delay(2000)
-        return true
     }
 
-    /** Para de entregar e tira o vídeo do telão. */
+    /** Para de entregar e tira do ar o que está sendo lido daqui. */
     fun stop(ctx: Context) {
         watch?.cancel()
-        from?.let { if (it.state.value?.liveMedia?.onPhone == true) it.send(cmd("clear_media")) }
+        keeper?.cancel()
+        from?.let {
+            if (it.state.value?.liveMedia?.onPhone == true) it.send(cmd("clear_media"))
+            if (it.state.value?.liveAudio?.onPhone == true) it.send(cmd("stop_audio"))
+        }
         scope.launch { finish(ctx.applicationContext) }
     }
 
@@ -128,42 +157,60 @@ object PhoneVideo {
         _current.value = null
         server?.stop(0, 500)
         server = null
+        files.clear()
         app.stopService(Intent(app, PhoneVideoService::class.java))
     }
 
-    /** Abre o servidor com este vídeo e devolve a porta. */
-    private suspend fun serve(resolver: ContentResolver, file: PhoneMedia, path: String): Int {
-        server?.stop(0, 500)
-        val (type, size) = withContext(Dispatchers.IO) {
-            val size = resolver.openFileDescriptor(file.uri, "r")?.use { it.statSize } ?: -1
-            (resolver.getType(file.uri) ?: "video/mp4") to size
-        }
+    private suspend fun served(resolver: ContentResolver, file: PhoneMedia): Served = withContext(Dispatchers.IO) {
+        val size = resolver.openFileDescriptor(file.uri, "r")?.use { it.statSize } ?: -1
         require(size > 0) { "o arquivo não abriu" }
-        val s = videoServer(path, type, size) {
+        val usual = when (file.kind) {
+            "image" -> "image/jpeg"
+            "audio" -> "audio/mpeg"
+            else -> "video/mp4"
+        }
+        Served(resolver.getType(file.uri) ?: usual, size) {
             ParcelFileDescriptor.AutoCloseInputStream(resolver.openFileDescriptor(file.uri, "r") ?: error("o arquivo não abriu"))
         }
-        s.start(wait = false)
-        server = s
-        return s.engine.resolvedConnectors().first().port
+    }
+
+    /** Abre o servidor, se preciso, e devolve a porta. */
+    private suspend fun serve(): Int {
+        if (server == null) {
+            val s = mediaServer { files[it] }
+            s.start(wait = false)
+            port = s.engine.resolvedConnectors().first().port
+            server = s
+        }
+        return port
     }
 
     private const val WAIT_TO_START_MS = 10 * 60_000L
 }
 
-/** Servidor com um arquivo só, no caminho [path], numa porta livre. */
-internal fun videoServer(path: String, type: String, size: Long, open: () -> FileInputStream): EmbeddedServer<*, *> {
-    val kind = runCatching { ContentType.parse(type) }.getOrDefault(ContentType.Video.MP4)
-    return embeddedServer(CIO, port = 0, host = "0.0.0.0") {
+/** Um arquivo que o servidor entrega. */
+internal class Served(val type: String, val size: Long, val open: () -> FileInputStream)
+
+/** Servidor, numa porta livre, que entrega os arquivos que [find] conhece pelo caminho. */
+internal fun mediaServer(find: (String) -> Served?): EmbeddedServer<*, *> =
+    embeddedServer(CIO, port = 0, host = "0.0.0.0") {
         install(PartialContent)
         install(AutoHeadResponse)
         routing {
-            get("/$path") { call.respond(VideoContent(size, kind, open)) }
+            get("/{path...}") {
+                val file = find(call.parameters.getAll("path").orEmpty().joinToString("/"))
+                if (file == null) {
+                    call.respond(HttpStatusCode.NotFound)
+                } else {
+                    val type = runCatching { ContentType.parse(file.type) }.getOrDefault(ContentType.Application.OctetStream)
+                    call.respond(FileContent(file.size, type, file.open))
+                }
+            }
         }
     }
-}
 
 /** Um arquivo da galeria, inteiro ou só o pedaço pedido. */
-private class VideoContent(
+private class FileContent(
     private val size: Long,
     override val contentType: ContentType,
     private val open: () -> FileInputStream,
@@ -223,13 +270,13 @@ class PhoneVideoService : Service() {
 
     private fun note(): Notification {
         getSystemService(NotificationManager::class.java)
-            .createNotificationChannel(NotificationChannel(CHANNEL, "Vídeo no telão", NotificationManager.IMPORTANCE_LOW))
+            .createNotificationChannel(NotificationChannel(CHANNEL, "Mídia no telão", NotificationManager.IMPORTANCE_LOW))
         val open = PendingIntent.getActivity(this, 1, Intent(this, MainActivity::class.java), PendingIntent.FLAG_IMMUTABLE)
         val stop = PendingIntent.getService(this, 2, Intent(this, PhoneVideoService::class.java).setAction(STOP), PendingIntent.FLAG_IMMUTABLE)
         return Notification.Builder(this, CHANNEL)
             .setSmallIcon(android.R.drawable.stat_sys_upload)
-            .setContentTitle("Vídeo deste celular no telão")
-            .setContentText("Fique no Wi-Fi até ele acabar.")
+            .setContentTitle("Tocando deste celular")
+            .setContentText("Fique no Wi-Fi até acabar.")
             .setContentIntent(open)
             .setOngoing(true)
             .addAction(Notification.Action.Builder(null, "Parar de enviar", stop).build())
