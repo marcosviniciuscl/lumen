@@ -2,6 +2,7 @@
 //! compressão ao telão (`raw.rs`). Antes o celular mandava uma foto JPEG por quadro, feita pelo
 //! processador dele, e a imagem travava.
 
+use lumen_core::settings::ScreenOff;
 use lumen_server::phone::{Phone, PhoneControl};
 use std::io::{Read, Write};
 use std::process::{Child, Command, Stdio};
@@ -278,7 +279,10 @@ pub fn phone_list(st: tauri::State<crate::AppState>) -> Vec<Phone> {
 
 /// Muda algo na câmera de um celular.
 #[tauri::command]
-pub fn phone_control(st: tauri::State<crate::AppState>, id: String, order: PhoneControl) -> Result<(), String> {
+pub fn phone_control(st: tauri::State<crate::AppState>, id: String, mut order: PhoneControl) -> Result<(), String> {
+    if order.dark.is_some() {
+        order.lock = Some(crate::load_general(&st.engine.db()).remote.screen_off == ScreenOff::Lock);
+    }
     let sent = st.server.lock().ok().and_then(|s| s.as_ref().map(|s| s.control_phone(&id, order))).unwrap_or(false);
     sent.then_some(()).ok_or_else(|| "O celular não está conectado.".into())
 }

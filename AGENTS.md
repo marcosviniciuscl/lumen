@@ -238,8 +238,14 @@ scripts/versao.sh       Muda a versão em todos os arquivos (`correcao`, `novida
   (o `rust-crypto` do str0m arrastaria o aws-lc, compilado em C).
 - **Controle do celular:** pelo mesmo WebSocket da imagem, o app manda `{"status":…}` a cada 2 s e
   o computador manda `{"control":…}` (`lumen-server/src/phone.rs`, comandos `phone_list` e
-  `phone_control`, painel `components/PhoneControl.svelte`, no app `CameraMode.kt` e `Lenses.kt`).
-  Só o operador no computador controla: não há rota de rede para isso.
+  `phone_control`, painel `components/PhoneControl.svelte`, no app `CameraSession.kt` e
+  `Lenses.kt`). Só o operador no computador controla: não há rota de rede para isso.
+- **Câmera fora da tela do app:** com a tela apagada o Compose para de recompor. Câmera, envio,
+  ordens e situação vivem em `CameraSession` (dona do próprio ciclo de vida), com o
+  `FilmingService` (tipo `camera`) no primeiro plano; `CameraMode.kt` só desenha. Nada do que precisa
+  acontecer com a tela bloqueada pode depender de efeito do Compose. O bloqueio usa
+  `DevicePolicyManager.lockNow` (só `force-lock`); a opção é `remote.screen_off` e o computador
+  manda `{"dark":true,"lock":bool}`.
 - **Sugestões** (`src-tauri/src/suggest.rs`, `components/Suggestions.svelte`): problema com ação,
   evento `suggestions`. Quem percebe chama `suggest::telao`/`webcam`; o disco é olhado de minuto em
   minuto. Só sugere, nunca muda nada sozinho. Próximas: "Verificar tudo", mídia, envio, computador e

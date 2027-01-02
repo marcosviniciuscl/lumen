@@ -108,6 +108,13 @@
         <Seg value={r.camera_link} onchange={(v) => (r.camera_link = v as "srt" | "webrtc")}
           options={[{ value: "srt", label: "SRT" }, { value: "webrtc", label: "WebRTC" }]} />
       </Row>
+      <Row label="Apagar a tela do celular" changed={ch("screen_off")}
+        hint={r.screen_off === "lock"
+          ? "Bloqueia a tela e continua filmando. O celular precisa autorizar uma vez; se o aparelho cortar a câmera, fica só no brilho."
+          : "Tela preta com o brilho no mínimo."}>
+        <Seg value={r.screen_off} onchange={(v) => (r.screen_off = v as "dim" | "lock")}
+          options={[{ value: "dim", label: "Só o brilho" }, { value: "lock", label: "Bloquear a tela" }]} />
+      </Row>
     </Card>
 
     {#if g.remote_enabled && pairing}

@@ -16,6 +16,11 @@
     <uses-permission android:name="android.permission.FOREGROUND_SERVICE" />
     <uses-permission android:name="android.permission.FOREGROUND_SERVICE_DATA_SYNC" />
     <uses-permission android:name="android.permission.WAKE_LOCK" />
+    <!-- Filmar com a tela apagada (Filming.kt) e o "não perturbar" enquanto filma. -->
+    <uses-permission android:name="android.permission.FOREGROUND_SERVICE_CAMERA" />
+    <uses-permission android:name="android.permission.ACCESS_NOTIFICATION_POLICY" />
+    <!-- Acender a tela que o computador bloqueou. -->
+    <uses-permission android:name="android.permission.TURN_SCREEN_ON" />
     <!-- Mostrar fotos, vídeos e músicas do celular na aba Mídia. -->
     <uses-permission android:name="android.permission.READ_EXTERNAL_STORAGE" android:maxSdkVersion="32" />
     <uses-permission android:name="android.permission.READ_MEDIA_IMAGES" />
@@ -44,5 +49,15 @@
         </activity>
         <service android:name=".PhoneVideoService" android:exported="false" android:foregroundServiceType="dataSync" />
         <receiver android:name=".UpdateReceiver" android:exported="false" />
+        <service android:name=".FilmingService" android:exported="false" android:foregroundServiceType="camera" />
+        <receiver
+            android:name=".ScreenAdmin"
+            android:exported="true"
+            android:permission="android.permission.BIND_DEVICE_ADMIN">
+            <meta-data android:name="android.app.device_admin" android:resource="@xml/device_admin" />
+            <intent-filter>
+                <action android:name="android.app.action.DEVICE_ADMIN_ENABLED" />
+            </intent-filter>
+        </receiver>
     </application>
 </manifest>

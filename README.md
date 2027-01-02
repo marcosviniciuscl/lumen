@@ -186,7 +186,13 @@ navegador, sem instalar nada:
   **cadeado**, que trava foco, brilho e cor no que está no meio da imagem, para ela não "piscar".
 - **Controle do celular:** em Cenas, **Controlar** ao lado da câmera do celular: escolher a lente,
   zoom, brilho, cor do branco, flash, foco (clique na imagem), qualidade, quadros por segundo, apagar
-  a tela dele e pausar; mostra bateria, temperatura, sinal e velocidade. Vale no Wi-Fi e no cabo.
+  a tela dele, fixar o app, "Não perturbar" e pausar; mostra bateria, temperatura, sinal e
+  velocidade. Vale no Wi-Fi e no cabo.
+- **Apagar a tela do celular:** em Configurações › Controle remoto, escolha **Só o brilho** (padrão)
+  ou **Bloquear a tela**. Bloqueado, o celular continua filmando; na primeira vez ele pede para
+  autorizar o Lumen como administrador do dispositivo (só para bloquear). O computador não
+  desbloqueia. Se o aparelho cortar a câmera bloqueado, fica só no brilho. Para desinstalar o app,
+  antes desligue essa autorização nas configurações do Android.
 - **Sugestões automáticas:** uma faixa no alto da janela avisa quando o telão engasga, a webcam
   trava várias vezes ou o disco está acabando, com um botão para a tela que resolve. O Lumen só
   sugere; "Agora não" esconde até o problema passar.

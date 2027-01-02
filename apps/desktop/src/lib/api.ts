@@ -128,6 +128,8 @@ export type RemoteSettings = {
   default_role: Role;
   /** Como a câmera do celular vai pelo Wi-Fi. */
   camera_link: "srt" | "webrtc";
+  /** O que "Apagar a tela" faz no celular filmando. */
+  screen_off: "dim" | "lock";
 };
 export type NetworkSettings = { port: number; mdns: boolean; interface: string | null };
 export type BackupSettings = { auto: boolean; dir: string | null; keep: number; include_media: boolean };
@@ -733,11 +735,16 @@ export type PhoneStatus = {
   path: "cable" | "srt" | "webrtc" | "direct" | "";
   paused: boolean;
   dark: boolean;
+  screen_locked: boolean;
+  lock_problem: "" | "permission" | "camera";
+  pinned: boolean;
+  quiet: boolean;
+  quiet_problem: boolean;
 };
 export type Phone = { id: string; name: string; status: PhoneStatus | null };
 export type PhoneControl = Partial<
-  Pick<PhoneStatus, "lens" | "zoom" | "torch" | "exposure" | "white" | "quality" | "fps_limit" | "paused" | "dark">
-  & { focus_lock: boolean; focus: [number, number] }
+  Pick<PhoneStatus, "lens" | "zoom" | "torch" | "exposure" | "white" | "quality" | "fps_limit" | "paused" | "dark" | "quiet">
+  & { focus_lock: boolean; focus: [number, number]; pin: boolean }
 >;
 export const phoneList = () => (inTauri ? invoke<Phone[]>("phone_list") : Promise.resolve([]));
 export const phoneControl = (id: string, order: PhoneControl) =>

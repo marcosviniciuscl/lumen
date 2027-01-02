@@ -189,6 +189,11 @@ fn phone_problems(name: &str, s: &PhoneStatus) -> Vec<(&'static str, String, Str
     if s.temp.is_some_and(|t| t >= 43.0) {
         out.push(("calor", format!("“{name}” está esquentando"), "Baixe a qualidade, apague a tela dele ou tire do sol.".into()));
     }
+    if s.lock_problem == "permission" {
+        out.push(("tela", format!("“{name}” ainda não pode bloquear a tela"), "Autorize no celular. Por enquanto, só o brilho baixou.".into()));
+    } else if s.lock_problem == "camera" {
+        out.push(("tela", format!("“{name}” corta a câmera com a tela bloqueada"), "Desbloqueie o celular: vai ficar só no brilho.".into()));
+    }
     if s.weak && !s.paused {
         out.push(("rede", format!("A rede de “{name}” está fraca"), "Ligue o cabo USB, chegue perto do roteador ou baixe a qualidade.".into()));
     }

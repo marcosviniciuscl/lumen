@@ -79,6 +79,9 @@ class CameraStream(
     private val _orders = MutableSharedFlow<JsonObject>(extraBufferCapacity = 64)
     /** O que o computador pede: zoom, outra lente, flash… */
     val orders: SharedFlow<JsonObject> = _orders.asSharedFlow()
+    /** Quando a câmera entregou o último quadro. */
+    @Volatile var lastFrame = 0L
+        private set
     private val bytes = AtomicLong()
     @Volatile var kbps = 0
         private set
@@ -310,8 +313,9 @@ class CameraStream(
 
     override fun analyze(image: ImageProxy) {
         image.use { img ->
-            val socket = ws ?: return
             val now = System.currentTimeMillis()
+            lastFrame = now
+            val socket = ws ?: return
             synchronized(lock) {
                 if (closed) return
                 rotation = img.imageInfo.rotationDegrees

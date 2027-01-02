@@ -118,6 +118,18 @@ pub struct RemoteSettings {
     pub default_role: Role,
     /// Como a câmera do celular vai pelo Wi-Fi (pelo cabo USB vai sempre direto).
     pub camera_link: CameraLink,
+    /// O que "Apagar a tela" faz no celular que está filmando.
+    pub screen_off: ScreenOff,
+}
+
+#[derive(Debug, Clone, Copy, Default, PartialEq, Eq, Serialize, Deserialize)]
+#[serde(rename_all = "snake_case")]
+pub enum ScreenOff {
+    /// Tela preta com o brilho no mínimo.
+    #[default]
+    Dim,
+    /// Bloqueia a tela e continua filmando; o celular precisa autorizar uma vez.
+    Lock,
 }
 
 #[derive(Debug, Clone, Copy, Default, PartialEq, Eq, Serialize, Deserialize)]
@@ -140,6 +152,7 @@ impl Default for RemoteSettings {
             keep_days: 30,
             default_role: Role::Operator,
             camera_link: CameraLink::Srt,
+            screen_off: ScreenOff::Dim,
         }
     }
 }

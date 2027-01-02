@@ -43,7 +43,16 @@ pub struct PhoneStatus {
     /// `cable`, `srt`, `webrtc` ou `direct`.
     pub path: String,
     pub paused: bool,
+    /// Tela apagada ou escurecida.
     pub dark: bool,
+    pub screen_locked: bool,
+    /// Por que não bloqueou: `permission` (falta autorizar), `camera` (o aparelho corta) ou vazio.
+    pub lock_problem: String,
+    /// App preso na tela do celular.
+    pub pinned: bool,
+    /// "Não perturbar" ligado, ou esperando a autorização.
+    pub quiet: bool,
+    pub quiet_problem: bool,
 }
 
 impl PhoneStatus {
@@ -55,7 +64,7 @@ impl PhoneStatus {
             cut(&mut l.id);
             cut(&mut l.label);
         }
-        for s in [&mut self.lens, &mut self.white, &mut self.quality, &mut self.path] {
+        for s in [&mut self.lens, &mut self.white, &mut self.quality, &mut self.path, &mut self.lock_problem] {
             cut(s);
         }
         self.battery = self.battery.map(|b| b.min(100));
@@ -91,6 +100,13 @@ pub struct PhoneControl {
     pub paused: Option<bool>,
     #[serde(skip_serializing_if = "Option::is_none")]
     pub dark: Option<bool>,
+    /// Junto de `dark`: bloquear a tela em vez de só escurecer (vem das configurações).
+    #[serde(skip_serializing_if = "Option::is_none")]
+    pub lock: Option<bool>,
+    #[serde(skip_serializing_if = "Option::is_none")]
+    pub pin: Option<bool>,
+    #[serde(skip_serializing_if = "Option::is_none")]
+    pub quiet: Option<bool>,
 }
 
 /// Um celular transmitindo e o que ele contou por último.

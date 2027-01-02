@@ -13,12 +13,19 @@ a conversão de cores continua nele);
 no celular); 6) WebRTC (`webrtc-sdk` e `str0m`, aprovados; feito, falta testar no celular).
 
 Controle do celular pelo Lumen (app 0.9.21): feito, falta testar no celular, em especial quais lentes
-o Moto E32 libera. Ficou para depois: desligar a tela de verdade (hoje é tela preta com brilho no
-mínimo; exige serviço em primeiro plano). Nas
+o Moto E32 libera. Nas
 configurações só SRT e WebRTC ("Atual" não aparece como opção); pelo cabo vai o canal direto.
 
 Falta conferir no celular: cabo com "Depuração USB"; puxar e ligar o cabo transmitindo; a imagem pelo
 cabo com o Wi-Fi do celular fraco. No próximo AppImage, conferir que o `adb` foi junto e roda.
+
+App 0.9.22 (02/01/2027): consertados a lista de câmeras vazia ("Escolher"), o brilho que não voltava
+e as barras do painel; **Bloquear a tela** (opção no Lumen), **Fixar o app** e **Não perturbar**.
+Falta ver no Moto E32: se a câmera continua bloqueada (por uns 10 minutos, na bateria), se **Apagar a
+tela** desligado acende a tela, e os pedidos de autorização.
+
+Para depois (pedido do usuário): modo **dono do aparelho**, para um celular da igreja (travar no
+Lumen e atualizar sozinho). Precisa de um botão no app para deixar de ser dono.
 
 ## Projetar do celular, guardando a cópia (01/01/2027)
 

@@ -38,8 +38,9 @@
   });
 
   function send(order: PhoneControl) {
-    const { focus_lock, focus, ...shown } = order;
-    pending = { ...pending, ...shown, ...(focus_lock === undefined ? {} : { focus_locked: focus_lock }) };
+    const { focus_lock, focus, pin, ...shown } = order;
+    pending = { ...pending, ...shown, ...(focus_lock === undefined ? {} : { focus_locked: focus_lock }),
+      ...(pin === undefined ? {} : { pinned: pin }) };
     until = Date.now() + 3000;
     void phoneControl(id, order).catch((e) => live.showError(String(e)));
   }
@@ -75,6 +76,8 @@
     { value: "daylight", label: "Luz do dia" }, { value: "cloudy", label: "Nublado" },
   ];
   const dec = (n: number) => n.toFixed(1).replace(".", ",");
+  /** Onde fica o botão da barra, de 0 a 1. */
+  const part = (v: number, min: number, max: number) => (max > min ? Math.min(1, Math.max(0, (v - min) / (max - min))) : 0);
 </script>
 
 <dialog class="ph" bind:this={dialog} oncancel={(e) => { e.preventDefault(); onclose(); }}>
@@ -103,7 +106,7 @@
       {#if gone}
         <p class="ph-note">O celular não está conectado. Abra o modo câmera no app.</p>
       {:else if !s}
-        <p class="ph-note">Esperando o celular. Se demorar, atualize o app: o controle precisa da versão 0.9.21.</p>
+        <p class="ph-note">Esperando o celular. Se demorar, atualize o app: o controle precisa da versão 0.9.22.</p>
       {:else}
         <span class="label">Imagem</span>
         <div class="ph-row">
@@ -114,11 +117,13 @@
         <label class="ph-row">
           <span>Zoom {dec(s.zoom)}×</span>
           <input type="range" min={s.zoom_min} max={s.zoom_max} step="0.1" value={s.zoom} disabled={s.zoom_max <= s.zoom_min}
+            style:--p={part(s.zoom, s.zoom_min, s.zoom_max)}
             oninput={(e) => slide({ zoom: Number(e.currentTarget.value) })} />
         </label>
         <label class="ph-row">
           <span>Brilho {s.exposure > 0 ? "+" : ""}{s.exposure}</span>
           <input type="range" min={s.exposure_min} max={s.exposure_max} step="1" value={s.exposure} disabled={s.exposure_max <= s.exposure_min}
+            style:--p={part(s.exposure, s.exposure_min, s.exposure_max)}
             oninput={(e) => slide({ exposure: Number(e.currentTarget.value) })} />
         </label>
         <div class="ph-row">
@@ -143,10 +148,23 @@
           <span>Quadros por segundo</span>
           <Select value={s.fps_limit} label="Quadros por segundo" options={FPS} onchange={(v) => send({ fps_limit: Number(v) })} />
         </div>
+        <span class="label">Aparelho</span>
         <label class="ph-row">
           <span>Apagar a tela do celular</span>
           <input type="checkbox" class="switch" checked={s.dark} onchange={(e) => send({ dark: e.currentTarget.checked })} />
         </label>
+        {#if s.screen_locked}<p class="ph-note">Tela bloqueada, filmando. Para desbloquear, só no próprio celular.</p>{/if}
+        {#if s.lock_problem === "permission"}<p class="ph-note bad">Autorize no celular para bloquear. Por enquanto, só o brilho.</p>{/if}
+        {#if s.lock_problem === "camera"}<p class="ph-note bad">Este aparelho corta a câmera bloqueado: ficou só no brilho.</p>{/if}
+        <label class="ph-row">
+          <span>Fixar o app na tela</span>
+          <input type="checkbox" class="switch" checked={s.pinned} onchange={(e) => send({ pin: e.currentTarget.checked })} />
+        </label>
+        <label class="ph-row">
+          <span>Não perturbar</span>
+          <input type="checkbox" class="switch" checked={s.quiet} onchange={(e) => send({ quiet: e.currentTarget.checked })} />
+        </label>
+        {#if s.quiet_problem}<p class="ph-note bad">Autorize no celular para ligar o "Não perturbar".</p>{/if}
         <button class={{ primary: s.paused }} onclick={() => send({ paused: !s.paused })}>
           {s.paused ? "Voltar a transmitir" : "Pausar a transmissão"}
         </button>
@@ -172,6 +190,12 @@
   .ph-side { overflow-y: auto; display: flex; flex-direction: column; gap: 10px; padding-right: 4px; }
   .ph-side .label { margin-top: 4px; }
   .ph-row { display: flex; align-items: center; justify-content: space-between; gap: 12px; }
-  .ph-row input[type="range"] { width: 170px; accent-color: var(--pr); }
+  /* Desenhada aqui: a barra padrão sai borrada na WebView do Linux. */
+  .ph-row input[type="range"] { -webkit-appearance: none; appearance: none; width: 170px; height: 20px; margin: 0; padding: 0; border: 0; background: transparent; cursor: pointer; }
+  .ph-row input[type="range"]::-webkit-slider-runnable-track { height: 6px; border-radius: 3px;
+    background: linear-gradient(to right, var(--pr) calc(9px + var(--p) * (100% - 18px)), var(--s3) calc(9px + var(--p) * (100% - 18px))); }
+  .ph-row input[type="range"]::-webkit-slider-thumb { -webkit-appearance: none; appearance: none; width: 18px; height: 18px; margin-top: -6px; border-radius: 50%;
+    background: #fff; border: 2px solid var(--pr); box-sizing: border-box; }
+  .ph-row input[type="range"]:disabled { opacity: 0.4; cursor: default; }
   .ph-note { margin: 0; font-size: 13px; color: var(--mu); }
 </style>
