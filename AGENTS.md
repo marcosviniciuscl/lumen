@@ -534,7 +534,14 @@ scripts/versao.sh       Muda a versão em todos os arquivos (`correcao`, `novida
     `browser_sources`; no Linux o som vai pela saída própria (`route.rs`, tela de Som). Som como no OBS:
     `start` acompanha o estado e a página fora do ar fica muda. O volume entra pela
     `browser/preload.js` (em todos os quadros da página, qualquer site): multiplica o volume de cada
-    `<video>`/`<audio>`; o mudo é o do Electron;
+    `<video>`/`<audio>`; o mudo é o do Electron.
+    **Mexer na página** (`BrowserControl.svelte`; pedido do usuário: como um navegador de verdade): o
+    teclado entra por um campo escondido, que junta o acento com a letra; tecla vai como tecla e
+    texto como texto. Ao mover com o botão apertado, mande `held`, senão nada arrasta. O Enter
+    precisa da letra (`\r`) junto. O `debugger` do Electron faz a página achar que tem o foco e
+    arrasta itens de um lugar a outro (`Input.dispatchDragEvent`); listas `<select>` abrem dentro da
+    página (`base-select`), porque a janelinha delas não recebe cliques. O cursor e as opções do
+    botão direito vêm da página (`browser-cursor`, `browser-menu`; `browser_edit` copia e cola);
   - `convert.rs`: **converter vídeos pesados** (AV1 e o que não for H.264, HEVC ou VP9:
     `heavy_codec` em `lumen-core/media.rs`) para H.264 com o ffmpeg: NVENC e, se não der, x264. O
     formato (`MediaItem.codec`) é visto ao abrir e ao importar (`look_at_new`, lendo o texto do

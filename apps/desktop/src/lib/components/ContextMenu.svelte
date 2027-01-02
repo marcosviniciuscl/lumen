@@ -2,11 +2,13 @@
   // Menu do botão direito e dos botões ⋮ (context.svelte.ts). Sem prancha: segue o menu ⋮ da Mídia.
   // Um véu transparente embaixo dele segura o clique de fora: fechar o menu nunca projeta por
   // engano o que está atrás.
-  import { contextMenu, type MenuItem } from "../context.svelte";
+  import { contextMenu, type ContextMenuState, type MenuItem } from "../context.svelte";
   import { ownKeys } from "../controls.svelte";
   import Icon from "./Icon.svelte";
 
-  const m = $derived(contextMenu.open);
+  let { menu = contextMenu }: { menu?: ContextMenuState } = $props();
+
+  const m = $derived(menu.open);
   let veil = $state<HTMLDivElement>();
   let box = $state<HTMLDivElement>();
   let pos = $state({ left: 0, top: 0 });
@@ -44,7 +46,7 @@
   });
 
   function close(back = false) {
-    contextMenu.close();
+    menu.close();
     // Com o mouse o foco não volta: num botão, o Espaço apertaria ele em vez do atalho.
     if (back) before?.focus();
     else before?.blur();

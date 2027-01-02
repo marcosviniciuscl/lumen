@@ -1,10 +1,14 @@
 // Páginas do navegador embutido (fonte "Navegador"), para as Cenas e o Ao
 // vivo. A lista vem do programa (`browser.rs`) e se atualiza sozinha.
-import { api, inTauri, onBrowser, onBrowserError, type BrowserInfo, type BrowserList } from "./api";
+import { api, inTauri, onBrowser, onBrowserCursor, onBrowserError, onBrowserMenu, type BrowserInfo, type BrowserList, type BrowserMenu } from "./api";
 import { live } from "./live.svelte";
 
 class Browsers {
   list = $state<BrowserList | null>(null);
+  /** O cursor de cada página (nome do CSS). */
+  cursors = $state<Record<string, string>>({});
+  /** Quem está mexendo na página mostra as opções do botão direito. */
+  onmenu: ((m: BrowserMenu) => void) | null = null;
   private started = false;
 
   start() {
@@ -13,6 +17,8 @@ class Browsers {
     void this.load();
     if (!inTauri) return;
     void onBrowser((l) => (this.list = l));
+    void onBrowserCursor((e) => (this.cursors[e.id] = e.cursor));
+    void onBrowserMenu((m) => this.onmenu?.(m));
     void onBrowserError((e) => live.showError(e.message));
   }
 

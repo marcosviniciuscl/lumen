@@ -12,7 +12,7 @@
 //   bytes cada e os pixels em BGRA)
 "use strict";
 
-const { app, BrowserWindow, ipcMain, session } = require("electron");
+const { app, BrowserWindow, clipboard, ipcMain, session } = require("electron");
 const net = require("net");
 const path = require("path");
 
@@ -156,6 +156,22 @@ function open(m) {
     event({ ev: "error", id: m.id, message: "A página travou e foi aberta de novo." });
     if (views.get(m.id) === v) wc.reload();
   });
+  // O cursor da página (mãozinha, texto…) e as opções do botão direito vão para a janela do Lumen.
+  wc.on("cursor-changed", (_e, type) => event({ ev: "cursor", id: m.id, cursor: CURSORS[type] ?? (/-resize$|^(crosshair|help|wait|progress|grab|grabbing|move|not-allowed)$/.test(type) ? type : "default") }));
+  wc.on("context-menu", (_e, p) =>
+    event({
+      ev: "menu",
+      id: m.id,
+      link: p.linkURL || "",
+      editable: !!p.isEditable,
+      selected: !!p.selectionText,
+      can: { cut: !!p.editFlags.canCut, copy: !!p.editFlags.canCopy, paste: !!p.editFlags.canPaste },
+    }),
+  );
+  devtools(v);
+  // A lista de um <select> abriria numa janelinha à parte, que aqui não recebe cliques: assim ela
+  // abre dentro da própria página.
+  wc.on("dom-ready", () => wc.insertCSS("select:not([multiple]):not([size]), ::picker(select) { appearance: base-select !important; }", { cssOrigin: "user" }).catch(() => {}));
   // Link que abriria outra janela abre nesta mesma.
   wc.setWindowOpenHandler(({ url }) => {
     wc.loadURL(url);
@@ -215,10 +231,35 @@ function close(id) {
   if (!v.win.isDestroyed()) v.win.destroy();
 }
 
+// Nomes do Electron → CSS (lá, "pointer" é a seta).
+const CURSORS = { pointer: "default", hand: "pointer", text: "text" };
+
+// Duas coisas que a página escondida não faz sozinha: achar que está com o foco (o traço piscando
+// nos campos) e arrastar itens de um lugar a outro dentro dela.
+function devtools(v) {
+  const d = v.win.webContents.debugger;
+  try {
+    d.attach("1.3");
+  } catch {
+    return;
+  }
+  d.on("message", (_e, method, params) => {
+    if (method === "Input.dragIntercepted") v.drag = { data: params.data, over: false };
+  });
+  const run = (method, params) => d.sendCommand(method, params).catch(() => {});
+  run("Emulation.setFocusEmulationEnabled", { enabled: true });
+  run("Input.setInterceptDrags", { enabled: true });
+}
+
+// Arrastando um item da página: o mouse vira "está por cima de" e, ao soltar, "soltou aqui".
+function dragTo(v, type, x, y) {
+  return v.win.webContents.debugger.sendCommand("Input.dispatchDragEvent", { type, x, y, data: v.drag.data }).catch(() => {});
+}
+
 // Teclas da prévia (nomes do DOM) → nomes do Electron.
 const KEYS = {
   ArrowLeft: "Left", ArrowRight: "Right", ArrowUp: "Up", ArrowDown: "Down",
-  Enter: "Enter", Backspace: "Backspace", Tab: "Tab", Escape: "Escape", Delete: "Delete",
+  Enter: "Enter", Backspace: "Backspace", Tab: "Tab", Escape: "Escape", Delete: "Delete", Insert: "Insert",
   Home: "Home", End: "End", PageUp: "PageUp", PageDown: "PageDown", " ": "Space",
 };
 
@@ -231,13 +272,25 @@ function input(v, ev) {
   const clickCount = ev.clicks ?? 1;
   switch (ev.type) {
     case "move":
-      wc.sendInputEvent({ type: "mouseMove", x, y, modifiers });
+      if (v.drag) {
+        if (!v.drag.over) dragTo(v, "dragEnter", x, y);
+        v.drag.over = true;
+        dragTo(v, "dragOver", x, y);
+        break;
+      }
+      // `held`: o botão apertado. Sem ele a página acha que o mouse só passou, e nada arrasta.
+      wc.sendInputEvent({ type: "mouseMove", x, y, ...(ev.held ? { button: ev.held } : {}), modifiers: ev.held ? [...modifiers, `${ev.held}ButtonDown`] : modifiers });
       break;
     case "down":
       wc.focus();
       wc.sendInputEvent({ type: "mouseDown", x, y, button, clickCount, modifiers });
       break;
     case "up":
+      if (v.drag) {
+        const drag = v.drag;
+        dragTo(v, drag.over ? "drop" : "dragCancel", x, y);
+        v.drag = null;
+      }
       wc.sendInputEvent({ type: "mouseUp", x, y, button, clickCount, modifiers });
       break;
     case "leave":
@@ -252,7 +305,9 @@ function input(v, ev) {
       if (!keyCode) break;
       wc.focus();
       wc.sendInputEvent({ type: "keyDown", keyCode, modifiers });
-      if (ev.text) wc.sendInputEvent({ type: "char", keyCode: ev.text, modifiers });
+      // O Enter só quebra a linha e envia formulários com a letra junto.
+      const char = ev.text || (keyCode === "Enter" ? "\r" : "");
+      if (char) wc.sendInputEvent({ type: "char", keyCode: char, modifiers });
       wc.sendInputEvent({ type: "keyUp", keyCode, modifiers });
       break;
     }
@@ -261,6 +316,15 @@ function input(v, ev) {
       wc.insertText(String(ev.text ?? ""));
       break;
   }
+}
+
+// As opções do botão direito.
+const EDITS = { cut: "cut", copy: "copy", paste: "paste", all: "selectAll", undo: "undo" };
+function edit(v, c) {
+  const wc = v.win.webContents;
+  wc.focus();
+  if (c.what === "link") clipboard.writeText(String(c.text ?? ""));
+  else if (EDITS[c.what]) wc[EDITS[c.what]]();
 }
 
 // "Só o vídeo": põe em tela cheia (dentro do quadro) o maior vídeo da página,
@@ -316,6 +380,9 @@ function command(c) {
       break;
     case "input":
       input(v, c.ev ?? {});
+      break;
+    case "edit":
+      edit(v, c);
       break;
   }
 }

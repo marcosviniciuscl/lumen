@@ -15,7 +15,7 @@ export type MenuItem = {
 export type MenuEntry = MenuItem | "-" | false | null | undefined;
 export type MenuAt = { x: number; y: number } | { button: DOMRect };
 
-class ContextMenuState {
+export class ContextMenuState {
   open = $state.raw<{ items: (MenuItem | "-")[]; at: MenuAt } | null>(null);
 
   show(entries: MenuEntry[], at: MenuAt) {
@@ -28,6 +28,7 @@ class ContextMenuState {
     this.open = null;
   }
 }
+/** O da janela. Dentro de um diálogo ele não recebe cliques: lá, crie outro e passe a `ContextMenu`. */
 export const contextMenu = new ContextMenuState();
 
 /** Campo de texto: fica o menu do sistema, com copiar e colar. */

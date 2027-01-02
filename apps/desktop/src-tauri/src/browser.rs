@@ -413,6 +413,9 @@ fn reader(app: AppHandle, stream: TcpStream, gen: u64) {
                         }
                         emit(&app);
                     }
+                    // O cursor da página e as opções do botão direito (`BrowserControl.svelte`).
+                    Some("cursor") => drop(app.emit_to("main", "browser-cursor", &v)),
+                    Some("menu") => drop(app.emit_to("main", "browser-menu", &v)),
                     Some("error") => {
                         let msg = v["message"].as_str().unwrap_or("erro no navegador").to_string();
                         tracing::debug!(target: "lumen::navegador", "{id}: {msg}");
@@ -730,6 +733,12 @@ pub fn browser_control(app: AppHandle, id: String, op: String, url: Option<Strin
 #[tauri::command]
 pub fn browser_input(app: AppHandle, id: String, ev: Value) -> CmdResult<()> {
     send(&app, json!({ "op": "input", "id": id, "ev": ev }))
+}
+
+/// As opções do botão direito: `cut`, `copy`, `paste`, `all`, `undo` e `link` (copia `text`).
+#[tauri::command]
+pub fn browser_edit(app: AppHandle, id: String, what: String, text: Option<String>) -> CmdResult<()> {
+    send(&app, json!({ "op": "edit", "id": id, "what": what, "text": text }))
 }
 
 /// O aparelho de som mudou: no Linux o Electron só troca ao abrir de novo.

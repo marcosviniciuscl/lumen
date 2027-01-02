@@ -1017,6 +1017,7 @@ fn main() {
             browser::browser_control,
             browser::browser_audio,
             browser::browser_input,
+            browser::browser_edit,
             detect_hardware,
             get_perf,
             set_perf,

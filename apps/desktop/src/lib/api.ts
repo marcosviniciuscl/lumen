@@ -251,9 +251,12 @@ export type BrowserPageState = { url: string; title: string; loading: boolean; c
 export type BrowserInfo = BrowserDef & { camera: string; on: boolean; /** No ar: só então o som toca (como no OBS). */ air: boolean; state: BrowserPageState | null };
 /** `available`: o Electron veio junto deste Lumen. */
 export type BrowserList = { available: boolean; note: string | null; sources: BrowserInfo[] };
-/** Mouse e teclado da prévia do navegador (x e y de 0 a 1). */
+export type MouseBtn = "left" | "middle" | "right";
+/** O que dá para fazer onde o botão direito foi apertado na página. */
+export type BrowserMenu = { id: string; link: string; editable: boolean; selected: boolean; can: { cut: boolean; copy: boolean; paste: boolean } };
+/** Mouse e teclado da prévia do navegador (x e y de 0 a 1; `held` é o botão apertado ao mover). */
 export type BrowserInput =
-  | { type: "move" | "down" | "up" | "leave"; x: number; y: number; button?: "left" | "middle" | "right"; clicks?: number; mods?: string[] }
+  | { type: "move" | "down" | "up" | "leave"; x: number; y: number; button?: MouseBtn; clicks?: number; held?: MouseBtn; mods?: string[] }
   | { type: "wheel"; x: number; y: number; dx: number; dy: number; mods?: string[] }
   | { type: "key"; key: string; text?: string; mods?: string[] };
 /** App Android que este computador distribui (QR para instalar). */
@@ -626,6 +629,9 @@ export const api = {
   browserControl: (id: string, op: "nav" | "back" | "forward" | "reload" | "video" | "mute", extra?: { url?: string; muted?: boolean }) =>
     invoke<void>("browser_control", { id, op, url: extra?.url ?? null, muted: extra?.muted ?? null }),
   browserInput: (id: string, ev: BrowserInput) => invoke<void>("browser_input", { id, ev }),
+  /** Copiar, colar e as outras opções do botão direito na página. */
+  browserEdit: (id: string, what: "cut" | "copy" | "paste" | "all" | "undo" | "link", text?: string) =>
+    invoke<void>("browser_edit", { id, what, text: text ?? null }),
   /** Volume (0–100) e mudo da página (mixer). */
   browserAudio: (id: string, a: { volume?: number; muted?: boolean }) =>
     invoke<void>("browser_audio", { id, volume: a.volume ?? null, muted: a.muted ?? null }),
@@ -657,6 +663,14 @@ export async function onBrowser(cb: (l: BrowserList) => void) {
 /** Erro numa página do navegador embutido (não abriu, travou). */
 export async function onBrowserError(cb: (e: { id: string; message: string }) => void) {
   if (inTauri) await listen<{ id: string; message: string }>("browser-error", (e) => cb(e.payload));
+}
+/** O cursor da página mudou (nome do CSS). */
+export async function onBrowserCursor(cb: (e: { id: string; cursor: string }) => void) {
+  if (inTauri) await listen<{ id: string; cursor: string }>("browser-cursor", (e) => cb(e.payload));
+}
+/** Botão direito na página. */
+export async function onBrowserMenu(cb: (e: BrowserMenu) => void) {
+  if (inTauri) await listen<BrowserMenu>("browser-menu", (e) => cb(e.payload));
 }
 
 /** Mensagem MIDI do controle (pedaleira, teclado): "note:1:60", "cc:1:64"… */
