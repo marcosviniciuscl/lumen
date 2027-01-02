@@ -3,6 +3,8 @@
 //!
 //! A cópia é desenhada pela placa de vídeo com as mesmas camadas do quadro e lida sem esperar: o
 //! telão nunca para por causa dela. Sem mudança no telão, não há cópia nova.
+//!
+//! Em tamanho grande ([`Mirror::sized`]), é a própria tela de um celular, que não tem janela.
 
 use std::sync::atomic::{AtomicU8, Ordering};
 use std::sync::Arc;
@@ -13,8 +15,6 @@ use crate::gpu::{Compositor, Draw, Gpu};
 /// Tamanho da cópia (o monitor da janela tem uns 600 px de largura).
 pub const MIRROR_W: u32 = 640;
 pub const MIRROR_H: u32 = 360;
-/// RGBA tem 4 bytes por ponto; a linha do buffer é múltipla de 256 (2560 = 640 × 4 já é).
-const ROW: u32 = MIRROR_W * 4;
 
 const FREE: u8 = 0;
 const READING: u8 = 1;
@@ -26,6 +26,7 @@ pub struct Mirror {
     comp: Compositor,
     tex: wgpu::Texture,
     buf: wgpu::Buffer,
+    size: (u32, u32),
     /// Em que ponto está a leitura do `buf`.
     step: Arc<AtomicU8>,
     every: Duration,
@@ -36,9 +37,15 @@ pub struct Mirror {
 
 impl Mirror {
     pub fn new(gpu: Arc<Gpu>, fps: u8) -> Self {
+        Self::sized(gpu, MIRROR_W, MIRROR_H, fps)
+    }
+
+    /// Cópia de `w` × `h`. A placa quer a linha (4 bytes por ponto) múltipla de 256: `w`, de 64.
+    pub fn sized(gpu: Arc<Gpu>, w: u32, h: u32, fps: u8) -> Self {
+        assert!(w.is_multiple_of(64), "largura {w}");
         let tex = gpu.device.create_texture(&wgpu::TextureDescriptor {
             label: Some("espelho"),
-            size: wgpu::Extent3d { width: MIRROR_W, height: MIRROR_H, depth_or_array_layers: 1 },
+            size: wgpu::Extent3d { width: w, height: h, depth_or_array_layers: 1 },
             mip_level_count: 1,
             sample_count: 1,
             dimension: wgpu::TextureDimension::D2,
@@ -49,7 +56,7 @@ impl Mirror {
         });
         let buf = gpu.device.create_buffer(&wgpu::BufferDescriptor {
             label: Some("espelho"),
-            size: (ROW * MIRROR_H) as u64,
+            size: (w * 4 * h) as u64,
             usage: wgpu::BufferUsages::COPY_DST | wgpu::BufferUsages::MAP_READ,
             mapped_at_creation: false,
         });
@@ -58,6 +65,7 @@ impl Mirror {
             gpu,
             tex,
             buf,
+            size: (w, h),
             step: Arc::new(AtomicU8::new(FREE)),
             every: Self::period(fps),
             last: None,
@@ -81,15 +89,16 @@ impl Mirror {
         }
         self.stale = false;
         self.last = Some(now);
-        self.comp.render(&self.tex.create_view(&Default::default()), wgpu::TextureFormat::Rgba8Unorm, MIRROR_W, MIRROR_H, draws);
+        let (w, h) = self.size;
+        self.comp.render(&self.tex.create_view(&Default::default()), wgpu::TextureFormat::Rgba8Unorm, w, h, draws);
         let mut enc = self.gpu.device.create_command_encoder(&Default::default());
         enc.copy_texture_to_buffer(
             wgpu::TexelCopyTextureInfo { texture: &self.tex, mip_level: 0, origin: wgpu::Origin3d::ZERO, aspect: wgpu::TextureAspect::All },
             wgpu::TexelCopyBufferInfo {
                 buffer: &self.buf,
-                layout: wgpu::TexelCopyBufferLayout { offset: 0, bytes_per_row: Some(ROW), rows_per_image: Some(MIRROR_H) },
+                layout: wgpu::TexelCopyBufferLayout { offset: 0, bytes_per_row: Some(w * 4), rows_per_image: Some(h) },
             },
-            wgpu::Extent3d { width: MIRROR_W, height: MIRROR_H, depth_or_array_layers: 1 },
+            wgpu::Extent3d { width: w, height: h, depth_or_array_layers: 1 },
         );
         self.gpu.queue.submit([enc.finish()]);
         self.step.store(READING, Ordering::Release);
@@ -97,7 +106,7 @@ impl Mirror {
         self.buf.slice(..).map_async(wgpu::MapMode::Read, move |r| step.store(if r.is_ok() { READY } else { FAILED }, Ordering::Release));
     }
 
-    /// A cópia que ficou pronta (RGBA, `MIRROR_W` × `MIRROR_H`), sem esperar.
+    /// A cópia que ficou pronta (RGBA), sem esperar.
     pub fn take(&mut self) -> Option<Vec<u8>> {
         if self.step.load(Ordering::Acquire) == READING {
             let _ = self.gpu.device.poll(wgpu::PollType::Poll);

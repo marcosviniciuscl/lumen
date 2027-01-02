@@ -26,6 +26,7 @@ mod mouse;
 mod native;
 mod notices;
 mod phone_cam;
+mod phone_screen;
 mod place;
 mod present;
 mod raw;
@@ -414,6 +415,7 @@ async fn restart_server(app: AppHandle) {
         }),
         // Celulares e telas que conectam: central de notificações.
         decoder: Some(phone_cam::decoder()),
+        screen_video: Some(phone_screen::source(&app)),
         adb: remote.then(|| lumen_core::tools::program("adb")),
         on_event: Some({
             let app = app.clone();

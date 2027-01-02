@@ -114,6 +114,17 @@ impl Default for OutputLayers {
     }
 }
 
+/// Tamanho do vídeo que o celular no modo tela recebe.
+#[derive(Debug, Clone, Copy, PartialEq, Eq, Default, Serialize, Deserialize)]
+#[serde(rename_all = "snake_case")]
+pub enum ScreenQuality {
+    /// O maior que a rede aguentar; baixa sozinho quando ela piora.
+    #[default]
+    Auto,
+    P720,
+    P1080,
+}
+
 #[derive(Debug, Clone, PartialEq, Serialize, Deserialize)]
 #[serde(default)]
 pub struct OutputConfig {
@@ -135,6 +146,8 @@ pub struct OutputConfig {
     pub network: bool,
     /// Segue as cenas (câmera, câmera + versículo...) da tela Cenas.
     pub scenes: bool,
+    /// Celular no modo tela: tamanho do vídeo.
+    pub quality: ScreenQuality,
 }
 
 impl Default for OutputConfig {
@@ -150,6 +163,7 @@ impl Default for OutputConfig {
             text_scale: 100,
             network: false,
             scenes: false,
+            quality: ScreenQuality::Auto,
         }
     }
 }

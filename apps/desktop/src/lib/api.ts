@@ -336,6 +336,8 @@ export type OutputConfig = {
   network: boolean;
   /** Segue as cenas (tela Cenas). */
   scenes: boolean;
+  /** Celular no modo tela: tamanho do vídeo (`auto` segue a rede). */
+  quality: "auto" | "p720" | "p1080";
 };
 export type PairedDevice = { token: string; name: string; paired_ms: number; last_ms: number; role?: Role | null };
 export type Pairing = { pin: string; require: boolean; devices: PairedDevice[] };
@@ -343,6 +345,8 @@ export type NetworkInfo = {
   running: boolean;
   base_url: string | null;
   connected: Record<string, number>;
+  /** Celulares recebendo o telão em vídeo: por onde e a altura da imagem. */
+  links: Record<string, { path: "cable" | "srt" | "webrtc" | "direct"; height: number }>;
   qr: Record<string, string>;
 };
 export type Battery = { pct: number; plugged: boolean };

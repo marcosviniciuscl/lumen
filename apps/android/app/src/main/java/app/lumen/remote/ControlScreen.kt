@@ -63,7 +63,7 @@ fun tabsFor(access: Access, scenes: Boolean): List<Tab> = when (access) {
 /**
  * Telas do app conectado (prancha 11b–11e): cada aba tem o próprio título, sem barra no topo.
  * A Bíblia fica sempre na barra, no lugar do Culto (pedido do usuário; as pranchas mostram o
- * Culto), que abre pelo Mais. A função do aparelho ([access]) diz que abas existem.
+ * Culto), que é só do computador. A função do aparelho ([access]) diz que abas existem.
  */
 @Composable
 fun ControlScreen(client: LumenClient, access: Access, onDisconnect: () -> Unit, onUse: (Mode) -> Unit) {
@@ -75,7 +75,6 @@ fun ControlScreen(client: LumenClient, access: Access, onDisconnect: () -> Unit,
     val tabs = tabsFor(access, scenes = state?.sceneSet?.on != false && outputs.any { it.scenes })
     // A aba aberta sumiu (função trocada no computador): vai para a primeira.
     val tab = if (picked in tabs) picked else tabs.first()
-    var serviceOpen by rememberSaveable { mutableStateOf(false) }
     // O que a aba Bíblia mostrava: trocar de aba e voltar não sai de onde estava.
     val bible = remember { BibleUi() }
     val snack = remember { SnackbarHostState() }
@@ -107,7 +106,7 @@ fun ControlScreen(client: LumenClient, access: Access, onDisconnect: () -> Unit,
                 tabs.forEach { t ->
                     NavigationBarItem(
                         selected = tab == t,
-                        onClick = { picked = t; serviceOpen = false },
+                        onClick = { picked = t },
                         icon = { Icon(t.icon, null) },
                         label = { Text(t.label, fontSize = 12.sp, fontWeight = if (tab == t) FontWeight.Bold else FontWeight.Normal) },
                         colors = NavigationBarItemDefaults.colors(
@@ -128,17 +127,14 @@ fun ControlScreen(client: LumenClient, access: Access, onDisconnect: () -> Unit,
                 if (s == null) {
                     Waiting(client, onDisconnect, Modifier.align(Alignment.Center))
                 } else key(access) {
-                    if (serviceOpen && access == Access.Full) {
-                        androidx.activity.compose.BackHandler { serviceOpen = false }
-                        ServiceTab(client, s)
-                    } else when (tab) {
+                    when (tab) {
                         Tab.Live -> LiveTab(client, s, access)
                         Tab.Songs -> SongsTab(client, s)
                         Tab.Preach -> PreachTab(client, s)
                         Tab.Bible -> BibleTab(client, bible, access)
                         Tab.Scenes -> ScenesTab(client, s)
                         Tab.Media -> MediaTab(client)
-                        Tab.More -> MoreTab(client, s, access, onUse = onUse, onDisconnect = onDisconnect, onService = { serviceOpen = true })
+                        Tab.More -> MoreTab(client, s, access, onUse = onUse, onDisconnect = onDisconnect)
                     }
                 }
             }

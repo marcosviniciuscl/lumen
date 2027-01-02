@@ -85,7 +85,7 @@ const screenListeners = new Set<() => void>();
 const openWins = new Map<string, Window>();
 const defaultMain: OutputConfig = {
   id: "main", name: "Telão principal", role: "presentation", monitor: null, auto_open: true,
-  layers: { media: true, text: true, clock: false }, safe_margin: 0, text_scale: 100, network: false, scenes: false,
+  layers: { media: true, text: true, clock: false }, safe_margin: 0, text_scale: 100, network: false, scenes: false, quality: "auto",
 };
 function loadOutputs(): OutputConfig[] {
   const l: OutputConfig[] = JSON.parse(localStorage.getItem(OUTPUTS_KEY) ?? "[]");
@@ -856,7 +856,7 @@ export const mock = {
       case "network_info": {
         // Demonstração: mostra como fica, sem servidor de verdade.
         const base = "http://192.168.0.10:7070";
-        return { running: true, base_url: base, connected: {}, qr: {} };
+        return { running: true, base_url: base, connected: {}, links: {}, qr: {} };
       }
       case "open_screens": return [...openWins].filter(([, w]) => !w.closed).map(([id]) => id);
       case "open_screen": {

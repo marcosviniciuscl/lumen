@@ -377,6 +377,12 @@ class LumenClient(
         return "ws://$to/camera/publish?token=${enc(token ?: "")}&id=${enc(id)}&name=${enc(name)}"
     }
 
+    /** Endereço do telão em vídeo para a tela [id] deste celular. */
+    fun screenUrl(id: String, cable: Boolean): String {
+        val to = if (cable) "127.0.0.1:$USB_PORT" else "${host.address}:${host.port}"
+        return "ws://$to/screen/video?token=${enc(token ?: "")}&id=${enc(id)}"
+    }
+
     private val quick = http.newBuilder().callTimeout(600, TimeUnit.MILLISECONDS).build()
 
     /** O cabo USB leva a este mesmo computador? Ele faz a porta [USB_PORT] daqui cair lá. */

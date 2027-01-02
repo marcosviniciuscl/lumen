@@ -619,6 +619,13 @@ impl Output {
         wake
     }
 
+    /// Desenha direto numa cópia, sem janela (a tela de um celular).
+    pub fn render_to(&mut self, copy: &mut Mirror) -> Wake {
+        let (draws, wake) = self.frame();
+        copy.drew(&draws, Instant::now());
+        wake
+    }
+
     /// Liga a cópia para a prévia da janela, no máximo a `fps` por segundo (0 = desliga).
     fn set_mirror(&mut self, fps: u8) {
         match (&mut self.mirror, fps) {

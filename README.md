@@ -196,6 +196,10 @@ navegador, sem instalar nada:
 - **Sugestões automáticas:** uma faixa no alto da janela avisa quando o telão engasga, a webcam
   trava várias vezes ou o disco está acabando, com um botão para a tela que resolve. O Lumen só
   sugere; "Agora não" esconde até o problema passar.
+- **Celular como tela:** em *Mais › Telas*, com a função **Apresentação**, o celular mostra o telão em
+  vídeo, com cenas, vídeos, Bíblia e câmeras, mesmo sem projetor ligado. Pelo **cabo USB** ou pelo Wi-Fi;
+  ligar ou tirar o cabo troca sozinho. Em **Telas e saídas**, escolha Auto (padrão), 720p ou 1080p. Sem
+  som (ele sai do computador), até 2 celulares. Sem placa NVIDIA, fica em 720p.
 - **SRT ou WebRTC:** em Configurações › Controle remoto › **Transmissão da câmera** escolha como a
   câmera do celular vai pelo Wi-Fi. **SRT** (padrão) aguenta melhor rede ruim; **WebRTC** tem menos
   atraso e baixa a qualidade sozinho. A troca vale na hora. Se a rede não deixar passar (UDP
@@ -272,7 +276,7 @@ navegador, sem instalar nada:
 - **Quiz bíblico:** perguntas com 4 alternativas; a igreja vota pelo celular, **sem instalar nada**:
   QR no telão abre `http://<ip>:7070/quiz`. Pontos por acerto e rapidez; ranking no telão.
 - **Sorteio** de nomes ou números (sem repetir, se quiser).
-- No app Android, *Mais › Interativos*: contagem rápida e controle do quiz/sorteio.
+- No app Android, em *Mais*: controle do quiz e do sorteio enquanto eles acontecem. A contagem começa no computador.
 
 ### Apresentações: PowerPoint e PDF (prancha 09)
 

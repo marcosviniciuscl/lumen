@@ -223,8 +223,8 @@ scripts/versao.sh       Muda a versão em todos os arquivos (`correcao`, `novida
   é descartado. `LiveState::phone_load` leva aos players a barra cinza e o "carregando". O app põe o
   formato no fim do caminho e só fecha o servidor dele depois de 10 s sem pedidos e fora do ar.
 - `lumen-server/src/usb.rs`: **câmera pelo cabo USB** (pedido do usuário, sem ancoragem). `adb reverse`
-  leva a porta 47811 do celular a uma porta própria, em `127.0.0.1`, que **só** tem `/info` e
-  `/camera/publish`: o servidor principal confia em quem chega por `127.0.0.1`, e o celular chegaria
+  leva a porta 47811 do celular a uma porta própria, em `127.0.0.1`, que **só** tem `/info`,
+  `/camera/publish` e `/screen/video`: o servidor principal confia em quem chega por `127.0.0.1`, e o celular chegaria
   assim. Não ponha outras rotas lá. O app tenta o cabo antes do Wi-Fi e troca sozinho quando ele
   aparece. O pacote leva o `adb` (`tauri.linux.conf.json`).
 - **Câmera por SRT:** o WebSocket `/camera/publish` continua sendo o registro e a autorização. O
@@ -236,6 +236,13 @@ scripts/versao.sh       Muda a versão em todos os arquivos (`correcao`, `novida
   `lumen-server/src/rtc.rs` (str0m) junta os quadros (H.264, ou VP8 em IVF) e os entrega ao mesmo
   ffmpeg, com o tamanho fixado. Criptografia do sistema: OpenSSL no Linux, wincrypto no Windows
   (o `rust-crypto` do str0m arrastaria o aws-lc, compilado em C).
+- **Celular como tela, em vídeo** (pedido do usuário, no lugar da página web): o WebSocket
+  `/screen/video?id=cel-…` (`lumen-server/src/screen.rs`) leva o telão em H.264 para a função
+  Apresentação. O computador diz o caminho: `cable`/`direct` (os quadros vão pelo próprio WebSocket),
+  `srt` ou `webrtc` (segue `remote.camera_link`, que vale nos dois sentidos). O celular confirma cada
+  quadro (`{"seen":n}`), pede um inteiro (`{"key":true}`) e avisa se o UDP não passou
+  (`{"direct":true}`). No SRT cada quadro leva a marca `LMN1` e o tamanho. Recusa (403, 404, 409):
+  o app abre a página, como as TVs. Os retornos do pregador e do técnico continuam na página.
 - **Controle do celular:** pelo mesmo WebSocket da imagem, o app manda `{"status":…}` a cada 2 s e
   o computador manda `{"control":…}` (`lumen-server/src/phone.rs`, comandos `phone_list` e
   `phone_control`, painel `components/PhoneControl.svelte`, no app `CameraSession.kt` e
@@ -695,6 +702,12 @@ scripts/versao.sh       Muda a versão em todos os arquivos (`correcao`, `novida
     ffmpeg por câmera entrega a imagem sem compressão ao `raw.rs`. Para não atrasar: marca de fim de
     quadro (`NEXT_FRAME`), sem threads por quadro e, se a fila encher, pula até um quadro inteiro. O
     celular pode voltar ao JPEG no meio: a fonte do telão (`camera_opener`) troca sozinha;
+  - `phone_screen.rs`: **a tela do celular em vídeo**. Um `Output` próprio, fora de janela, com a sua
+    placa de vídeo aberta (o telão nunca espera por ele; funciona sem HDMI), copia a imagem para um
+    ffmpeg (NVENC, ou x264 em 720p). Parado, não manda nada; quadro inteiro só quando o celular pede
+    (abre outro ffmpeg). Celular atrasado: não desenha, em vez de enfileirar. `Rate` é a qualidade
+    Auto. Sem `-fflags nobuffer` no ffmpeg: ele engolia o primeiro quadro. Sai em FLV porque nele o
+    quadro tem tamanho; no H.264 puro, ele só acaba quando o seguinte começa. Até 2 celulares;
   - `place.rs`: em que monitor a janela de um telão nativo está de verdade (`monitor_of`: pela
     posição, não pelo que o winit lembra) e como levá-la ao lugar (`put_on`: o winit ignora o pedido
     de tela cheia no monitor em que ele acha que a janela já está, então sai da tela cheia antes).
@@ -731,8 +744,8 @@ scripts/versao.sh       Muda a versão em todos os arquivos (`correcao`, `novida
     fechar o app e ao apertar voltar; sai só pelo botão da própria tela. Função trocada no
     computador esquece o modo;
   - barra de baixo: Ao vivo, **Bíblia**, Cenas (só com "Usar cenas" ligado e algum telão seguindo as cenas),
-    Mídia e Mais. O Culto abre pelo Mais (pedido do usuário; as pranchas 11b a 11e mostram o Culto na
-    barra);
+    Mídia e Mais. A ordem do culto e a contagem regressiva ficam só no computador (pedido do usuário;
+    as pranchas 11b a 11e mostram o Culto na barra). Quiz e sorteio aparecem no Mais enquanto acontecem;
   - a aba Bíblia guarda o que mostrava em `BibleUi`, que fica acima dela (`ControlScreen`):
     trocar de aba e voltar não sai de onde estava (busca, capítulo, versículo escolhido,
     rolagem). Ela acompanha o versículo no ar (`bibleOnAir`): ao voltar, se ele mudou, e a cada
@@ -748,7 +761,8 @@ scripts/versao.sh       Muda a versão em todos os arquivos (`correcao`, `novida
   - `ScenesTab.kt`: as câmeras aparecem como foto trocada a cada 5 s (`CameraThumb`), não vídeo;
   - `ScreenMode.kt`: o celular como tela (`OwnScreen`): pede a tela ao computador com
     `register_screen` (`registerScreen`, `ScreenPrefs.screenId`) a cada abertura; computador antigo:
-    usa uma tela que já exista com a mesma função. Tocar nela mostra o botão de sair ("Só tela": o
+    usa uma tela que já exista com a mesma função. Apresentação é o vídeo de `ScreenStream.kt` (`MediaCodec`;
+    no WebRTC, o player dele); os retornos, a página. Tocar nela mostra o botão de sair ("Só tela": o
     das opções, `ScreenSetup` em `MoreTab.kt`);
   - `Ui.kt` e `Widgets.kt`: componentes;
   - `MainActivity.kt`: as teclas de volume passam slides.
@@ -764,7 +778,7 @@ scripts/versao.sh       Muda a versão em todos os arquivos (`correcao`, `novida
   `host` de um `LumenClient` nunca muda: IP novo é cliente novo (`key(c)` em `App`).
 - Em segundo plano o app fecha a conexão depois de 30 s (`LumenClient.pauseSoon`) e reconecta ao
   voltar (`resume`); como tela ou câmera, não.
-- Projetar pelo celular entra no culto como "na hora" (`adhoc`, selo na aba Culto); `addAndProject`
+- Projetar pelo celular entra no culto como "na hora" (`adhoc`); `addAndProject`
   usa `reusedItem` (espelho da regra do núcleo) para achar o item reaproveitado. A versão da Bíblia
   segue `LiveState.bibleVersion` (`bibleVersionIn`) e a escolha no app manda `set_bible_version`.
 - **Tamanhos:** o usuário achou os botões grandes demais. Botão comum (`FlatButton`) com 44 dp,

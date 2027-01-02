@@ -67,6 +67,7 @@
       auto_open: !network && !!free,
       network,
       scenes: false,
+      quality: "auto",
       layers: { media: true, text: true, clock: false },
       safe_margin: 0,
       text_scale: 100,
@@ -101,11 +102,19 @@
     o.id !== "main" && { label: "Remover", icon: "trash", danger: true, run: () => remove(o) },
   ];
 
+  // Celular no modo tela (o app cria a tela com este id): recebe o telão em vídeo.
+  const isPhone = (o: OutputConfig) => o.network && o.id.startsWith("cel-");
+  const linkName = { cable: "Cabo USB", srt: "Wi-Fi (SRT)", webrtc: "Wi-Fi (WebRTC)", direct: "Wi-Fi" };
+  const linkText = (o: OutputConfig) => {
+    const l = netInfo?.links[o.id];
+    return l ? `${linkName[l.path]}${l.height ? ` · ${l.height}p` : ""}` : null;
+  };
+
   const where = (o: OutputConfig) =>
     o.network
-      ? netCount(o)
+      ? linkText(o) ?? (netCount(o)
         ? `${netCount(o)} aparelho${netCount(o) > 1 ? "s" : ""} conectado${netCount(o) > 1 ? "s" : ""}`
-        : "Aguardando um aparelho abrir o endereço"
+        : isPhone(o) ? "Aguardando o celular abrir o modo tela" : "Aguardando um aparelho abrir o endereço")
       : monitorLabel(o.monitor);
   const isOn = (o: OutputConfig) => (o.network ? netCount(o) > 0 : screens.open.includes(o.id));
 
@@ -243,6 +252,15 @@
               <span>Margem segura</span>
               <Select value={cur.safe_margin} onchange={(v) => update({ safe_margin: v })} options={[0, 3, 5, 8, 10].map((v) => ({ value: v, label: `${v}%` }))} />
             </div>
+          {/if}
+          {#if cur.role === "presentation" && isPhone(cur)}
+            <div class="adj">
+              <span>Vídeo no celular</span>
+              <Select value={cur.quality} onchange={(v) => update({ quality: v })}
+                options={[{ value: "auto", label: "Auto" }, { value: "p720", label: "720p" }, { value: "p1080", label: "1080p" }]} />
+            </div>
+            <span class="muted small">Auto escolhe o maior que a rede aguentar e baixa sozinho quando ela piora. Em computador sem placa NVIDIA,
+              o vídeo fica em 720p. Até 2 celulares ao mesmo tempo.</span>
           {/if}
           <div class="adj">
             <span>Escala do texto</span>

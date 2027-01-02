@@ -6,7 +6,8 @@
 //!
 //! Usado em todo telão de apresentação, com ou sem cenas (pedido do usuário: o
 //! telão nunca usa a versão web, nem como reserva). Retorno do pregador, retorno
-//! técnico e telas pela rede continuam na versão web.
+//! técnico e telas pela rede continuam na versão web, menos o celular no modo tela, que recebe
+//! vídeo (`phone_screen.rs`).
 //!
 //! Placa de vídeo: a API escolhida em Desempenho (padrão: Vulkan, DirectX 12 ou
 //! Metal); não abrindo, tenta também o OpenGL e, por fim, o desenho feito pelo
@@ -175,7 +176,7 @@ pub fn wants_native(cfg: &OutputConfig) -> bool {
     cfg.role == OutputRole::Presentation && !cfg.network
 }
 
-fn settings_for(app: &AppHandle, cfg: &OutputConfig) -> Settings {
+pub(crate) fn settings_for(app: &AppHandle, cfg: &OutputConfig) -> Settings {
     let st = app.state::<AppState>();
     let db = st.engine.db();
     let perf = PerfSettings::load(&db).ok().flatten().unwrap_or_default();
@@ -213,7 +214,7 @@ fn settings_for(app: &AppHandle, cfg: &OutputConfig) -> Settings {
 }
 
 /// API gráfica escolhida em Desempenho e rede (vale ao abrir o primeiro telão).
-fn backends(app: &AppHandle) -> Option<lumen_render::wgpu::Backends> {
+pub(crate) fn backends(app: &AppHandle) -> Option<lumen_render::wgpu::Backends> {
     use lumen_core::perf::RenderBackend;
     use lumen_render::wgpu::Backends;
     let perf = PerfSettings::load(&app.state::<AppState>().engine.db()).ok().flatten().unwrap_or_default();
@@ -270,6 +271,7 @@ pub fn open(app: &AppHandle, cfg: &OutputConfig, title: &str, target: Option<Tar
 /// Configurações mudaram: atualiza os telões abertos (ou devolve para a
 /// versão web os que viraram retorno).
 pub fn refresh(app: &AppHandle) {
+    crate::phone_screen::refresh(app);
     let native = app.state::<Native>();
     let ids = native.ids();
     let st = app.state::<AppState>();
@@ -561,7 +563,7 @@ fn open_gpu(app: &AppHandle, window: &Arc<Window>) -> Result<(Arc<Gpu>, wgpu::Su
 }
 
 /// Câmeras pelo servidor local (celulares e as deste computador).
-fn camera_opener(app: AppHandle) -> lumen_render::CameraOpener {
+pub(crate) fn camera_opener(app: AppHandle) -> lumen_render::CameraOpener {
     /// Sem compressão, se a fonte tem (`raw.rs`); senão o JPEG do servidor. O celular pode trocar de
     /// um para o outro no meio.
     struct Feed {

@@ -14,6 +14,8 @@
 //!   `&fps=15` limita os quadros por segundo (as prévias da janela do operador).
 //! - `GET /screen/watch?id=`: igual, com a cópia pequena de um telão aberto (a
 //!   prévia da janela do operador). Só atende este computador.
+//! - `GET /screen/video?id=&token=`: o telão em H.264 para um celular pareado no modo tela
+//!   (`screen.rs`). Também pelo cabo USB.
 //! - `GET /` e o resto: a própria interface do Lumen, para TVs, celulares e
 //!   outros computadores abrirem uma tela no navegador.
 //! - `GET /app`: página para baixar o app Android (o QR do computador aponta
@@ -61,7 +63,9 @@ mod keep;
 mod quiz;
 pub mod phone;
 mod rtc;
+mod screen;
 mod usb;
+pub use screen::{Flow, ScreenFn, ScreenFrame, ScreenLink, ScreenVideo};
 pub use usb::PHONE_PORT as USB_PHONE_PORT;
 
 pub const DEFAULT_PORT: u16 = 7070;
@@ -351,6 +355,8 @@ pub struct Config {
     pub on_event: Option<EventFn>,
     /// Sem ele, o celular manda a câmera em JPEG.
     pub decoder: Option<DecoderFn>,
+    /// Sem ele, o celular no modo tela abre a página, como as TVs.
+    pub screen_video: Option<ScreenFn>,
     /// Pasta com o APK do app (veja [`android_release`]).
     pub android: Option<PathBuf>,
     /// O programa `adb`, para a câmera pelo cabo USB. Sem ele, não há cabo.
@@ -359,7 +365,7 @@ pub struct Config {
 
 impl Config {
     pub fn new(name: &str, port: u16) -> Self {
-        Self { name: name.into(), port, bind: std::net::Ipv4Addr::UNSPECIFIED.into(), announce: false, media_dir: None, assets: None, on_upload: None, on_presentation: None, on_outputs: None, on_event: None, decoder: None, android: None, adb: None }
+        Self { name: name.into(), port, bind: std::net::Ipv4Addr::UNSPECIFIED.into(), announce: false, media_dir: None, assets: None, on_upload: None, on_presentation: None, on_outputs: None, on_event: None, decoder: None, screen_video: None, android: None, adb: None }
     }
 }
 
@@ -401,6 +407,11 @@ impl ServerHandle {
     /// Telas pela rede conectadas agora: id → quantos aparelhos.
     pub fn connected(&self) -> HashMap<String, usize> {
         self.screens.lock().map(|m| m.clone()).unwrap_or_default()
+    }
+
+    /// As telas de celular em vídeo agora: por onde vão e a altura da imagem.
+    pub fn screen_links(&self) -> HashMap<String, ScreenLink> {
+        self.hub.screen_links.lock().map(|m| m.clone()).unwrap_or_default()
     }
 
     /// Câmera deste computador (webcam, placa de captura): aparece junto com
@@ -509,6 +520,9 @@ struct AppState {
     on_outputs: Option<OutputsFn>,
     on_event: Option<EventFn>,
     decoder: Option<DecoderFn>,
+    screen_video: Option<ScreenFn>,
+    /// Por onde vai o vídeo de cada tela de celular.
+    screen_links: Arc<Mutex<HashMap<String, ScreenLink>>>,
     cameras: Cameras,
     /// Cópias dos telões abertos (JPEG), pelo id da saída.
     mirrors: Arc<Mutex<HashMap<String, watch::Receiver<Bytes>>>>,
@@ -651,6 +665,8 @@ impl AppState {
                     monitor: None,
                     auto_open: false,
                     network: true,
+                    // Igual ao telão: com as cenas, se ele as segue.
+                    scenes: p.role == stage::OutputRole::Presentation && list.iter().any(|o| o.id == "main" && o.scenes),
                     ..Default::default()
                 });
             }
@@ -959,6 +975,7 @@ fn router(st: AppState) -> Router {
         .route("/camera/publish", get(camera_publish))
         .route("/camera/watch", get(camera_watch))
         .route("/screen/watch", get(screen_watch))
+        .route("/screen/video", get(screen::by_wifi))
         .route("/phone/{id}", get(keep::serve))
         .merge(quiz::routes())
         .route("/app", get(app_page))
@@ -1008,6 +1025,8 @@ pub async fn start(engine: Arc<Engine>, cfg: Config) -> anyhow::Result<ServerHan
         on_outputs: cfg.on_outputs,
         on_event: cfg.on_event,
         decoder: cfg.decoder,
+        screen_video: cfg.screen_video,
+        screen_links: Arc::default(),
         cameras: Arc::default(),
         mirrors: Arc::default(),
         android: cfg.android,

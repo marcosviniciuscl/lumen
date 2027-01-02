@@ -79,8 +79,51 @@ internal class SrtLink(
         }
     }
 
-    private companion object {
+    internal companion object {
         const val PAYLOAD = 1316
         const val LATENCY_MS = 120
+    }
+}
+
+/** O caminho contrário: recebe o telão por SRT, no modo tela. Os avisos chegam na linha dele. */
+internal class SrtScreen(
+    host: String, port: Int, key: String,
+    private val onUp: (SrtScreen) -> Unit, private val onFrame: (SrtScreen, ByteArray) -> Unit, private val onDown: (SrtScreen) -> Unit,
+) {
+    private val socket = SrtSocket()
+    @Volatile private var closed = false
+    @Volatile var wasUp = false
+        private set
+
+    init {
+        kotlin.concurrent.thread(name = "lumen-tela-srt") {
+            runCatching {
+                socket.setSockFlag(SockOpt.TRANSTYPE, Transtype.LIVE)
+                socket.setSockFlag(SockOpt.PASSPHRASE, key)
+                socket.setSockFlag(SockOpt.PAYLOADSIZE, SrtLink.PAYLOAD)
+                socket.setSockFlag(SockOpt.LATENCY, SrtLink.LATENCY_MS)
+                socket.setSockFlag(SockOpt.CONNTIMEO, 3000)
+                // O ffmpeg do computador leva um instante para abrir a porta.
+                Thread.sleep(300)
+                socket.connect(host, port)
+                wasUp = true
+                onUp(this)
+                val split = ScreenSplitter()
+                val buf = ByteArray(SrtLink.PAYLOAD)
+                while (!closed) {
+                    val n = socket.recv(buf, 0, buf.size)
+                    if (n <= 0) break
+                    split.add(buf, n).forEach { onFrame(this, it) }
+                }
+            }
+            runCatching { socket.close() }
+            if (!closed) onDown(this)
+        }
+    }
+
+    fun close() {
+        closed = true
+        // Destrava quem espera a rede; fechar pode demorar, e quem chama está na linha da tela.
+        kotlin.concurrent.thread { runCatching { socket.close() } }
     }
 }

@@ -4,6 +4,19 @@ O Windows tem a sua lista do que falta conferir: [WINDOWS.md](WINDOWS.md).
 
 Leia antes o `AGENTS.md` (regras, estrutura, comandos).
 
+## Celular como tela em vídeo (02/01/2027)
+
+App 0.9.23: a Apresentação do modo tela recebe o telão em H.264 (cabo USB, SRT, WebRTC ou direto), no
+lugar da página web. Qualidade Auto, 720p ou 1080p em Telas e saídas. Saíram do Mais o Culto e a
+contagem regressiva (pedido do usuário). Testado só no computador, sem um celular de verdade.
+
+Falta conferir no Moto E32: se o vídeo abre e quanto atrasa; puxar e ligar o cabo; SRT e WebRTC;
+Auto com Wi-Fi fraco; tela parada por muito tempo; cena com vídeo e câmera; o peso no computador com
+o telão aberto.
+
+Ideias deixadas de fora: som no celular; retornos do pregador e do técnico em vídeo; monitor virtual
+do sistema (teria de servir em vários Linux e no Windows).
+
 ## Câmera do celular: cabo USB e o que vem depois (02/01/2027)
 
 Pedido do usuário, nesta ordem: 1) cabo USB (feito, app 0.9.19); 2) qualidade **Auto** (padrão, muda

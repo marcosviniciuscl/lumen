@@ -21,7 +21,6 @@ import androidx.compose.foundation.shape.RoundedCornerShape
 import androidx.compose.foundation.text.KeyboardOptions
 import androidx.compose.foundation.verticalScroll
 import androidx.compose.material.icons.Icons
-import androidx.compose.material.icons.automirrored.filled.List
 import androidx.compose.material.icons.filled.LinkOff
 import androidx.compose.material.icons.outlined.Analytics
 import androidx.compose.material.icons.outlined.DesktopWindows
@@ -60,7 +59,7 @@ import kotlinx.coroutines.launch
 /** Aba "Mais" (prancha 11e). Músico e pregador veem só o que a função deles usa. */
 @Composable
 fun MoreTab(
-    client: LumenClient, s: LiveState, access: Access, onUse: (Mode) -> Unit, onDisconnect: () -> Unit, onService: () -> Unit,
+    client: LumenClient, s: LiveState, access: Access, onUse: (Mode) -> Unit, onDisconnect: () -> Unit,
 ) {
     var page by rememberSaveable { mutableStateOf("") }
     val role by client.role.collectAsStateWithLifecycle()
@@ -76,8 +75,7 @@ fun MoreTab(
         Column(Modifier.padding(16.dp, 0.dp, 16.dp, 24.dp), verticalArrangement = Arrangement.spacedBy(12.dp)) {
             if (full) {
                 PreachTimer(client, s)
-                MenuRow(Icons.AutoMirrored.Filled.List, C.warn, "Culto", "A ordem do culto e o que foi projetado") { onService() }
-                Interactives(client, s)
+                if (s.interactive.quiz != null || s.interactive.raffle != null) Interactives(client, s)
                 MenuRow(Icons.Outlined.DesktopWindows, C.ok, "Telas", "Usar este celular como tela") { page = "screen" }
                 MenuRow(
                     Icons.Outlined.Mic, C.live, "Mensagem ao pregador",
@@ -340,7 +338,7 @@ private fun Toggle(label: String, on: Boolean, onChange: (Boolean) -> Unit) {
     }
 }
 
-/** Contagem, quiz e sorteio (montados no computador, em Interativos). */
+/** O quiz e o sorteio em andamento (começam no computador, em Interativos, como a contagem). */
 @Composable
 private fun Interactives(client: LumenClient, s: LiveState) {
     val it = s.interactive
@@ -351,14 +349,6 @@ private fun Interactives(client: LumenClient, s: LiveState) {
         Row(verticalAlignment = Alignment.CenterVertically) {
             SectionLabel("Interativos", modifier = Modifier.weight(1f))
             if (it.showing != null) TextButton(onClick = { client.send(cmd("interactive_show", "what" to null)) }) { Text("Tirar do telão", color = C.live) }
-        }
-        Text("Contagem regressiva", fontWeight = FontWeight.Bold, fontSize = 16.sp)
-        Row(horizontalArrangement = Arrangement.spacedBy(8.dp)) {
-            listOf(5, 10, 15, 30).forEach { m ->
-                Pill("$m min", on = false, modifier = Modifier.weight(1f)) {
-                    client.send(cmd("countdown_start", "seconds" to m * 60, "title" to (it.countdown?.title?.ifBlank { null } ?: "O culto começa em")))
-                }
-            }
         }
         it.quiz?.let { q ->
             Text("Quiz: ${q.def.title} · pergunta ${q.index + 1} de ${q.def.questions.size} · ${q.names.size} celulares", fontWeight = FontWeight.Bold, fontSize = 16.sp)
@@ -374,6 +364,5 @@ private fun Interactives(client: LumenClient, s: LiveState) {
                 client.send(cmd("raffle_pick"))
             }
         }
-        if (it.quiz == null && it.raffle == null) Text("Quiz e sorteio: monte no computador, em Interativos.", color = C.mu, fontSize = 13.sp)
     }
 }

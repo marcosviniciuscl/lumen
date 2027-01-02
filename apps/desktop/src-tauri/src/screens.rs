@@ -186,6 +186,8 @@ pub struct NetworkInfo {
     base_url: Option<String>,
     /// Telas pela rede conectadas agora: id → quantos aparelhos.
     connected: std::collections::HashMap<String, usize>,
+    /// Celulares recebendo o telão em vídeo: por onde e em que tamanho.
+    links: std::collections::HashMap<String, lumen_server::ScreenLink>,
     /// QR code (SVG) de cada tela pela rede, para abrir pelo celular.
     qr: std::collections::HashMap<String, String>,
 }
@@ -200,9 +202,9 @@ pub fn server_port(st: State<AppState>) -> Option<u16> {
 /// Endereços e situação das telas pela rede.
 #[tauri::command]
 pub fn network_info(st: State<AppState>) -> NetworkInfo {
-    let (port, connected) = match st.server.lock().ok().as_deref().and_then(|s| s.as_ref()).filter(|h| !h.addr.ip().is_loopback()) {
-        Some(h) => (Some(h.addr.port()), h.connected()),
-        None => (None, Default::default()),
+    let (port, connected, links) = match st.server.lock().ok().as_deref().and_then(|s| s.as_ref()).filter(|h| !h.addr.ip().is_loopback()) {
+        Some(h) => (Some(h.addr.port()), h.connected(), h.screen_links()),
+        None => Default::default(),
     };
     let base_url = port.and_then(|p| crate::local_ip().map(|ip| format!("http://{ip}:{p}")));
     let mut qr = std::collections::HashMap::new();
@@ -213,7 +215,7 @@ pub fn network_info(st: State<AppState>) -> NetworkInfo {
             }
         }
     }
-    NetworkInfo { running: port.is_some(), base_url, connected, qr }
+    NetworkInfo { running: port.is_some(), base_url, connected, links, qr }
 }
 
 pub fn qr_svg(text: &str) -> Option<String> {

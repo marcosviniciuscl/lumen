@@ -43,6 +43,7 @@ funciona no Linux? Anote aqui no mesmo commit.**
   e ele voltar ao normal ao fechar o Lumen. Visualizar só no técnico.
 - Telão no projetor, vídeo, o mouse barrado e o projetor que some e volta.
 - Webcam (DirectShow) e a vigia que a religa; a câmera do celular em H.264.
+- O celular como tela em vídeo: NVENC ou x264, pelo Wi-Fi (o cabo depende do `adb`, abaixo).
 - Captura de tela e de janela (GDI), o navegador, converter vídeo e o link público do quiz.
 - Não apagar a tela nem dormir, bateria, abrir ao ligar, bandeja, MIDI e relatório de erro.
 - App Android e iPhone achando o computador: o firewall pergunta na primeira vez.

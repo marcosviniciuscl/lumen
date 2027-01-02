@@ -1,5 +1,5 @@
-//! Câmera do celular pelo cabo USB (pedido do usuário, sem ancoragem). O `adb reverse` faz a porta
-//! [`PHONE_PORT`] do celular cair numa porta deste computador que **só** recebe a câmera: o resto do
+//! Câmera do celular e o celular como tela pelo cabo USB (pedido do usuário, sem ancoragem). O `adb reverse` faz a porta
+//! [`PHONE_PORT`] do celular cair numa porta deste computador que **só** serve os dois: o resto do
 //! servidor confia em quem chega por `127.0.0.1`, e o celular chega assim pelo cabo.
 //!
 //! O celular precisa ter a "Depuração USB" ligada e ter aceitado este computador.
@@ -12,7 +12,7 @@ use std::time::Duration;
 use axum::routing::get;
 use axum::Router;
 
-use crate::{camera_publish, info, AppState};
+use crate::{camera_publish, info, screen, AppState};
 
 /// Porta que o app procura no próprio celular (`UsbLink` no Android).
 pub const PHONE_PORT: u16 = 47811;
@@ -20,7 +20,7 @@ pub const PHONE_PORT: u16 = 47811;
 pub(crate) async fn start(st: AppState, adb: OsString) -> std::io::Result<(SocketAddr, [tokio::task::JoinHandle<()>; 2])> {
     let listener = tokio::net::TcpListener::bind((std::net::Ipv4Addr::LOCALHOST, 0)).await?;
     let addr = listener.local_addr()?;
-    let app = Router::new().route("/info", get(info)).route("/camera/publish", get(camera_publish)).with_state(st);
+    let app = Router::new().route("/info", get(info)).route("/camera/publish", get(camera_publish)).route("/screen/video", get(screen::by_cable)).with_state(st);
     let serve = tokio::spawn(async move {
         if let Err(e) = axum::serve(listener, app).await {
             tracing::error!("porta do cabo USB parou: {e}");
@@ -87,7 +87,7 @@ mod tests {
         assert_eq!(ready("List of devices attached\nABC\tdevice\nXYZ\tunauthorized\nQ\toffline\n\n"), ["ABC"]);
     }
 
-    /// Com um `adb` de mentira: liga o cabo, e a porta dele só serve a câmera.
+    /// Com um `adb` de mentira: liga o cabo, e a porta dele só serve a câmera e a tela.
     #[cfg(unix)]
     #[tokio::test(flavor = "multi_thread")]
     async fn cable_reaches_only_the_camera() {
@@ -117,6 +117,8 @@ mod tests {
             got.split_whitespace().nth(1).unwrap().to_string()
         };
         assert_eq!(status("/info").await, "200");
+        // Sem ser um WebSocket é recusado, mas existe.
+        assert_ne!(status("/screen/video?id=x").await, "404");
         for closed in ["/ws", "/screen/watch?id=main", "/phone/abc", "/upload", "/", "/media/a.mp4"] {
             assert_eq!(status(closed).await, "404", "{closed}");
         }

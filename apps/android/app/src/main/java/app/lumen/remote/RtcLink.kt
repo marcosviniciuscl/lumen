@@ -17,15 +17,17 @@ import org.webrtc.RtpTransceiver
 import org.webrtc.SdpObserver
 import org.webrtc.SessionDescription
 import org.webrtc.VideoFrame
+import org.webrtc.VideoSink
+import org.webrtc.VideoTrack
 
 /** A fábrica do WebRTC carrega o código nativo: uma só, no primeiro uso. */
-private object Rtc {
+internal object Rtc {
     private var factory: PeerConnectionFactory? = null
+    val egl: EglBase.Context by lazy { EglBase.create().eglBaseContext }
 
     @Synchronized
     fun factory(context: Context): PeerConnectionFactory = factory ?: run {
         PeerConnectionFactory.initialize(PeerConnectionFactory.InitializationOptions.builder(context).createInitializationOptions())
-        val egl = EglBase.create().eglBaseContext
         PeerConnectionFactory.builder()
             .setVideoEncoderFactory(DefaultVideoEncoderFactory(egl, true, true))
             .setVideoDecoderFactory(DefaultVideoDecoderFactory(egl))
@@ -62,22 +64,11 @@ internal class RtcLink(context: Context, maxBitrate: Int, fps: Int, private val 
     val givenUp get() = !connected && System.currentTimeMillis() - born > 8000
 
     private val pc: PeerConnection = checkNotNull(
-        factory.createPeerConnection(PeerConnection.RTCConfiguration(emptyList()), object : PeerConnection.Observer {
+        factory.createPeerConnection(PeerConnection.RTCConfiguration(emptyList()), object : Watcher() {
             override fun onConnectionChange(state: PeerConnection.PeerConnectionState) {
                 if (state == PeerConnection.PeerConnectionState.CONNECTED) connected = true
                 if (state == PeerConnection.PeerConnectionState.FAILED) onDown(this@RtcLink)
             }
-
-            override fun onSignalingChange(state: PeerConnection.SignalingState) {}
-            override fun onIceConnectionChange(state: PeerConnection.IceConnectionState) {}
-            override fun onIceConnectionReceivingChange(receiving: Boolean) {}
-            override fun onIceGatheringChange(state: PeerConnection.IceGatheringState) {}
-            override fun onIceCandidate(candidate: IceCandidate) {}
-            override fun onIceCandidatesRemoved(candidates: Array<out IceCandidate>) {}
-            override fun onAddStream(stream: MediaStream) {}
-            override fun onRemoveStream(stream: MediaStream) {}
-            override fun onDataChannel(channel: DataChannel) {}
-            override fun onRenegotiationNeeded() {}
         }),
     )
 
@@ -154,10 +145,82 @@ internal class RtcLink(context: Context, maxBitrate: Int, fps: Int, private val 
         Unit
     }
 
-    private open class Sdp : SdpObserver {
-        override fun onCreateSuccess(sdp: SessionDescription) {}
-        override fun onSetSuccess() {}
-        override fun onCreateFailure(error: String) {}
-        override fun onSetFailure(error: String) {}
+}
+
+private open class Sdp : SdpObserver {
+    override fun onCreateSuccess(sdp: SessionDescription) {}
+    override fun onSetSuccess() {}
+    override fun onCreateFailure(error: String) {}
+    override fun onSetFailure(error: String) {}
+}
+
+/** O caminho contrário: recebe o telão por WebRTC, no modo tela. O player é o do próprio WebRTC. */
+internal class RtcScreen(
+    context: Context, private val onOffer: (RtcScreen, String) -> Unit, private val onUp: (RtcScreen) -> Unit,
+    private val onSize: (RtcScreen, Int) -> Unit, private val onDown: (RtcScreen) -> Unit,
+) {
+    private val lock = Any()
+    private var closed = false
+    private var track: VideoTrack? = null
+    private var to: VideoSink? = null
+    private var height = 0
+    @Volatile var wasUp = false
+        private set
+    private val sink = VideoSink { frame ->
+        if (frame.rotatedHeight != height) {
+            height = frame.rotatedHeight
+            onSize(this, height)
+        }
+        to?.onFrame(frame)
     }
+
+    private val pc: PeerConnection = checkNotNull(
+        Rtc.factory(context).createPeerConnection(PeerConnection.RTCConfiguration(emptyList()), object : Watcher() {
+            override fun onConnectionChange(state: PeerConnection.PeerConnectionState) {
+                if (state == PeerConnection.PeerConnectionState.CONNECTED) { wasUp = true; onUp(this@RtcScreen) }
+                if (state == PeerConnection.PeerConnectionState.FAILED) onDown(this@RtcScreen)
+            }
+
+            override fun onTrack(transceiver: RtpTransceiver) {
+                track = (transceiver.receiver.track() as? VideoTrack)?.also { it.addSink(sink) }
+            }
+        }),
+    )
+
+    init {
+        pc.addTransceiver(MediaStreamTrack.MediaType.MEDIA_TYPE_VIDEO, RtpTransceiver.RtpTransceiverInit(RtpTransceiver.RtpTransceiverDirection.RECV_ONLY))
+        pc.createOffer(object : Sdp() {
+            override fun onCreateSuccess(sdp: SessionDescription) = pc.setLocalDescription(object : Sdp() {
+                override fun onSetSuccess() = onOffer(this@RtcScreen, sdp.description)
+            }, sdp)
+        }, MediaConstraints())
+    }
+
+    fun answer(sdp: String) = pc.setRemoteDescription(Sdp(), SessionDescription(SessionDescription.Type.ANSWER, sdp))
+
+    /** Onde desenhar. */
+    fun show(renderer: VideoSink?) { to = renderer }
+
+    fun close() = synchronized(lock) {
+        if (closed) return@synchronized
+        closed = true
+        to = null
+        // Fechar espera as linhas do WebRTC, que podem estar esperando quem chama.
+        kotlin.concurrent.thread { runCatching { pc.dispose() } }
+        Unit
+    }
+}
+
+/** Os avisos da ligação que não interessam. */
+private open class Watcher : PeerConnection.Observer {
+    override fun onSignalingChange(state: PeerConnection.SignalingState) {}
+    override fun onIceConnectionChange(state: PeerConnection.IceConnectionState) {}
+    override fun onIceConnectionReceivingChange(receiving: Boolean) {}
+    override fun onIceGatheringChange(state: PeerConnection.IceGatheringState) {}
+    override fun onIceCandidate(candidate: IceCandidate) {}
+    override fun onIceCandidatesRemoved(candidates: Array<out IceCandidate>) {}
+    override fun onAddStream(stream: MediaStream) {}
+    override fun onRemoveStream(stream: MediaStream) {}
+    override fun onDataChannel(channel: DataChannel) {}
+    override fun onRenegotiationNeeded() {}
 }
