@@ -1,6 +1,24 @@
 package app.lumen.remote
 
 import android.Manifest
+import kotlinx.serialization.json.putJsonArray
+import kotlinx.serialization.json.put
+import kotlinx.serialization.json.jsonPrimitive
+import kotlinx.serialization.json.intOrNull
+import kotlinx.serialization.json.floatOrNull
+import kotlinx.serialization.json.contentOrNull
+import kotlinx.serialization.json.buildJsonObject
+import kotlinx.serialization.json.booleanOrNull
+import kotlinx.serialization.json.addJsonObject
+import kotlinx.serialization.json.JsonObject
+import kotlinx.serialization.json.JsonArray
+import androidx.compose.runtime.rememberUpdatedState
+import androidx.camera.core.SurfaceOrientedMeteringPointFactory
+import androidx.camera.core.FocusMeteringAction
+import android.view.WindowManager
+import androidx.camera.camera2.interop.ExperimentalCamera2Interop
+import androidx.camera.camera2.interop.Camera2Interop
+import androidx.annotation.OptIn
 import android.app.Activity
 import android.content.pm.ActivityInfo
 import android.content.pm.PackageManager
@@ -49,6 +67,7 @@ import androidx.compose.runtime.DisposableEffect
 import androidx.compose.runtime.LaunchedEffect
 import androidx.compose.runtime.getValue
 import androidx.compose.runtime.mutableStateOf
+import androidx.compose.runtime.mutableIntStateOf
 import androidx.compose.runtime.remember
 import androidx.compose.runtime.saveable.rememberSaveable
 import androidx.compose.runtime.setValue
@@ -67,6 +86,13 @@ import androidx.lifecycle.compose.LocalLifecycleOwner
 import androidx.lifecycle.compose.collectAsStateWithLifecycle
 import kotlinx.coroutines.delay
 import java.util.concurrent.Executors
+
+@OptIn(ExperimentalCamera2Interop::class)
+@androidx.annotation.RequiresApi(28)
+private fun usePhysical(view: Preview.Builder, analysis: ImageAnalysis.Builder, id: String) {
+    Camera2Interop.Extender(view).setPhysicalCameraId(id)
+    Camera2Interop.Extender(analysis).setPhysicalCameraId(id)
+}
 
 /** Qualidade da transmissão: em H.264 (quadros/s e bits por segundo) e no jeito antigo, em JPEG. */
 enum class Quality(val label: String, val size: Size, val fps: Int, val bitrate: Int, val jpegFps: Int, val jpeg: Int) {
@@ -148,7 +174,12 @@ private fun CameraLive(client: LumenClient, locked: Boolean, onLeave: () -> Unit
     val ctx = LocalContext.current
     val owner = LocalLifecycleOwner.current
     val state by client.state.collectAsStateWithLifecycle()
-    var back by rememberSaveable { mutableStateOf(true) }
+    /** As câmeras que o aparelho libera, e a escolhida. */
+    var available by remember { mutableStateOf(listOf<Lens>()) }
+    var lensId by rememberSaveable { mutableStateOf("") }
+    var fpsLimit by rememberSaveable { mutableIntStateOf(0) }
+    var paused by rememberSaveable { mutableStateOf(false) }
+    var dark by rememberSaveable { mutableStateOf(false) }
     var quality by rememberSaveable { mutableStateOf(Quality.Auto) }
     val camId = remember { Saved.cameraId(ctx) }
     val stream = remember { CameraStream(ctx.applicationContext, client, camId, Build.MODEL ?: "Celular") }
@@ -160,6 +191,9 @@ private fun CameraLive(client: LumenClient, locked: Boolean, onLeave: () -> Unit
     /** A câmera aberta, para o flash, o zoom e a trava. */
     var camera by remember { mutableStateOf<androidx.camera.core.Camera?>(null) }
     val executor = remember { Executors.newSingleThreadExecutor() }
+    var analysisUse by remember { mutableStateOf<ImageAnalysis?>(null) }
+    // Outra câmera (ou outra qualidade) começa sem nada ligado.
+    val settings = remember(camera) { LensSettings(camera?.cameraInfo?.zoomState?.value?.zoomRatio ?: 1f) }
     // Girar o celular muda a orientação da imagem que sai.
     val orientation = LocalConfiguration.current.orientation
 
@@ -174,7 +208,7 @@ private fun CameraLive(client: LumenClient, locked: Boolean, onLeave: () -> Unit
         }
     }
 
-    DisposableEffect(back, quality, orientation) {
+    DisposableEffect(lensId, quality, orientation) {
         stream.quality = quality
         val future = ProcessCameraProvider.getInstance(ctx)
         var provider: ProcessCameraProvider? = null
@@ -185,21 +219,126 @@ private fun CameraLive(client: LumenClient, locked: Boolean, onLeave: () -> Unit
             val selector = ResolutionSelector.Builder()
                 .setResolutionStrategy(ResolutionStrategy(quality.size, ResolutionStrategy.FALLBACK_RULE_CLOSEST_LOWER_THEN_HIGHER))
                 .build()
-            val view = Preview.Builder().setTargetRotation(rotation).build().also { it.setSurfaceProvider(preview.surfaceProvider) }
-            val analysis = ImageAnalysis.Builder()
+            available = lenses(ctx, p)
+            val lens = available.firstOrNull { it.id == lensId } ?: available.firstOrNull()
+            val viewBuilder = Preview.Builder().setTargetRotation(rotation)
+            val analysisBuilder = ImageAnalysis.Builder()
                 .setResolutionSelector(selector)
                 .setTargetRotation(rotation)
                 .setBackpressureStrategy(ImageAnalysis.STRATEGY_KEEP_ONLY_LATEST)
                 .setOutputImageFormat(ImageAnalysis.OUTPUT_IMAGE_FORMAT_YUV_420_888)
-                .build()
-                .also { it.setAnalyzer(executor, stream) }
-            val cam = if (back) CameraSelector.DEFAULT_BACK_CAMERA else CameraSelector.DEFAULT_FRONT_CAMERA
+            if (lens?.physical != null && Build.VERSION.SDK_INT >= 28) {
+                usePhysical(viewBuilder, analysisBuilder, lens.physical)
+            }
+            val view = viewBuilder.build().also { it.setSurfaceProvider(preview.surfaceProvider) }
+            val analysis = analysisBuilder.build().also { it.setAnalyzer(executor, stream) }
             runCatching {
                 p.unbindAll()
-                camera = p.bindToLifecycle(owner, cam, view, analysis)
-            }.onFailure { client.reportError("Não consegui abrir a câmera: ${it.message}") }
+                camera = p.bindToLifecycle(owner, lens?.selector() ?: CameraSelector.DEFAULT_BACK_CAMERA, view, analysis)
+                analysisUse = analysis
+            }.onFailure {
+                client.reportError("Não consegui abrir a câmera: ${it.message}")
+                // Volta à principal.
+                if (lensId.isNotEmpty()) lensId = ""
+            }
         }, ContextCompat.getMainExecutor(ctx))
-        onDispose { camera = null; provider?.unbindAll() }
+        onDispose { camera = null; analysisUse = null; provider?.unbindAll() }
+    }
+
+    camera?.let { ApplyLens(it, settings) }
+    val lens = available.firstOrNull { it.id == lensId } ?: available.firstOrNull()
+    val nextLens = {
+        if (available.size > 1) lensId = available[(available.indexOf(lens) + 1) % available.size].id
+    }
+    stream.fpsLimit = fpsLimit
+    stream.paused = paused
+
+    /** Conta ao computador como está; ele mostra no painel do celular. */
+    fun report() {
+        val cam = camera
+        val zoom = cam?.zoomRange()
+        val exposure = cam?.cameraInfo?.exposureState
+        val health = phoneHealth(ctx)
+        stream.report(
+            buildJsonObject {
+                putJsonArray("lenses") {
+                    available.forEach { l -> addJsonObject { put("id", l.id); put("label", l.label) } }
+                }
+                put("lens", lens?.id ?: "")
+                put("zoom", settings.zoom)
+                put("zoom_min", zoom?.start ?: 1f)
+                put("zoom_max", zoom?.endInclusive ?: 1f)
+                put("has_torch", cam?.cameraInfo?.hasFlashUnit() == true)
+                put("torch", settings.torch)
+                put("focus_locked", settings.locked)
+                put("exposure", settings.exposure)
+                put("exposure_min", if (exposure?.isExposureCompensationSupported == true) exposure.exposureCompensationRange.lower else 0)
+                put("exposure_max", if (exposure?.isExposureCompensationSupported == true) exposure.exposureCompensationRange.upper else 0)
+                put("white", settings.white)
+                put("quality", quality.name.lowercase())
+                put("fps_limit", fpsLimit)
+                put("fps", fps)
+                put("kbps", stream.kbps)
+                put("weak", weak != CameraStream.Weak.No)
+                health.battery?.let { put("battery", it) }
+                put("charging", health.charging)
+                health.temp?.let { put("temp", it) }
+                health.signal?.let { put("signal", it) }
+                put("path", stream.path)
+                put("paused", paused)
+                put("dark", dark)
+            },
+        )
+    }
+
+    // De dois em dois segundos, e logo depois de cada ordem.
+    var tick by remember { mutableIntStateOf(0) }
+    val latestReport by rememberUpdatedState(::report)
+    LaunchedEffect(tick) {
+        delay(300)
+        while (true) {
+            latestReport()
+            delay(2000)
+        }
+    }
+
+    val obey by rememberUpdatedState { order: JsonObject ->
+        fun bool(k: String) = order[k]?.jsonPrimitive?.booleanOrNull
+        fun text(k: String) = order[k]?.jsonPrimitive?.contentOrNull
+        text("lens")?.let { id -> if (available.any { it.id == id }) lensId = id }
+        order["zoom"]?.jsonPrimitive?.floatOrNull?.let { settings.zoom = it }
+        bool("torch")?.let { settings.torch = it }
+        bool("focus_lock")?.let { settings.locked = it }
+        order["exposure"]?.jsonPrimitive?.intOrNull?.let { settings.exposure = it }
+        text("white")?.let { settings.white = it }
+        text("quality")?.let { name -> Quality.entries.firstOrNull { it.name.lowercase() == name }?.let { quality = it } }
+        order["fps_limit"]?.jsonPrimitive?.intOrNull?.let { fpsLimit = it.coerceIn(0, 60) }
+        bool("paused")?.let { paused = it }
+        bool("dark")?.let { dark = it }
+        (order["focus"] as? JsonArray)?.let { at ->
+            val x = at.getOrNull(0)?.jsonPrimitive?.floatOrNull
+            val y = at.getOrNull(1)?.jsonPrimitive?.floatOrNull
+            val cam = camera
+            val use = analysisUse
+            if (x != null && y != null && cam != null && use != null) {
+                val (sx, sy) = sensorPoint(x.coerceIn(0f, 1f), y.coerceIn(0f, 1f), stream.rotation)
+                settings.locked = false
+                val point = SurfaceOrientedMeteringPointFactory(1f, 1f, use).createPoint(sx, sy)
+                runCatching { cam.cameraControl.startFocusAndMetering(FocusMeteringAction.Builder(point).build()) }
+            }
+        }
+        tick++
+    }
+    LaunchedEffect(stream) { stream.orders.collect { obey(it) } }
+
+    // Tela preta e brilho no mínimo: a câmera continua filmando.
+    DisposableEffect(dark) {
+        val window = (ctx as? Activity)?.window
+        fun brightness(value: Float) {
+            window?.let { w -> w.attributes = w.attributes.apply { screenBrightness = value } }
+        }
+        if (dark) brightness(0.01f)
+        onDispose { if (dark) brightness(WindowManager.LayoutParams.BRIGHTNESS_OVERRIDE_NONE) }
     }
 
     val onAir = state?.cameraOnAir(camId) == true
@@ -253,12 +392,12 @@ private fun CameraLive(client: LumenClient, locked: Boolean, onLeave: () -> Unit
                     Text("Sair da câmera", color = Color.White, fontSize = 14.sp, fontWeight = FontWeight.SemiBold)
                 }
             }
-            IconButton(onClick = { back = !back }, Modifier.background(Color.Black.copy(alpha = 0.45f), CircleShape)) {
+            IconButton(onClick = nextLens, Modifier.background(Color.Black.copy(alpha = 0.45f), CircleShape)) {
                 Icon(Icons.Filled.Cameraswitch, "Trocar câmera", tint = Color.White)
             }
         }
 
-        camera?.let { CameraControls(it, Modifier.align(Alignment.CenterEnd).safeDrawingPadding().padding(end = 12.dp)) }
+        camera?.let { CameraControls(it, settings, Modifier.align(Alignment.CenterEnd).safeDrawingPadding().padding(end = 12.dp)) }
 
         Column(
             Modifier.align(Alignment.BottomCenter).fillMaxWidth().safeDrawingPadding().padding(16.dp),
@@ -292,9 +431,12 @@ private fun CameraLive(client: LumenClient, locked: Boolean, onLeave: () -> Unit
                 }
             }
             Text(
-                problem ?: if (onAir) "Borda vermelha = sua câmera está no ar" else "O operador põe a câmera no telão pelo computador",
+                problem ?: if (paused) "Pausada pelo computador" else if (onAir) "Borda vermelha = sua câmera está no ar" else "O operador põe a câmera no telão pelo computador",
                 color = if (problem != null) C.warn else Color.White.copy(alpha = 0.75f), fontSize = 12.sp,
             )
+            if (paused) Button(onClick = { paused = false; tick++ }) { Text("Continuar filmando") }
         }
+        // Tela apagada pelo computador: um toque acende.
+        if (dark) Box(Modifier.fillMaxSize().background(Color.Black).clickable { dark = false; tick++ })
     }
 }

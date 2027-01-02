@@ -707,6 +707,42 @@ export async function onSuggestions(cb: (list: Suggestion[]) => void) {
   return inTauri ? await listen<Suggestion[]>("suggestions", (e) => cb(e.payload)) : () => {};
 }
 
+/** Câmera do celular controlada daqui (crates/lumen-server/src/phone.rs). */
+export type PhoneStatus = {
+  lenses: { id: string; label: string }[];
+  lens: string;
+  zoom: number;
+  zoom_min: number;
+  zoom_max: number;
+  has_torch: boolean;
+  torch: boolean;
+  focus_locked: boolean;
+  exposure: number;
+  exposure_min: number;
+  exposure_max: number;
+  white: string;
+  quality: string;
+  fps_limit: number;
+  fps: number;
+  kbps: number;
+  weak: boolean;
+  battery: number | null;
+  charging: boolean;
+  temp: number | null;
+  signal: number | null;
+  path: "cable" | "srt" | "webrtc" | "direct" | "";
+  paused: boolean;
+  dark: boolean;
+};
+export type Phone = { id: string; name: string; status: PhoneStatus | null };
+export type PhoneControl = Partial<
+  Pick<PhoneStatus, "lens" | "zoom" | "torch" | "exposure" | "white" | "quality" | "fps_limit" | "paused" | "dark">
+  & { focus_lock: boolean; focus: [number, number] }
+>;
+export const phoneList = () => (inTauri ? invoke<Phone[]>("phone_list") : Promise.resolve([]));
+export const phoneControl = (id: string, order: PhoneControl) =>
+  inTauri ? invoke<void>("phone_control", { id, order }) : Promise.resolve();
+
 export async function onNotice(cb: (n: Notice, toast: boolean) => void) {
   if (inTauri) await listen<{ notice: Notice; toast: boolean }>("notice", (e) => cb(e.payload.notice, e.payload.toast));
 }

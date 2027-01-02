@@ -184,6 +184,9 @@ navegador, sem instalar nada:
   app continua pelo Wi-Fi.
 - **Na tela da câmera:** à direita ficam o **flash** (aceso enquanto transmite), o **zoom** e o
   **cadeado**, que trava foco, brilho e cor no que está no meio da imagem, para ela não "piscar".
+- **Controle do celular:** em Cenas, **Controlar** ao lado da câmera do celular: escolher a lente,
+  zoom, brilho, cor do branco, flash, foco (clique na imagem), qualidade, quadros por segundo, apagar
+  a tela dele e pausar; mostra bateria, temperatura, sinal e velocidade. Vale no Wi-Fi e no cabo.
 - **Sugestões automáticas:** uma faixa no alto da janela avisa quando o telão engasga, a webcam
   trava várias vezes ou o disco está acabando, com um botão para a tela que resolve. O Lumen só
   sugere; "Agora não" esconde até o problema passar.

@@ -2,6 +2,7 @@
 //! compressão ao telão (`raw.rs`). Antes o celular mandava uma foto JPEG por quadro, feita pelo
 //! processador dele, e a imagem travava.
 
+use lumen_server::phone::{Phone, PhoneControl};
 use std::io::{Read, Write};
 use std::process::{Child, Command, Stdio};
 use std::sync::atomic::{AtomicBool, Ordering::Relaxed};
@@ -267,6 +268,19 @@ fn ivf_frame(len: usize, n: u64) -> [u8; 12] {
 /// O quadro abre sozinho, sem os de antes (tem uma parte do tipo 5, IDR)?
 fn whole(frame: &[u8]) -> bool {
     frame.windows(4).any(|w| w[..3] == [0, 0, 1] && w[3] & 0x1F == 5)
+}
+
+/// Os celulares filmando agora e como cada um está.
+#[tauri::command]
+pub fn phone_list(st: tauri::State<crate::AppState>) -> Vec<Phone> {
+    st.server.lock().ok().and_then(|s| s.as_ref().map(|s| s.phones())).unwrap_or_default()
+}
+
+/// Muda algo na câmera de um celular.
+#[tauri::command]
+pub fn phone_control(st: tauri::State<crate::AppState>, id: String, order: PhoneControl) -> Result<(), String> {
+    let sent = st.server.lock().ok().and_then(|s| s.as_ref().map(|s| s.control_phone(&id, order))).unwrap_or(false);
+    sent.then_some(()).ok_or_else(|| "O celular não está conectado.".into())
 }
 
 #[cfg(test)]

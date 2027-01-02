@@ -53,6 +53,9 @@ internal class RtcLink(context: Context, maxBitrate: Int, fps: Int, private val 
     @Volatile var limited = false
         private set
     private var encoded = 0L
+    private var bytes = 0L
+    @Volatile var kbps = 0
+        private set
 
     /** Já esteve ligada, ou ainda está no prazo de ligar. */
     val wasConnected get() = connected
@@ -133,6 +136,9 @@ internal class RtcLink(context: Context, maxBitrate: Int, fps: Int, private val 
             val now = (out.members["framesEncoded"] as? Number)?.toLong() ?: 0L
             fps = (now - encoded).toInt().coerceIn(0, 60)
             encoded = now
+            val sent = (out.members["bytesSent"] as? Number)?.toLong() ?: 0L
+            kbps = ((sent - bytes).coerceAtLeast(0) * 8 / 1000).toInt()
+            bytes = sent
             limited = out.members["qualityLimitationReason"] == "bandwidth"
         }
     }

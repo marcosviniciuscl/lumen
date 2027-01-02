@@ -8,6 +8,7 @@
   import { browsers } from "../browsers.svelte";
   import { browserIdOf, shortUrl, sourceKind, SOURCE_DETAIL, type SourceKind } from "../sources";
   import BrowserControl from "./BrowserControl.svelte";
+  import PhoneControl from "./PhoneControl.svelte";
   import AddSource, { ADD_KINDS, type AddKind } from "./AddSource.svelte";
   import SceneMixer from "./SceneMixer.svelte";
   import SoundBar from "./SoundBar.svelte";
@@ -184,10 +185,15 @@
   }
   // Opções do "⋯" e do botão direito na fonte (celular se desliga no próprio celular).
   const canTurnOff = (id: string) => !inNet && sourceKind(id) !== "phone";
+  /** Celular com o controle aberto. */
+  let phoneOpen = $state<{ id: string; name: string } | null>(null);
+  const isPhone = (id: string) => !inNet && sourceKind(id) === "phone";
   const sourceOptions = (id: string): MenuEntry[] => [
+    isPhone(id) && { label: "Controlar o celular", icon: "settings", run: () => openPhone(id) },
     !!browserIdOf(id) && canTurnOff(id) && { label: "Mexer na página", icon: "globe", run: () => (pageOpen = browserIdOf(id)) },
     canTurnOff(id) && { label: "Desligar (não volta sozinha)", icon: "x", run: () => turnOff(id) },
   ];
+  const openPhone = (id: string) => (phoneOpen = { id, name: s?.cameras.find((c) => c.id === id)?.name ?? "Celular" });
   const canRetry = (w: WaitingSource) => !w.device.startsWith("janela:") && !w.device.startsWith("tela:") && w.note !== "desconectada";
   const waitingOptions = (w: WaitingSource): MenuEntry[] => [
     canRetry(w) && { label: "Tentar de novo", icon: "restart", run: () => retry(w) },
@@ -406,6 +412,9 @@
               {#if browserIdOf(c.id) && canTurnOff(c.id)}
                 <button class="sm" onclick={() => (pageOpen = browserIdOf(c.id))}>Mexer na página</button>
               {/if}
+              {#if isPhone(c.id)}
+                <button class="sm" onclick={() => openPhone(c.id)}>Controlar</button>
+              {/if}
               {#if canTurnOff(c.id)}
                 <button class="sm ghost more" aria-label={`Opções: ${c.name}`} title="Opções" onclick={(e) => openMenuAt(e, sourceOptions(c.id))}>⋯</button>
               {/if}
@@ -455,6 +464,10 @@
     <p class="muted">Nenhum telão de apresentação. Crie um em Telas e saídas.</p>
   {/if}
 </div>
+{/if}
+
+{#if phoneOpen}
+  <PhoneControl id={phoneOpen.id} name={phoneOpen.name} onclose={() => (phoneOpen = null)} />
 {/if}
 
 {#if adding}

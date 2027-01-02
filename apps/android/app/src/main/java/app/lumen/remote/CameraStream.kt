@@ -16,6 +16,10 @@ import kotlinx.coroutines.cancel
 import kotlinx.coroutines.delay
 import kotlinx.coroutines.flow.MutableStateFlow
 import kotlinx.coroutines.flow.StateFlow
+import java.util.concurrent.atomic.AtomicLong
+import kotlinx.coroutines.flow.asSharedFlow
+import kotlinx.coroutines.flow.SharedFlow
+import kotlinx.coroutines.flow.MutableSharedFlow
 import kotlinx.coroutines.flow.asStateFlow
 import kotlinx.coroutines.launch
 import kotlinx.serialization.json.booleanOrNull
@@ -65,6 +69,19 @@ class CameraStream(
     @Volatile private var ws: WebSocket? = null
     @Volatile private var closed = false
     @Volatile var quality = Quality.Auto
+    /** Limite de quadros por segundo pedido pelo computador (0 = o da qualidade). */
+    @Volatile var fpsLimit = 0
+    /** O computador mandou parar de filmar por enquanto. */
+    @Volatile var paused = false
+    /** Quanto a imagem precisa girar para ficar em pé. */
+    @Volatile var rotation = 0
+        private set
+    private val _orders = MutableSharedFlow<JsonObject>(extraBufferCapacity = 64)
+    /** O que o computador pede: zoom, outra lente, flash… */
+    val orders: SharedFlow<JsonObject> = _orders.asSharedFlow()
+    private val bytes = AtomicLong()
+    @Volatile var kbps = 0
+        private set
     private val auto = AutoRate()
     private var skipped = 0
     private var weakSeconds = 0
@@ -72,7 +89,8 @@ class CameraStream(
     /** A rede não está dando conta (para a tela sugerir o que fazer). */
     val weak: StateFlow<Weak> = _weak.asStateFlow()
     private val bitrate get() = if (quality == Quality.Auto) auto.bitrate else quality.bitrate
-    private val rate get() = if (quality == Quality.Auto) auto.fps else quality.fps
+    private val rate get() = capped(if (quality == Quality.Auto) auto.fps else quality.fps)
+    private fun capped(fps: Int) = if (fpsLimit > 0) minOf(fps, fpsLimit) else fps
     /** O computador abre H.264 (ele diz ao conectar). */
     @Volatile private var h264 = false
     /** O chip deste celular não conseguiu: fica no JPEG. */
@@ -142,6 +160,7 @@ class CameraStream(
                 val m = runCatching { LumenJson.parseToJsonElement(text).jsonObject }.getOrNull() ?: return
                 m["srt"]?.jsonPrimitive?.booleanOrNull?.let { srtThere = it }
                 m["webrtc"]?.jsonPrimitive?.booleanOrNull?.let { rtcThere = it }
+                (m["control"] as? JsonObject)?.let { if (webSocket === ws) _orders.tryEmit(it) }
                 if ("h264" in m) {
                     // O computador trocou a escolha: começa de novo pelo caminho dele.
                     noSrt = false
@@ -192,6 +211,19 @@ class CameraStream(
         asked = false
     }
 
+    /** Conta ao computador como o celular está. */
+    fun report(status: JsonObject) {
+        ws?.send(buildJsonObject { put("status", status) }.toString())
+    }
+
+    /** Por onde a imagem está indo. */
+    val path get() = when {
+        _cable.value -> "cable"
+        rtc != null -> "webrtc"
+        srt != null -> "srt"
+        else -> "direct"
+    }
+
     private fun dropRtc() {
         rtc?.close()
         rtc = null
@@ -217,7 +249,7 @@ class CameraStream(
             rtcShape = shape
             val host = runCatching { InetAddress.getByName(client.computer.address).hostAddress }.getOrNull() ?: client.computer.address
             link = runCatching {
-                RtcLink(context, max, quality.fps, onOffer = { sdp ->
+                RtcLink(context, max, capped(quality.fps), onOffer = { sdp ->
                     val offer = buildJsonObject {
                         putJsonObject("webrtc") {
                             put("offer", sdp)
@@ -242,7 +274,7 @@ class CameraStream(
             }
             rtc = link
         }
-        link.limit(max, quality.fps)
+        link.limit(max, capped(quality.fps))
         link.send(img)
     }
 
@@ -282,6 +314,12 @@ class CameraStream(
             val now = System.currentTimeMillis()
             synchronized(lock) {
                 if (closed) return
+                rotation = img.imageInfo.rotationDegrees
+                if (paused) {
+                    // Volta com um quadro inteiro.
+                    restart = true
+                    return@synchronized
+                }
                 val chip = h264 && !noChip
                 if (rtcThere && !noRtc && !_cable.value) {
                     rtcFrame(socket, img)
@@ -292,7 +330,7 @@ class CameraStream(
                     dropRtc()
                     restart = true
                 }
-                val step = 1000L / (if (chip) rate else quality.jpegFps)
+                val step = 1000L / (if (chip) rate else capped(quality.jpegFps))
                 // Folga de 5 ms: a câmera não entrega os quadros em intervalos exatos.
                 if (now < due - 5) return
                 // Rede não deu conta dos quadros anteriores: pula este, antes de comprimir.
@@ -318,6 +356,8 @@ class CameraStream(
         val link = rtc
         link?.measure()
         val done = link?.fps ?: sent.getAndSet(0)
+        val out = bytes.getAndSet(0)
+        kbps = link?.kbps ?: (out * 8 / maxOf(now - windowStart, 1)).toInt()
         val lost = synchronized(lock) { skipped.also { skipped = 0 } }
         _fps.value = done
         windowStart = now
@@ -359,8 +399,8 @@ class CameraStream(
                 encoder = CameraEncoder(w, h, turn, bitrate, rate) { frame ->
                     val link = srt
                     // A marca de "quadro novo" faz o computador soltar o quadro na hora.
-                    if (link != null) link.send(frame + NEXT_FRAME) { sent.incrementAndGet() }
-                    else if (socket.send(frame.toByteString())) sent.incrementAndGet()
+                    if (link != null) link.send(frame + NEXT_FRAME) { sent.incrementAndGet(); bytes.addAndGet(frame.size.toLong()) }
+                    else if (socket.send(frame.toByteString())) { sent.incrementAndGet(); bytes.addAndGet(frame.size.toLong()) }
                 }
             }
             encoder?.encode(img)
@@ -388,6 +428,10 @@ class CameraStream(
         out.reset()
         bmp.compress(Bitmap.CompressFormat.JPEG, quality.jpeg, out)
         bmp.recycle()
-        if (socket.send(out.toByteArray().toByteString())) sent.incrementAndGet()
+        val photo = out.toByteArray()
+        if (socket.send(photo.toByteString())) {
+            sent.incrementAndGet()
+            bytes.addAndGet(photo.size.toLong())
+        }
     }
 }

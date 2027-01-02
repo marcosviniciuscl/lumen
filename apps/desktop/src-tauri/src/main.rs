@@ -978,6 +978,8 @@ fn main() {
             notices::notices_clear,
             notices::notice_add,
             suggest::suggestions_list,
+            phone_cam::phone_list,
+            phone_cam::phone_control,
             suggest::suggestion_dismiss,
             launcher_link::launcher_info,
             launcher_link::launcher_install,

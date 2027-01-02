@@ -4,6 +4,7 @@
 use std::sync::Mutex;
 use std::time::Duration;
 
+use lumen_server::phone::PhoneStatus;
 use serde::Serialize;
 use tauri::{AppHandle, Emitter, Manager};
 
@@ -179,12 +180,54 @@ fn check_disk(app: &AppHandle) {
     }
 }
 
-/// Olha o disco de minuto em minuto.
+/// O que está ruim num celular: (assunto, título, o que fazer).
+fn phone_problems(name: &str, s: &PhoneStatus) -> Vec<(&'static str, String, String)> {
+    let mut out = vec![];
+    if let Some(b) = s.battery.filter(|b| *b <= 20 && !s.charging) {
+        out.push(("bateria", format!("“{name}” está com {b}% de bateria"), "Ligue o celular no carregador.".into()));
+    }
+    if s.temp.is_some_and(|t| t >= 43.0) {
+        out.push(("calor", format!("“{name}” está esquentando"), "Baixe a qualidade, apague a tela dele ou tire do sol.".into()));
+    }
+    if s.weak && !s.paused {
+        out.push(("rede", format!("A rede de “{name}” está fraca"), "Ligue o cabo USB, chegue perto do roteador ou baixe a qualidade.".into()));
+    }
+    out
+}
+
+fn phones(app: &AppHandle, shown: &mut Vec<String>) {
+    let list = match app.state::<crate::AppState>().server.lock() {
+        Ok(s) => s.as_ref().map(|s| s.phones()).unwrap_or_default(),
+        Err(_) => return,
+    };
+    let mut now = vec![];
+    for p in &list {
+        for (subject, title, body) in p.status.iter().flat_map(|s| phone_problems(&p.name, s)) {
+            let id = format!("celular:{}:{subject}", p.id);
+            now.push(id.clone());
+            set(app, Suggestion { id, title, body, action: "scenes", label: "Ver o celular" });
+        }
+    }
+    for old in shown.iter().filter(|o| !now.contains(o)) {
+        clear(app, old);
+    }
+    *shown = now;
+}
+
+/// Olha os celulares a cada 5 s e o disco de minuto em minuto.
 pub fn start(app: &AppHandle) {
     let app = app.clone();
-    let spawned = std::thread::Builder::new().name("sugestoes".into()).spawn(move || loop {
-        check_disk(&app);
-        std::thread::sleep(Duration::from_secs(60));
+    let spawned = std::thread::Builder::new().name("sugestoes".into()).spawn(move || {
+        let mut shown = vec![];
+        let mut turn = 0u32;
+        loop {
+            if turn.is_multiple_of(12) {
+                check_disk(&app);
+            }
+            phones(&app, &mut shown);
+            turn = turn.wrapping_add(1);
+            std::thread::sleep(Duration::from_secs(5));
+        }
     });
     if let Err(e) = spawned {
         tracing::warn!("sugestões: {e}");
@@ -223,6 +266,17 @@ mod tests {
         let mut p = Pace::default();
         p.window(600, 16.0, 60);
         assert_eq!(p.window(600, 16.0, 60), Some(true));
+    }
+
+    #[test]
+    fn phone_problems_follow_what_it_reports() {
+        let mut s = PhoneStatus { battery: Some(15), temp: Some(44.0), weak: true, ..Default::default() };
+        let subjects = |s: &PhoneStatus| phone_problems("Moto", s).into_iter().map(|p| p.0).collect::<Vec<_>>();
+        assert_eq!(subjects(&s), ["bateria", "calor", "rede"]);
+        s.charging = true;
+        s.paused = true;
+        s.temp = Some(35.0);
+        assert!(subjects(&s).is_empty());
     }
 
     #[test]

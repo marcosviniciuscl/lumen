@@ -236,6 +236,10 @@ scripts/versao.sh       Muda a versão em todos os arquivos (`correcao`, `novida
   `lumen-server/src/rtc.rs` (str0m) junta os quadros (H.264, ou VP8 em IVF) e os entrega ao mesmo
   ffmpeg, com o tamanho fixado. Criptografia do sistema: OpenSSL no Linux, wincrypto no Windows
   (o `rust-crypto` do str0m arrastaria o aws-lc, compilado em C).
+- **Controle do celular:** pelo mesmo WebSocket da imagem, o app manda `{"status":…}` a cada 2 s e
+  o computador manda `{"control":…}` (`lumen-server/src/phone.rs`, comandos `phone_list` e
+  `phone_control`, painel `components/PhoneControl.svelte`, no app `CameraMode.kt` e `Lenses.kt`).
+  Só o operador no computador controla: não há rota de rede para isso.
 - **Sugestões** (`src-tauri/src/suggest.rs`, `components/Suggestions.svelte`): problema com ação,
   evento `suggestions`. Quem percebe chama `suggest::telao`/`webcam`; o disco é olhado de minuto em
   minuto. Só sugere, nunca muda nada sozinho. Próximas: "Verificar tudo", mídia, envio, computador e

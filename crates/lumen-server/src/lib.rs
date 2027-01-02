@@ -59,6 +59,7 @@ pub use tokio::sync::watch;
 
 mod keep;
 mod quiz;
+pub mod phone;
 mod rtc;
 mod usb;
 pub use usb::PHONE_PORT as USB_PHONE_PORT;
@@ -407,9 +408,27 @@ impl ServerHandle {
     pub fn add_camera(&self, id: &str, name: &str, frames: watch::Receiver<Bytes>) {
         let conn = CONN.fetch_add(1, std::sync::atomic::Ordering::Relaxed);
         if let Ok(mut m) = self.hub.cameras.lock() {
-            m.insert(id.into(), Feed { name: name.into(), frames, tx: None, conn });
+            m.insert(id.into(), Feed { name: name.into(), frames, tx: None, conn, status: None, control: None });
         }
         self.hub.cameras_changed();
+    }
+
+    /// Os celulares transmitindo agora, com o que cada um contou.
+    pub fn phones(&self) -> Vec<phone::Phone> {
+        let Ok(m) = self.hub.cameras.lock() else { return vec![] };
+        let mut list: Vec<phone::Phone> = m
+            .iter()
+            .filter(|(_, f)| f.control.is_some())
+            .map(|(id, f)| phone::Phone { id: id.clone(), name: f.name.clone(), status: f.status.clone() })
+            .collect();
+        list.sort_by(|a, b| a.name.cmp(&b.name).then(a.id.cmp(&b.id)));
+        list
+    }
+
+    /// Manda uma ordem ao celular `id`. `false`: ele não está conectado.
+    pub fn control_phone(&self, id: &str, order: phone::PhoneControl) -> bool {
+        let Ok(m) = self.hub.cameras.lock() else { return false };
+        m.get(id).and_then(|f| f.control.as_ref()).is_some_and(|c| c.send(order).is_ok())
     }
 
     /// Cópia de um telão aberto, para a prévia da janela do operador (`None` = fechou).
@@ -463,6 +482,9 @@ struct Feed {
     tx: Option<watch::Sender<Bytes>>,
     /// Conexão dona (o mesmo celular reconectando substitui a anterior).
     conn: u64,
+    /// Do celular: como ele está e por onde receber ordens.
+    status: Option<phone::PhoneStatus>,
+    control: Option<tokio::sync::mpsc::UnboundedSender<phone::PhoneControl>>,
 }
 
 type Cameras = Arc<Mutex<HashMap<String, Feed>>>;
@@ -1340,11 +1362,12 @@ static CONN: std::sync::atomic::AtomicU64 = std::sync::atomic::AtomicU64::new(1)
 
 async fn publish(mut socket: WebSocket, st: AppState, id: String, name: String, token: Option<String>) {
     let conn = CONN.fetch_add(1, std::sync::atomic::Ordering::Relaxed);
+    let (control, mut orders) = tokio::sync::mpsc::unbounded_channel::<phone::PhoneControl>();
     let frames = {
         let Ok(mut m) = st.cameras.lock() else { return };
         // Reaproveita o canal se o celular só reconectou: quem assiste continua.
         let frames = m.remove(&id).and_then(|f| f.tx).unwrap_or_else(|| watch::channel(Bytes::new()).0);
-        m.insert(id.clone(), Feed { name, frames: frames.subscribe(), tx: Some(frames.clone()), conn });
+        m.insert(id.clone(), Feed { name, frames: frames.subscribe(), tx: Some(frames.clone()), conn, status: None, control: Some(control) });
         frames
     };
     st.cameras_changed();
@@ -1368,6 +1391,10 @@ async fn publish(mut socket: WebSocket, st: AppState, id: String, name: String, 
     let mut check = tokio::time::interval(std::time::Duration::from_secs(5));
     loop {
         tokio::select! {
+            Some(order) = orders.recv() => {
+                let text = serde_json::json!({ "control": order }).to_string();
+                if socket.send(Message::Text(text.into())).await.is_err() { break; }
+            }
             got = async { match &mut webrtc { Some(l) => l.frames.recv().await, None => std::future::pending().await } } => {
                 let (Some((c, b)), Some(open)) = (got, &st.decoder) else {
                     webrtc = None;
@@ -1408,6 +1435,12 @@ async fn publish(mut socket: WebSocket, st: AppState, id: String, name: String, 
                         });
                         let reply = serde_json::json!({ "answer": answer }).to_string();
                         if socket.send(Message::Text(reply.into())).await.is_err() { break; }
+                        continue;
+                    }
+                    if let Ok(phone::Report { status }) = serde_json::from_str(&t) {
+                        if let Some(f) = st.cameras.lock().ok().as_mut().and_then(|m| m.get_mut(&id).filter(|f| f.conn == conn)) {
+                            f.status = Some(status.trimmed());
+                        }
                         continue;
                     }
                     let Some(f) = serde_json::from_str::<VideoFormat>(&t).ok().filter(VideoFormat::valid) else { continue };
