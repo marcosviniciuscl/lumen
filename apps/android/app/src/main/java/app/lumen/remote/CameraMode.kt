@@ -157,6 +157,8 @@ private fun CameraLive(client: LumenClient, locked: Boolean, onLeave: () -> Unit
     val cable by stream.cable.collectAsStateWithLifecycle()
     val weak by stream.weak.collectAsStateWithLifecycle()
     val preview = remember { PreviewView(ctx).apply { keepScreenOn = true } }
+    /** A câmera aberta, para o flash, o zoom e a trava. */
+    var camera by remember { mutableStateOf<androidx.camera.core.Camera?>(null) }
     val executor = remember { Executors.newSingleThreadExecutor() }
     // Girar o celular muda a orientação da imagem que sai.
     val orientation = LocalConfiguration.current.orientation
@@ -194,10 +196,10 @@ private fun CameraLive(client: LumenClient, locked: Boolean, onLeave: () -> Unit
             val cam = if (back) CameraSelector.DEFAULT_BACK_CAMERA else CameraSelector.DEFAULT_FRONT_CAMERA
             runCatching {
                 p.unbindAll()
-                p.bindToLifecycle(owner, cam, view, analysis)
+                camera = p.bindToLifecycle(owner, cam, view, analysis)
             }.onFailure { client.reportError("Não consegui abrir a câmera: ${it.message}") }
         }, ContextCompat.getMainExecutor(ctx))
-        onDispose { provider?.unbindAll() }
+        onDispose { camera = null; provider?.unbindAll() }
     }
 
     val onAir = state?.cameraOnAir(camId) == true
@@ -255,6 +257,8 @@ private fun CameraLive(client: LumenClient, locked: Boolean, onLeave: () -> Unit
                 Icon(Icons.Filled.Cameraswitch, "Trocar câmera", tint = Color.White)
             }
         }
+
+        camera?.let { CameraControls(it, Modifier.align(Alignment.CenterEnd).safeDrawingPadding().padding(end = 12.dp)) }
 
         Column(
             Modifier.align(Alignment.BottomCenter).fillMaxWidth().safeDrawingPadding().padding(16.dp),
