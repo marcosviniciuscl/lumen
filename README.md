@@ -195,10 +195,11 @@ navegador, sem instalar nada:
 - **Tela Cenas** (menu da esquerda): cada saída marcada **Usar cenas neste telão** tem *Prévia* e
   *No ar*. Clique numa cena = prévia; duplo clique = direto ao ar; **Corte** ou **Transição** (com
   duração) troca. Teclas 1–9 = prévia, Alt + número = ao ar. Arraste para reordenar.
-- **Som à vista:** cenas, fontes e som ficam lado a lado. Cada cena e cada fonte tem uma barra com o
-  estado (*Pronto*, *Fora do ar*, *Sem saída*, *Sem som*), mesmo em silêncio; barra cinza é som que
-  chega ao Lumen, mas não sai para o público. No painel **Som** ficam o volume e o mudo dos canais
-  em uso; as saídas continuam na tela Som.
+- **Som à vista:** cada cena tem uma barra de som, mesmo em silêncio, e um selo só quando há problema
+  (*fora do ar*, *sem saída*); barra cinza é som que chega ao Lumen, mas não sai para o público. À
+  direita, **Som** tem uma linha por canal em uso (estado, mudo e volume; as saídas continuam na tela
+  Som) e **Fontes** é uma lista curta: a vaga e o desligar ficam no **⋯**, e as câmeras
+  desconectadas, num aviso só.
 - **Modelos prontos:** Projeção, Pregador + projeção, Pregador, Câmera 2, Projeção + câmera no canto,
   Louvor e Logo. *Editar* abre o editor: camadas (câmera, projeção, legenda, nome do pregador, logo,
   fundo) arrastando no quadro 1920×1080, com guias, cantos arredondados, borda, sombra, espelhar,

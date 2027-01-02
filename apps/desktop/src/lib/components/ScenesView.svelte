@@ -5,11 +5,12 @@
   import { live } from "../live.svelte";
   import { api, inNet, type OutputConfig, type WaitingSource } from "../api";
   import { browsers } from "../browsers.svelte";
-  import { browserIdOf, shortUrl, sourceKind, SOURCE_DETAIL } from "../sources";
+  import { browserIdOf, shortUrl, sourceKind, SOURCE_DETAIL, type SourceKind } from "../sources";
   import BrowserControl from "./BrowserControl.svelte";
   import AddSource, { ADD_KINDS, type AddKind } from "./AddSource.svelte";
   import SceneMixer from "./SceneMixer.svelte";
   import SoundBar from "./SoundBar.svelte";
+  import Meter from "./Meter.svelte";
   import { mediaChannel, sourceSound, type SourceLevel } from "../channels.svelte";
   import { sound } from "../sound.svelte";
   import SourceSound from "./SourceSound.svelte";
@@ -17,7 +18,7 @@
   import { screens } from "../screens.svelte";
   import { busOf, cameraOf, layer, slotLabel, usesCamera, type SceneDef } from "../scenes";
   import Icon from "./Icon.svelte";
-  import { openMenu, type MenuEntry } from "../context.svelte";
+  import { openMenu, openMenuAt, type MenuEntry } from "../context.svelte";
   import SceneRender from "./SceneRender.svelte";
   import ScreenCopy from "./ScreenCopy.svelte";
   import CameraFeed from "./CameraFeed.svelte";
@@ -59,14 +60,12 @@
 
   let tab = $state<"scenes" | "autos">("scenes");
 
-  // Barra do fade: acompanha o arrasto; vale ao soltar.
-  const FADE_MAX = 2000;
-  let dragMs = $state<number | null>(null);
-  const fadeMs = $derived(dragMs ?? bus?.transition_ms ?? 0);
-  $effect(() => {
-    void bus?.transition_ms;
-    dragMs = null;
-  });
+  // Duração da transição (a do telão escolhido; um valor fora da lista continua aparecendo).
+  const FADES = [0, 100, 200, 300, 400, 500, 600, 700, 800, 900, 1000, 1200, 1500, 2000];
+  const fadeOptions = $derived(
+    [...new Set([...FADES, bus?.transition_ms ?? 0])].sort((a, b) => a - b)
+      .map((ms) => ({ value: ms, label: ms ? `Fade ${ms} ms` : "Sem fade" })),
+  );
 
   async function follow(o: OutputConfig) {
     try {
@@ -139,6 +138,7 @@
     : w.device.startsWith("tela:") ? "esperando a tela (volta sozinha)"
     : w.device.startsWith("web:") ? "a página não abriu"
     : w.note === "desconectada" ? "desconectada (volta sozinha ao ligar o cabo)"
+    : w.note?.startsWith("A câmera não abriu") ? "não abriu: confira o cabo e se outro programa está usando"
     : (w.note ?? "abrindo a câmera…");
   async function retry(w: WaitingSource) {
     try {
@@ -182,17 +182,51 @@
       live.showError(String(e));
     }
   }
-  // As opções dos botões do cartão da fonte (celular se desliga no próprio celular).
+  // Opções do "⋯" e do botão direito na fonte (celular se desliga no próprio celular).
   const canTurnOff = (id: string) => !inNet && sourceKind(id) !== "phone";
-  const sourceOptions = (id: string): MenuEntry[] => canTurnOff(id) ? [
-    !!browserIdOf(id) && { label: "Mexer na página", icon: "globe", run: () => (pageOpen = browserIdOf(id)) },
-    { label: "Desligar", icon: "x", run: () => turnOff(id) },
-  ] : [];
+  const slotOf = (id: string) => s?.scene_set.slots.indexOf(id) ?? -1;
+  function setSlot(id: string, to: number | null) {
+    const from = slotOf(id);
+    if (from >= 0) send({ type: "set_camera_slot", slot: from, camera: null });
+    if (to !== null) send({ type: "set_camera_slot", slot: to, camera: id });
+  }
+  const sourceOptions = (id: string): MenuEntry[] => [
+    !!browserIdOf(id) && canTurnOff(id) && { label: "Mexer na página", icon: "globe", run: () => (pageOpen = browserIdOf(id)) },
+    "-",
+    // A marcada é a vaga de agora.
+    { label: "Sem vaga", icon: slotOf(id) < 0 ? "check" : undefined, run: () => setSlot(id, null) },
+    ...(s?.scene_set.slots ?? []).map((_, i) => ({ label: slotLabel(i), icon: slotOf(id) === i ? "check" : undefined, run: () => setSlot(id, i) })),
+    "-",
+    canTurnOff(id) && { label: "Desligar (não volta sozinha)", icon: "x", run: () => turnOff(id) },
+  ];
   const canRetry = (w: WaitingSource) => !w.device.startsWith("janela:") && !w.device.startsWith("tela:") && w.note !== "desconectada";
   const waitingOptions = (w: WaitingSource): MenuEntry[] => [
     canRetry(w) && { label: "Tentar de novo", icon: "restart", run: () => retry(w) },
     { label: "Esquecer", icon: "x", run: () => forgetSource(w) },
   ];
+  // Vagas com uma câmera que não está aqui (um celular que saiu, por exemplo).
+  const lostSlots = $derived(
+    (s?.scene_set.slots ?? [])
+      .map((id, i) => ({ id, i }))
+      .filter(({ id }) => id && !s!.cameras.some((c) => c.id === id) && !waiting.some((w) => w.camera === id)),
+  );
+  const lost = $derived(waiting.length + lostSlots.length);
+  const lostText = $derived.by(() => {
+    const cameras = waiting.every((w) => !/^(web|tela|janela):/.test(w.device));
+    if (lost === 1) return cameras ? "1 câmera desconectada" : "1 fonte fora";
+    return `${lost} ${cameras ? "câmeras desconectadas" : "fontes fora"}`;
+  });
+  let showLost = $state(false);
+
+  // O que a linha de cada fonte mostra.
+  const SHORT: Record<SourceKind, string> = { phone: "Celular", pc: "Webcam", screen: "Tela", window: "Janela", browser: "Navegador" };
+  const sourceRow = (c: { id: string; name: string }) => ({
+    c,
+    slot: slotOf(c.id),
+    web: browsers.byCamera(c.id),
+    used: inScenes(c.id) ? usedIn(usesCam(c.id)) : "",
+    pcSound: !inNet && (sourceKind(c.id) === "window" || sourceKind(c.id) === "screen"),
+  });
 
   // Em quais telões uma vaga (ou a projeção) está no ar agora.
   function usedIn(test: (sc: SceneDef) => boolean) {
@@ -204,7 +238,7 @@
         return sc && test(sc);
       })
       .map((o) => o.name);
-    return names.length ? `Em: ${names.join(", ")}` : "Fora do ar";
+    return names.length ? `No ar em: ${names.join(", ")}` : "";
   }
   const usesCam = (id: string) => (sc: SceneDef) => !!s && sc.layers.some(usesCamera(s.scene_set, id));
   const inScenes = (id: string) => !!s && s.scene_set.scenes.some(usesCam(id));
@@ -244,19 +278,6 @@
 
 <svelte:window onkeydown={onKey} />
 
-{#snippet sceneBar(sc: SceneDef, onAir: boolean)}
-  {#each [sceneSound(sc, onAir)] as x}
-    <div class="card-sound"><SoundBar level={x.level} status={x.status} name={x.name} /></div>
-  {/each}
-{/snippet}
-
-{#snippet sourceBar(id: string)}
-  {#each [sourceSound(id)] as x}
-    {#if x}<SoundBar level={x.level} status={x.status} name="Som" />
-    {:else}<SoundBar status={{ tone: "off", text: "Fonte sem som", dim: true }} />{/if}
-  {/each}
-{/snippet}
-
 {#if editing}
   <SceneEditor scene={editing.scene} isNew={editing.isNew} output={out} onclose={() => (editing = null)} />
 {:else}
@@ -274,7 +295,7 @@
         </button>
       {/each}
     </div>
-    <span class="hint">{tab === "autos" ? "Cada telão tem as suas automações." : "Cada telão tem sua própria cena. Monte na Prévia e mande para o Ar."}</span>
+    {#if tab === "autos"}<span class="hint">Cada telão tem as suas automações.</span>{/if}
   </div>
 
   {#if s && out && bus}
@@ -289,24 +310,23 @@
     {#if tab === "autos"}
       <SceneAutos output={out} />
     {:else}
+    <div class="mesa">
+    <div class="main">
+    <section class="panel">
     <div class="bus">
       <div class="col">
         <div class="cap"><span class="lbl pv">Prévia</span> {preview?.name ?? "—"}</div>
         <div class="screen pv"><SceneRender scene={preview} cfg={out} motion={live.perf.live_thumbnails} /></div>
       </div>
       <div class="mid">
-        <button class="cut" onclick={() => take(true)} title="Troca na hora">Corte</button>
         <button class="trans" onclick={() => take(false)} title="Troca com a transição">
-          <Icon name="chevronRight" size={20} /> Transição
+          Transição <Icon name="chevronRight" size={18} />
         </button>
-        <span class="ms">{fadeMs ? `Fade · ${fadeMs} ms` : "Sem fade"}</span>
-        <div class="tbar" style:--p={fadeMs / FADE_MAX}>
-          <input type="range" min="0" max={FADE_MAX} step="100" value={fadeMs} aria-label="Duração da transição"
-            oninput={(e) => (dragMs = Number(e.currentTarget.value))} onchange={(e) => setMs(Number(e.currentTarget.value))} />
-        </div>
+        <button class="cut" onclick={() => take(true)} title="Troca na hora">Corte</button>
+        <Select value={bus.transition_ms} label="Duração da transição" options={fadeOptions} onchange={(v) => setMs(v)} />
       </div>
       <div class="col">
-        <div class="cap"><span class="lbl air">No ar · {out.name}</span> {program?.name ?? "—"}</div>
+        <div class="cap" title={out.name}><span class="lbl air">No ar</span> {program?.name ?? "—"}</div>
         <div class="screen air">
           <ScreenCopy id={out.scenes && !out.network && screens.open.includes(out.id) ? out.id : null}>
             <SceneRender scene={program} cfg={out} motion audible={false} />
@@ -314,15 +334,16 @@
         </div>
       </div>
     </div>
+    </section>
 
-    <div class="desk">
-    <section class="panel pn-scenes">
-      <div class="pn-head" title="Atalhos 1–{Math.min(9, s.scene_set.scenes.length)} · Alt + número vai direto ao ar · arraste para reordenar · toque duplo manda ao ar">
+    <section class="panel">
+      <div class="pn-head" title="Atalhos 1–{Math.min(9, s.scene_set.scenes.length)} · Alt + número vai direto ao ar · arraste para reordenar">
         <span class="label">Cenas</span>
-        <span class="muted small">1–{Math.min(9, s.scene_set.scenes.length)} prévia · toque duplo: ao ar</span>
+        <span class="muted small">clique: prévia · dois cliques: ao ar</span>
       </div>
       <div class="scenes">
         {#each s.scene_set.scenes as sc, i (sc.id)}
+          {#each [sceneSound(sc, bus.program === sc.id)] as x}
           <div
             class={["card", { pv: bus.preview === sc.id, air: bus.program === sc.id, over: over === i && dragging !== sc.id }]}
             role="button"
@@ -345,20 +366,35 @@
                 <Icon name="edit" size={14} />
               </button>
             </div>
-            {@render sceneBar(sc, bus.program === sc.id)}
-            <div class="nm"><span>{sc.name}</span>{#if i < 9}<span class="num">{i + 1}</span>{/if}</div>
+            <div class="card-sound" title={x.name ? `Som: ${x.name} · ${x.status.text.toLowerCase()}` : x.status.text}>
+              <Meter level={x.level} dim={x.status.dim} label={`Som de ${sc.name}: ${x.status.text}`} />
+            </div>
+            <div class="nm">
+              {#if i < 9}<span class="num">{i + 1}</span>{/if}
+              <span class="nm-t">{sc.name}</span>
+              {#if x.status.tone === "bad" || x.status.tone === "wait"}<span class={["warn", x.status.tone]}>{x.status.text.toLowerCase()}</span>{/if}
+            </div>
           </div>
+          {/each}
         {/each}
-        <button class="card new" onclick={newScene}><Icon name="plus" size={22} /> Nova cena</button>
+        <button class="card new" onclick={newScene}><Icon name="plus" size={18} /> Nova cena</button>
       </div>
     </section>
-    <section class="panel pn-sources">
+    </div>
+
+    <div class="side">
+    <section class="panel">
+      <div class="pn-head"><span class="label">Som</span></div>
+      <SceneMixer />
+    </section>
+
+    <section class="panel">
       <div class="pn-head">
         <span class="label">Fontes</span>
         <span class="grow"></span>
         <div class="addwrap">
           <button class="sm" aria-haspopup="menu" aria-expanded={menuOpen} onclick={() => (menuOpen = !menuOpen)}>
-            <Icon name="plus" size={14} /> Adicionar fonte
+            <Icon name="plus" size={14} /> Adicionar
           </button>
           {#if menuOpen}
             <!-- svelte-ignore a11y_click_events_have_key_events, a11y_no_static_element_interactions -->
@@ -375,88 +411,69 @@
         </div>
       </div>
       <div class="sources">
-        {#each s.cameras.map((c) => ({ c, slot: s.scene_set.slots.indexOf(c.id) })) as { c, slot } (c.id)}
+        {#each s.cameras.map(sourceRow) as { c, slot, web, used, pcSound } (c.id)}
           <div class="src" role="group" aria-label={c.name} oncontextmenu={(e) => openMenu(e, sourceOptions(c.id))}>
             <div class="top">
               <span class="feed"><CameraFeed id={c.id} live={live.perf.live_thumbnails} cover /></span>
               <div class="info">
-                <b>{c.name}</b>
-                <span class="muted small">{SOURCE_DETAIL[sourceKind(c.id)]}{#if browsers.byCamera(c.id)} · {shortUrl(browsers.byCamera(c.id)!.state?.url || browsers.byCamera(c.id)!.url)}{/if}</span>
-                <span class="small"><span class="dot ok"></span> conectada</span>
+                <b title={c.name}>{c.name}</b>
+                <span class="muted small" title={web ? shortUrl(web.state?.url || web.url) : SOURCE_DETAIL[sourceKind(c.id)]}>
+                  {SHORT[sourceKind(c.id)]} · {slot >= 0 ? slotLabel(slot) : "sem vaga"}{#if used}{" · "}<span class="onair" title={used}>no ar</span>{:else if !inScenes(c.id)}{" · "}<span title="Escolha uma vaga no ⋯ ou ponha numa cena (Editar cena › Adicionar)">em nenhuma cena</span>{/if}
+                </span>
               </div>
+              {#if browserIdOf(c.id) && canTurnOff(c.id)}
+                <button class="sm" onclick={() => (pageOpen = browserIdOf(c.id))}>Mexer na página</button>
+              {/if}
+              <button class="sm ghost more" aria-label={`Opções: ${c.name}`} title="Vaga da câmera, desligar" onclick={(e) => openMenuAt(e, sourceOptions(c.id))}>⋯</button>
             </div>
-            {#if canTurnOff(c.id)}
-              <div class="src-act">
-                {#if browserIdOf(c.id)}
-                  <button class="sm" onclick={() => (pageOpen = browserIdOf(c.id))}><Icon name="globe" size={13} /> Mexer na página</button>
-                {/if}
-                <button class="sm ghost" title="Desliga a fonte (ela não volta sozinha ao abrir o Lumen)" onclick={() => turnOff(c.id)}>Desligar</button>
-              </div>
+            {#if pcSound}
+              {#each [sourceSound(c.id)] as x}
+                {#if x}<SoundBar level={x.level} status={x.status} name="Som" />{/if}
+              {/each}
+              <SourceSound id={c.id} screen={sourceKind(c.id) === "screen"} />
             {/if}
-            <Select value={slot >= 0 ? String(slot) : ""} label="Vaga da câmera"
-              onchange={(v) => {
-                if (slot >= 0) send({ type: "set_camera_slot", slot, camera: null });
-                if (v !== "") send({ type: "set_camera_slot", slot: Number(v), camera: c.id });
-              }}
-              options={[{ value: "", label: "Sem vaga" }, ...s.scene_set.slots.map((_, i) => ({ value: String(i), label: slotLabel(i) }))]} />
-            {@render sourceBar(c.id)}
-            {#if !inNet && (sourceKind(c.id) === "window" || sourceKind(c.id) === "screen")}<SourceSound id={c.id} screen={sourceKind(c.id) === "screen"} />{/if}
-            <span class="muted small">{inScenes(c.id) ? usedIn(usesCam(c.id)) : "Em nenhuma cena: escolha uma vaga ou ponha numa cena (Editar cena › Adicionar)"}</span>
           </div>
         {/each}
         <div class="src">
           <div class="top">
-            <span class="feed proj"><SceneRender scene={s.scene_set.scenes.find((x) => x.template === "projecao") ?? null} /></span>
+            <span class="feed"><SceneRender scene={s.scene_set.scenes.find((x) => x.template === "projecao") ?? null} /></span>
             <div class="info">
               <b>Projeção</b>
-              <span class="muted small">Saída do Lumen (interna)</span>
-              <span class="small"><span class="dot ok"></span> 0 ms</span>
+              <span class="muted small">Saída do Lumen{#if usedIn(usesProjection)}{" · "}<span class="onair" title={usedIn(usesProjection)}>no ar</span>{/if}</span>
             </div>
           </div>
-          {#each [mediaChannel(false), mediaChannel(true)] as m (m?.id)}
-            {#if m}<SoundBar level={m.level} status={m.status} name={m.name} />{/if}
-          {/each}
-          <span class="muted small">{usedIn(usesProjection)}</span>
         </div>
-        {#each waiting as w (w.device)}
-          <div class="src off" role="group" aria-label={w.name} oncontextmenu={(e) => openMenu(e, waitingOptions(w))}>
-            <div class="top">
-              <span class="feed empty"><Icon name={w.device.startsWith("web:") ? "globe" : w.device.startsWith("tela:") || w.device.startsWith("janela:") ? "monitor" : "camera"} size={22} /></span>
-              <div class="info">
-                <b>{w.name}</b>
-                <span class="muted small">{SOURCE_DETAIL[sourceKind(w.camera)]}</span>
-                <span class="small"><span class="dot"></span> {waitingText(w)}</span>
-              </div>
-            </div>
-            <div class="src-act">
-              {#if canRetry(w)}
-                <button class="sm" onclick={() => retry(w)}>Tentar de novo</button>
-              {/if}
-              <button class="sm ghost" title="Não volta mais sozinha" onclick={() => forgetSource(w)}>Esquecer</button>
-            </div>
-          </div>
-        {/each}
-        {#each s.scene_set.slots as id, i}
-          {#if id && !s.cameras.some((c) => c.id === id) && !waiting.some((w) => w.camera === id)}
-            <div class="src off">
-              <div class="top">
-                <span class="feed empty"><Icon name="camera" size={22} /></span>
-                <div class="info">
-                  <b>{slotLabel(i)}</b>
-                  <span class="muted small">desconectada</span>
-                  <span class="small"><span class="dot"></span> —</span>
+      </div>
+      {#if lost}
+        <button class="lost" aria-expanded={showLost} onclick={() => (showLost = !showLost)}>
+          <span>⚠ {lostText}</span><b>{showLost ? "Ocultar ▴" : "Ver ▸"}</b>
+        </button>
+        {#if showLost}
+          <div class="sources">
+            {#each waiting as w (w.device)}
+              <div class="src" role="group" aria-label={w.name} oncontextmenu={(e) => openMenu(e, waitingOptions(w))}>
+                <div class="top">
+                  <div class="info">
+                    <b title={w.name}>{w.name}</b>
+                    <span class="muted small" title={w.note ?? ""}>{waitingText(w)}</span>
+                  </div>
+                  <button class="sm ghost more" aria-label={`Opções: ${w.name}`} title="Opções" onclick={(e) => openMenuAt(e, waitingOptions(w))}>⋯</button>
                 </div>
               </div>
-              <span class="muted small">Volta sozinha quando reconectar</span>
-            </div>
-          {/if}
-        {/each}
-      </div>
+            {/each}
+            {#each lostSlots as l (l.i)}
+              <div class="src">
+                <div class="info">
+                  <b>{slotLabel(l.i)}</b>
+                  <span class="muted small">desconectada: volta sozinha quando reconectar</span>
+                </div>
+              </div>
+            {/each}
+          </div>
+        {/if}
+      {/if}
     </section>
-    <section class="panel pn-sound">
-      <div class="pn-head"><span class="label">Som</span></div>
-      <SceneMixer />
-    </section>
+    </div>
     </div>
     {/if}
   {:else if s}
@@ -499,53 +516,34 @@
   .banner { display: flex; align-items: center; gap: 12px; padding: 12px 16px; border-radius: 12px; font-size: 13px;
     background: color-mix(in srgb, var(--pr) 14%, transparent); }
   .grow { flex: 1; }
-  /* As telas não passam de uns 30% da altura: os painéis de baixo ficam à vista. */
-  .bus { display: grid; grid-template-columns: minmax(0, 1fr) 120px minmax(0, 1fr); gap: 16px; align-items: center; margin-top: 4px;
-    width: 100%; max-width: calc(107vh + 152px); align-self: center; }
+  .small { font-size: 12px; }
+  .label { font-size: 12px; font-weight: 800; letter-spacing: 0.14em; color: var(--mu); text-transform: uppercase; }
+  /* À esquerda o que se usa o tempo todo (telas e cenas); à direita, som e fontes. Em janela estreita, a direita desce. */
+  .mesa { display: grid; grid-template-columns: minmax(0, 1fr) clamp(320px, 24cqw, 392px); gap: 14px; align-items: start; }
+  .main, .side { display: flex; flex-direction: column; gap: 14px; min-width: 0; }
+  .panel { display: flex; flex-direction: column; gap: 10px; min-width: 0; padding: 14px; border-radius: 14px; background: var(--s1); border: 1px solid var(--bd); }
+  .pn-head { display: flex; align-items: center; gap: 10px; min-height: 32px; }
+  .pn-head .muted { overflow: hidden; text-overflow: ellipsis; white-space: nowrap; }
+  /* As telas não passam de uns 30% da altura: as cenas ficam à vista. */
+  .bus { display: grid; grid-template-columns: minmax(0, 1fr) 130px minmax(0, 1fr); gap: 16px; align-items: center;
+    width: 100%; max-width: calc(110vh + 162px); align-self: center; padding: 3px; box-sizing: border-box; }
   .col { display: flex; flex-direction: column; gap: 10px; min-width: 0; }
-  .cap { font-size: 13px; color: var(--mu); }
-  .lbl { font-size: 12px; font-weight: 800; letter-spacing: 0.12em; text-transform: uppercase; margin-right: 10px; }
+  .cap { font-size: 13px; color: var(--mu); white-space: nowrap; overflow: hidden; text-overflow: ellipsis; }
+  .lbl { font-size: 12px; font-weight: 800; letter-spacing: 0.12em; text-transform: uppercase; margin-right: 8px; }
   .lbl.pv { color: var(--pr-l); }
   .lbl.air { color: var(--live); }
   .screen { border-radius: 10px; overflow: hidden; background: #000; }
   .screen.pv { box-shadow: 0 0 0 3px var(--pr); }
   .screen.air { box-shadow: 0 0 0 3px var(--live); }
-  .mid { display: flex; flex-direction: column; align-items: center; gap: 12px; padding-top: 26px; }
-  .cut, .trans { width: 112px; height: 52px; border-radius: 10px; font-size: 14px; font-weight: 700; }
-  .cut { background: var(--s2); }
-  .trans { height: 76px; display: flex; flex-direction: column; align-items: center; justify-content: center; gap: 2px;
-    background: var(--pr); color: #fff; }
-  .ms { font-size: 11px; color: var(--mu); }
-  /* Desenhada aqui: em pé, o WebKit pinta a parte cheia a partir do topo, longe da bolinha. */
-  .tbar { position: relative; width: 22px; height: 110px; }
-  .tbar::before { content: ""; position: absolute; inset: 0 8px; border-radius: 3px;
-    background: linear-gradient(to top, var(--pr) calc(10px + var(--p) * (100% - 20px)), var(--s3) 0); }
-  .tbar input { -webkit-appearance: none; appearance: none; position: absolute; inset: 0; writing-mode: vertical-lr; direction: rtl;
-    width: 22px; height: 110px; margin: 0; padding: 0; border: 0; background: none; cursor: pointer; }
-  .tbar input::-webkit-slider-thumb { -webkit-appearance: none; width: 20px; height: 20px; border-radius: 50%; background: #fff;
-    box-shadow: 0 1px 4px rgba(0, 0, 0, 0.35); }
-  .tbar input:focus-visible { outline: 2px solid var(--pr); outline-offset: 2px; border-radius: 11px; }
-  .label { font-size: 12px; font-weight: 800; letter-spacing: 0.14em; color: var(--mu); text-transform: uppercase; }
-  .small { font-size: 12px; }
-  /* Cenas, fontes e som lado a lado; em janela estreita, empilham. */
-  .desk { display: grid; grid-template-columns: minmax(0, 1.25fr) minmax(0, 1fr) minmax(0, auto); gap: 14px; align-items: start; margin-top: 10px; }
-  .panel { display: flex; flex-direction: column; gap: 10px; min-width: 0; padding: 12px; border-radius: 14px; background: var(--s1); border: 1px solid var(--bd); }
-  .pn-head { display: flex; align-items: center; gap: 10px; min-height: 32px; }
-  .pn-head .muted { overflow: hidden; text-overflow: ellipsis; white-space: nowrap; }
-  .pn-sound { max-width: 380px; }
-  @container (max-width: 1040px) {
-    .desk { grid-template-columns: minmax(0, 1fr) minmax(0, auto); }
-    .pn-scenes { grid-column: 1 / -1; }
-    .pn-sound { max-width: 300px; }
-  }
-  @container (max-width: 640px) {
-    .desk { grid-template-columns: minmax(0, 1fr); }
-    .pn-sound { max-width: none; }
-  }
-  .card-sound { padding: 8px 4px 0; }
-  .scenes { display: grid; grid-template-columns: repeat(auto-fill, minmax(160px, 1fr)); gap: 10px; }
-  .card { display: flex; flex-direction: column; gap: 0; padding: 6px; border-radius: 12px; background: var(--s2); cursor: pointer; min-width: 0;
-    border: 2px solid transparent; text-align: left; }
+  .mid { display: flex; flex-direction: column; align-items: stretch; gap: 10px; padding-top: 24px; min-width: 0; }
+  .cut, .trans { border-radius: 10px; font-size: 14px; font-weight: 700; }
+  .trans { height: 84px; display: flex; align-items: center; justify-content: center; gap: 4px; background: var(--pr); color: #fff; }
+  .cut { height: 48px; background: var(--s2); }
+  .mid :global(.ui-select) { height: 32px; font-size: 12px; }
+  .scenes { display: grid; grid-template-columns: repeat(auto-fill, minmax(220px, 1fr)); gap: 12px; }
+  .card { display: flex; flex-direction: column; gap: 0; padding: 4px; border-radius: 12px; cursor: pointer; min-width: 0;
+    border: 2px solid transparent; background: none; text-align: left; }
+  .card:hover { background: var(--s2); }
   .card.pv { border-color: var(--pr); }
   .card.air { border-color: var(--live); }
   .card.over { box-shadow: -4px 0 0 var(--pr-l); }
@@ -557,10 +555,14 @@
   .edit { position: absolute; right: 6px; top: 6px; width: 28px; height: 28px; padding: 0; display: grid; place-items: center;
     border-radius: 8px; background: rgba(0, 0, 0, 0.6); color: #fff; opacity: 0; }
   .card:hover .edit, .edit:focus-visible { opacity: 1; }
-  .nm { display: flex; justify-content: space-between; align-items: center; padding: 6px 4px 2px; font-size: 13px; font-weight: 600; }
-  .num { color: var(--dim); font-size: 12px; }
+  .card-sound { padding: 6px 2px 0; }
+  .nm { display: flex; align-items: center; gap: 8px; min-width: 0; padding: 6px 4px 2px; font-size: 13px; font-weight: 700; }
+  .nm-t { flex: 1; min-width: 0; overflow: hidden; text-overflow: ellipsis; white-space: nowrap; }
+  .num { color: var(--dim); }
+  .warn { flex: none; padding: 1px 8px; border-radius: 999px; font-size: 11px; color: var(--tx); background: color-mix(in srgb, var(--warn) 24%, transparent); }
+  .warn.bad { background: color-mix(in srgb, var(--live) 24%, transparent); }
   .card.new { align-items: center; justify-content: center; gap: 8px; min-height: 150px; height: auto; color: var(--mu);
-    border: 2px dashed var(--bd); background: transparent; flex-direction: row; }
+    border: 2px dashed var(--bd); flex-direction: row; }
   .addwrap { position: relative; }
   .menu-veil { position: fixed; inset: 0; z-index: 20; }
   .addmenu { position: absolute; right: 0; top: calc(100% + 6px); z-index: 21; width: 300px; display: flex; flex-direction: column;
@@ -570,7 +572,6 @@
   .am-tx { display: flex; flex-direction: column; gap: 2px; }
   .am-tx b { font-size: 13px; }
   .am-tx small { font-size: 12px; color: var(--mu); }
-  .src-act { display: flex; gap: 8px; }
   .pg { width: min(1280px, 94vw); height: min(860px, 92vh); padding: 0; background: var(--s1); color: var(--tx);
     border: 1px solid var(--bd); border-radius: 16px; display: flex; flex-direction: column; }
   .pg:not([open]) { display: none; }
@@ -579,14 +580,26 @@
   .pg h2 { margin: 0; flex: 1; font-size: 18px; }
   .pg-close { width: 36px; padding: 0; }
   .pg-body { flex: 1; min-height: 0; padding: 0 20px 20px; display: flex; flex-direction: column; }
-  .sources { display: grid; grid-template-columns: repeat(auto-fill, minmax(240px, 1fr)); gap: 10px; }
-  .src { display: flex; flex-direction: column; gap: 10px; min-width: 0; padding: 8px 10px 12px 8px; border-radius: 12px; background: var(--s2); }
-  .src.off { opacity: 0.7; }
-  .top { display: flex; gap: 12px; }
-  .feed { display: block; width: 104px; flex: none; aspect-ratio: 16 / 9; border-radius: 6px; overflow: hidden; background: #000; }
-  .feed.empty { display: grid; place-items: center; color: var(--dim); }
-  .info { display: flex; flex-direction: column; gap: 4px; min-width: 0; }
+  .sources { display: flex; flex-direction: column; }
+  .src { display: flex; flex-direction: column; gap: 8px; min-width: 0; padding: 9px 0; border-top: 1px solid var(--bd); }
+  .top { display: flex; align-items: center; gap: 10px; min-width: 0; }
+  .feed { display: block; width: 64px; flex: none; aspect-ratio: 16 / 9; border-radius: 5px; overflow: hidden; background: #000; }
+  .info { flex: 1; display: flex; flex-direction: column; gap: 3px; min-width: 0; }
+  .info b, .info > span { overflow: hidden; text-overflow: ellipsis; white-space: nowrap; }
   .info b { font-size: 14px; }
+  .onair { color: var(--live); font-weight: 700; }
   .src :global(.ui-select) { height: 32px; font-size: 12px; }
-  .sm { height: 32px; padding: 0 12px; font-size: 12px; display: inline-flex; align-items: center; gap: 6px; }
+  .sm { height: 32px; padding: 0 12px; font-size: 12px; display: inline-flex; align-items: center; gap: 6px; flex: none; }
+  .more { width: 32px; padding: 0; justify-content: center; font-size: 16px; }
+  .lost { display: flex; align-items: center; justify-content: space-between; gap: 10px; height: auto; padding: 10px 12px; border-radius: 10px;
+    font-size: 13px; text-align: left; background: color-mix(in srgb, var(--warn) 18%, transparent); }
+  .lost b { flex: none; font-size: 12px; }
+  @container (max-width: 1080px) {
+    .mesa { grid-template-columns: minmax(0, 1fr); }
+    .side { display: grid; grid-template-columns: repeat(auto-fit, minmax(280px, 1fr)); align-items: start; }
+  }
+  @container (max-width: 620px) {
+    .bus { grid-template-columns: minmax(0, 1fr); }
+    .mid { padding-top: 0; }
+  }
 </style>
